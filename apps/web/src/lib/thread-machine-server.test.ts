@@ -92,6 +92,7 @@ function harness(path: string, options: {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const commands: string[] = [];
   const removals: string[] = [];
+  const transcript: string[] = [];
   const resolved: string[] = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
@@ -123,11 +124,17 @@ function harness(path: string, options: {
     return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
   });
   const sdk = {
-    run: async (command: string, runOptions: { cwd?: string } = {}) => {
+    run: async (command: string, runOptions: { cwd?: string; stdin?: string } = {}) => {
       commands.push(command);
       if (options.stall?.test(command)) return new Promise<never>(() => {});
       const cwd = runOptions.cwd && existsSync(runOptions.cwd) ? runOptions.cwd : join(path, "..");
-      const result = spawnSync("bash", ["-c", command], { cwd, encoding: "utf8" });
+      const result = spawnSync("bash", ["-c", command], {
+        cwd,
+        encoding: "utf8",
+        input: runOptions.stdin ?? "",
+        env: { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(path, "..")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/" },
+      });
+      transcript.push(result.stdout + result.stderr);
       if (options.noise?.test(command)) return { exitCode: 0, stdout: "", stderr: "warning: 3", output: "warning: 3" };
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
@@ -141,7 +148,7 @@ function harness(path: string, options: {
       },
     },
   } as unknown as SdkSandboxHandle;
-  const sandbox = { id: "machine-1", keepAlive: Effect.void } as unknown as SandboxHandle;
+  const sandbox = { id: "machine-1", keepAlive: Effect.void, attach: Effect.succeed(sdk) } as unknown as SandboxHandle;
   const auth = { user: { id: "owner" }, accessToken: Redacted.make("token"), sessionId: "s", organizationId: "org-1" };
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
@@ -164,7 +171,7 @@ function harness(path: string, options: {
     WorkOSSession.layerTest(Option.some(auth as never)),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  return { convexCalls, commands, transcript, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("latestBaseNote", () => {
@@ -250,6 +257,63 @@ describe("prepareThreadMachine", () => {
       expect(JSON.stringify(created.convexCalls)).not.toContain("sk-ant-first");
       expect(created.commands.join("\n")).not.toContain("sk-ant-first");
     }).pipe(Effect.provide(fakeWorkOSLayer));
+  });
+
+  it.effect("prepares the checkout, token and setup hash in one command that leaves no credentials behind", () => {
+    const repo = remote();
+    git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
+    const hook = join(repo.path, ".git/hooks/post-checkout");
+    writeFileSync(hook, "#!/bin/sh\necho \"askpass=${GIT_ASKPASS-none} credentials=$(ls -d /tmp/autopr-git-auth-* 2>/dev/null | wc -l)\" > \"$(git rev-parse --git-dir)/seen\"\n", { mode: 0o755 });
+    const ready = harness(repo.path, { signedIn: true });
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project(repo.origin), pending);
+
+      expect(ready.commands).toHaveLength(1);
+      expect(ready.commands[0]).not.toContain("user-token");
+      expect(ready.transcript.join("")).not.toContain("user-token");
+      const directory = /\/tmp\/autopr-git-auth-[0-9a-f-]+/.exec(ready.commands[0]!)?.[0];
+      expect(existsSync(directory!)).toBe(false);
+      expect(readFileSync(join(repo.path, ".git/seen"), "utf8")).toContain("askpass=none");
+      expect(vi.mocked(tasks.trigger).mock.calls[0]?.[1]).toMatchObject({ projectId: "project-1", baseBranch: "main" });
+      expect(vi.mocked(tasks.trigger).mock.calls[0]?.[2]?.idempotencyKey).toContain(git(repo.seed, "rev-parse HEAD:.autopr/setup.sh"));
+    }).pipe(Effect.provide(ready.layer));
+  });
+
+  it.effect("clones a machine without a snapshot, and says so when the clone fails", () => {
+    const repo = remote();
+    const ready = harness(repo.path);
+    const broken = harness(join(repo.root, "broken"));
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer));
+      expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
+      expect(git(repo.path, "config --get-all remote.origin.fetch")).toBe("+refs/heads/*:refs/remotes/origin/*");
+
+      yield* Effect.flip(prepareThreadMachine(project(join(repo.root, "missing.git")), pending).pipe(Effect.provide(broken.layer)));
+      expect(broken.convexCalls.find((call) => call.name === "threads:failThreadMachineSetup")?.args.error)
+        .toBe("Could not clone the repository onto the thread machine.");
+    });
+  });
+
+  it.effect("starts an imported pull request from its head, or from base when the head is gone", () => {
+    const repo = remote();
+    mkdirSync(join(repo.root, "someone"));
+    git(repo.root, "clone -q --bare origin.git someone/widget.git");
+    git(repo.seed, "checkout -q -b patch-1");
+    const head = repo.commit("patch");
+    git(repo.seed, `push -q ${join(repo.root, "someone/widget.git")} patch-1`);
+    const thread = { pullRequest: { number: 7, url: "u", branch: "patch-1", imported: {} } } as unknown as Partial<Doc<"threads">>;
+    const open = harness(repo.path, { signedIn: true, thread, pullRequestHead: { repositoryFullName: "someone/widget", branch: "patch-1", branchAvailable: true } });
+    const gonePath = join(repo.root, "gone");
+    const gone = harness(gonePath, { signedIn: true, thread, pullRequestHead: "gone" });
+    return Effect.gen(function* () {
+      yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(open.layer));
+      expect(open.completion()).toMatchObject({ headSha: head, upstreamBranch: "autopr-pr-7/patch-1" });
+      expect(open.commands).toHaveLength(2);
+
+      const prepared = yield* prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(gone.layer));
+      expect(git(gonePath, "rev-parse HEAD")).toBe(git(repo.origin, "rev-parse main"));
+      expect(prepared.machineContext).toContain("head branch no longer exists");
+    });
   });
 
   it.effect("moves a snapshot's stale checkout to the latest base and drops a setup marker it can no longer trust", () => {

@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import {
+  COMMAND_TIMEOUT_EXIT_CODE,
   runSandboxCommand,
   SandboxError,
   Sandboxes,
@@ -12,7 +13,7 @@ import {
 import { sandboxCommandOutput, sandboxCommandStdout } from "@autopr/backend/convex/lib/sandboxCommandOutput";
 import { parseGitRemoteHeadNames, resolveAvailableThreadFeatureBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Exit, Redacted, Schema } from "effect";
 
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 
@@ -36,14 +37,16 @@ export class SandboxGitError extends Schema.TaggedError<SandboxGitError>()("Sand
 export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError | SandboxGitError | SandboxError;
 
 const COMMAND_TIMEOUT_SECONDS = 120;
+const SCRIPT_TIMEOUT_SECONDS = 300;
 const HELPER_TIMEOUT_SECONDS = 30;
 const CONFLICT_OUTPUT = /local changes|would be overwritten|Please commit your changes|Your local changes|not possible to fast-forward|non-fast-forward/i;
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
+const NO_CREDENTIAL_HELPERS = "'credential.helper'=''";
 
 type CommandResult = Parameters<typeof sandboxCommandOutput>[0] & { exitCode: number };
 
 interface SandboxShell {
-  exec(command: string, options: { cwd: string; env?: Record<string, string>; timeoutSeconds: number }): Effect.Effect<CommandResult, SandboxError>;
+  exec(command: string, options: { cwd: string; env?: Record<string, string>; stdin?: string; timeoutSeconds: number }): Effect.Effect<CommandResult, SandboxError>;
   writeFile(path: string, contents: string): Effect.Effect<void, SandboxError>;
   removeDirectory(path: string): Effect.Effect<void, SandboxError>;
 }
@@ -60,9 +63,9 @@ const providerCall = <A>(sandbox: SandboxHandle, operation: () => PromiseLike<A>
 function connectedShell({ sandbox, sdk }: SandboxConnection): SandboxShell {
   const session = { sandbox, sdk, workDir: "/" };
   return {
-    exec: (command, { cwd, env, timeoutSeconds }) =>
-      runSandboxCommand(session, command, { cwd, env, timeoutSeconds }).pipe(
-        Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? 124 })),
+    exec: (command, options) =>
+      runSandboxCommand(session, command, options).pipe(
+        Effect.map((result) => ({ ...result, exitCode: result.exitCode ?? COMMAND_TIMEOUT_EXIT_CODE })),
       ),
     writeFile: (path, contents) => providerCall(sandbox, () => sdk.files.write(path, contents)),
     removeDirectory: (path) => providerCall(sandbox, () => sdk.files.remove(path, { recursive: true })),
@@ -74,6 +77,18 @@ const helperCommand = Effect.fnUntraced(function* (shell: SandboxShell, command:
   if (result.exitCode !== 0) return yield* new SandboxGitError({ message: failureMessage });
 });
 
+const credentialDirectory = Effect.sync(() => `/tmp/autopr-git-auth-${crypto.randomUUID()}`);
+
+const askPassScript = (credentialPath: string) => [
+  "#!/bin/sh",
+  "case \"$1\" in",
+  "  \"Username for 'https://github.com': \") printf '%s\\n' 'x-access-token' ;;",
+  `  "Password for 'https://x-access-token@github.com': ") exec head -n 1 ${shellQuote(credentialPath)} ;;`,
+  "  *) exit 1 ;;",
+  "esac",
+  "",
+].join("\n");
+
 function withEphemeralGitAuth<A, E, R>(
   shell: SandboxShell,
   token: Redacted.Redacted<string> | undefined,
@@ -82,7 +97,7 @@ function withEphemeralGitAuth<A, E, R>(
   if (!token) return use(GIT_ENV);
 
   const createDirectory = Effect.gen(function* () {
-    const directory = `/tmp/autopr-git-auth-${yield* Effect.sync(() => crypto.randomUUID())}`;
+    const directory = yield* credentialDirectory;
     yield* helperCommand(shell, `mkdir -m 700 ${shellQuote(directory)}`, "Could not create temporary Git credentials.");
     return directory;
   });
@@ -92,30 +107,62 @@ function withEphemeralGitAuth<A, E, R>(
     Effect.fnUntraced(function* (directory) {
       const credentialPath = `${directory}/credential`;
       const askPassPath = `${directory}/askpass`;
-      const askPass = [
-        "#!/bin/sh",
-        "case \"$1\" in",
-        "  \"Username for 'https://github.com': \") printf '%s\\n' 'x-access-token' ;;",
-        `  "Password for 'https://x-access-token@github.com': ") exec head -n 1 ${shellQuote(credentialPath)} ;;`,
-        "  *) exit 1 ;;",
-        "esac",
-        "",
-      ].join("\n");
       yield* Effect.all([
         shell.writeFile(credentialPath, Redacted.value(token)),
-        shell.writeFile(askPassPath, askPass),
+        shell.writeFile(askPassPath, askPassScript(credentialPath)),
       ], { concurrency: "unbounded" });
       yield* helperCommand(
         shell,
         `chmod 600 ${shellQuote(credentialPath)} && chmod 700 ${shellQuote(askPassPath)}`,
         "Could not secure temporary Git credentials.",
       );
-      return yield* use({ ...GIT_ENV, GIT_ASKPASS: askPassPath, GIT_CONFIG_PARAMETERS: "'credential.helper'=''" });
+      return yield* use({ ...GIT_ENV, GIT_ASKPASS: askPassPath, GIT_CONFIG_PARAMETERS: NO_CREDENTIAL_HELPERS });
     }),
     (directory) => shell.removeDirectory(directory).pipe(
       Effect.mapError(() => new SandboxGitError({ message: "Could not remove temporary Git credentials." })),
     ),
   );
+}
+
+function authenticatedScript(directory: string, script: GitScript) {
+  const credentialPath = `${directory}/credential`;
+  const askPassPath = `${directory}/askpass`;
+  return [
+    `trap ${shellQuote(`rm -rf -- ${shellQuote(directory)}`)} EXIT`,
+    "IFS= read -r autopr_token",
+    `mkdir -m 700 ${shellQuote(directory)}`,
+    `(umask 077; printf '%s\\n' "$autopr_token" > ${shellQuote(credentialPath)})`,
+    "unset autopr_token",
+    `printf '%s' ${shellQuote(askPassScript(credentialPath))} > ${shellQuote(askPassPath)}`,
+    `chmod 700 ${shellQuote(askPassPath)}`,
+    `export GIT_ASKPASS=${shellQuote(askPassPath)} GIT_CONFIG_PARAMETERS=${shellQuote(NO_CREDENTIAL_HELPERS)}`,
+    script.remote,
+    `rm -rf -- ${shellQuote(directory)}`,
+    "unset GIT_ASKPASS GIT_CONFIG_PARAMETERS",
+    script.local,
+  ].join("\n");
+}
+
+const runScriptWithToken = Effect.fnUntraced(function* (
+  shell: SandboxShell,
+  cwd: string,
+  token: Redacted.Redacted<string> | undefined,
+  script: GitScript,
+) {
+  const options = { cwd, env: GIT_ENV, timeoutSeconds: SCRIPT_TIMEOUT_SECONDS };
+  const guarded = (source: string) => `(\nset -e\n${source}\n)`;
+  if (!token) return yield* shell.exec(guarded(`${script.remote}\n${script.local}`), options);
+  const directory = yield* credentialDirectory;
+  return yield* shell.exec(guarded(authenticatedScript(directory, script)), { ...options, stdin: `${Redacted.value(token)}\n` }).pipe(
+    Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value.exitCode !== COMMAND_TIMEOUT_EXIT_CODE
+      ? Effect.void
+      : Effect.ignore(shell.removeDirectory(directory))),
+  );
+});
+
+export interface GitScript {
+  readonly remote: string;
+  readonly local: string;
 }
 
 export interface GitResult {
@@ -139,6 +186,10 @@ export interface SandboxRepo {
     token: Redacted.Redacted<string> | undefined,
     use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SandboxError | SandboxGitError, R>;
+  script(
+    script: GitScript,
+    options: { cwd?: string; token: Redacted.Redacted<string> | undefined; failures?: Readonly<Record<number, string>> },
+  ): Effect.Effect<GitResult, GitCommandFailure>;
   redact(output: string): string;
 }
 
@@ -146,20 +197,20 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   const secrets: string[] = [];
   const redact = (output: string) => redactGitDiagnostic(output, secrets);
 
+  const gitResult = (result: CommandResult): GitResult => ({
+    exitCode: result.exitCode,
+    stdout: sandboxCommandStdout(result) ?? "",
+    output: sandboxCommandOutput(result),
+  });
+
   const run = (command: string, options: Pick<GitOptions, "cwd" | "env"> = {}) =>
     shell.exec(command, { cwd: options.cwd ?? path, env: options.env, timeoutSeconds: COMMAND_TIMEOUT_SECONDS }).pipe(
-      Effect.map((result): GitResult => ({
-        exitCode: result.exitCode,
-        stdout: sandboxCommandStdout(result) ?? "",
-        output: sandboxCommandOutput(result),
-      })),
+      Effect.map(gitResult),
     );
 
-  const git = Effect.fnUntraced(function* (args: string, options: GitOptions = {}) {
-    const result = yield* run(`git ${args}`, options);
-    if (result.exitCode === 0 || options.allowFailure) return result;
-    if (options.failureMessage) {
-      return yield* new SandboxGitCommandError({ message: options.failureMessage, diagnostics: redact(result.output) });
+  const failed = Effect.fnUntraced(function* (result: GitResult, failureMessage: string | undefined) {
+    if (failureMessage) {
+      return yield* new SandboxGitCommandError({ message: failureMessage, diagnostics: redact(result.output) });
     }
     if (CONFLICT_OUTPUT.test(result.output)) {
       return yield* new SandboxGitConflictError({
@@ -171,10 +222,22 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
     return yield* new SandboxGitError({ message: redact(result.output) || "Sandbox Git command failed." });
   });
 
+  const git = Effect.fnUntraced(function* (args: string, options: GitOptions = {}) {
+    const result = yield* run(`git ${args}`, options);
+    return result.exitCode === 0 || options.allowFailure ? result : yield* failed(result, options.failureMessage);
+  });
+
+  const script: SandboxRepo["script"] = Effect.fnUntraced(function* (source, options) {
+    if (options.token) secrets.push(Redacted.value(options.token));
+    const result = gitResult(yield* runScriptWithToken(shell, options.cwd ?? path, options.token, source));
+    return result.exitCode === 0 ? result : yield* failed(result, options.failures?.[result.exitCode]);
+  });
+
   return {
     path,
     run,
     git,
+    script,
     withGitAuth: (token, use) => {
       if (token) secrets.push(Redacted.value(token));
       return withEphemeralGitAuth(shell, token, use);

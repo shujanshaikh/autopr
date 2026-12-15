@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { SandboxError, SandboxProviderFailure, type Sandboxes } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxProviderFailure, type Sandboxes, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
@@ -18,7 +18,7 @@ const key = { authorId: "author-1", projectId: "project-1", threadId: "thread-1"
 
 const repository = "/home/user/repo";
 const snapshot = { snapshotId: "autopr-setup", setupHash: "abc", createdAt: 1 };
-const machineHandle = fakeHandle({ id: "thread-sandbox-1" });
+const machineHandle = { ...fakeHandle({ id: "thread-sandbox-1" }), attach: Effect.succeed({} as SdkSandboxHandle) };
 const machine = { sandboxId: "thread-sandbox-1", worktreePath: repository, featureBranch: "x" };
 
 function setup(
@@ -67,8 +67,9 @@ describe("thread machine provisioning", () => {
   it.effect("boots a fresh machine when the snapshot cannot boot, and when there is none", () => Effect.gen(function* () {
     const failed = new SandboxError({ reason: new SandboxProviderFailure({ message: "snapshot gone" }) });
     const create = vi.fn((options: { snapshot?: string }) => options.snapshot ? Effect.fail(failed) : Effect.succeed(machineHandle));
-    const withSnapshot = setup(ok, {}, { project: { setupSnapshot: snapshot }, sandboxes: { create } });
-    const withoutSnapshot = setup(ok, {}, { sandboxes: { create } });
+    const connect = vi.fn(() => Effect.die(new Error("a new machine is already connected")));
+    const withSnapshot = setup(ok, {}, { project: { setupSnapshot: snapshot }, sandboxes: { create, connect } });
+    const withoutSnapshot = setup(ok, {}, { sandboxes: { create, connect } });
 
     expect(yield* provision(withSnapshot.layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });
     expect(yield* provision(withoutSnapshot.layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });

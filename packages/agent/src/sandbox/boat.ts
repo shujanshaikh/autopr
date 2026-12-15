@@ -19,6 +19,7 @@ export const SANDBOX_IDLE_SECONDS = SANDBOX_IDLE_MINUTES * 60;
 
 const LIFECYCLE_TIMEOUT_MS = 5 * 60_000;
 const LIFECYCLE_POLL_MS = 2_000;
+const STATE_POLL = Schedule.min([Schedule.exponential("250 millis", 1.5), Schedule.spaced(LIFECYCLE_POLL_MS)]);
 
 const RUNNING = new Set(["ready", "idle", "running"]);
 const STARTING = new Set(["init", "provisioning", "provisioned", "cloning"]);
@@ -192,7 +193,7 @@ const waitFor = Effect.fnUntraced(function* (
   const deadline = (yield* Clock.currentTimeMillis) + LIFECYCLE_TIMEOUT_MS;
   const sandbox = yield* boatSandbox(sandboxId).pipe(Effect.repeat({
     until: (current) => done(current) || Effect.map(Clock.currentTimeMillis, (now) => now > deadline),
-    schedule: Schedule.spaced(LIFECYCLE_POLL_MS),
+    schedule: STATE_POLL,
   }));
   if (done(sandbox)) return sandbox;
   return yield* timedOut(sandboxId, failure(sandbox));
