@@ -16,7 +16,6 @@ import {
   type PilotView,
   PilotViewTabs,
 } from "#/components/pilot/pilot-panel";
-import Loader from "#/components/loader";
 import { ThreadChat } from "#/components/thread/thread-chat";
 import { ThreadCommitButton } from "#/components/thread/thread-commit-button";
 import type { ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
@@ -25,6 +24,7 @@ import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs 
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
 import type { ComposerInsert } from "#/lib/composer-quote";
+import { changeCountLabel } from "#/lib/thread-diff";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
 import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
 import {
@@ -71,20 +71,20 @@ function threadPageStatus({
   initialPrompt?: string;
   messages: ThreadMessagesState;
 }) {
-  const { dbMessages, initialMessages, messageLoadError } = messages;
+  const { latestTurn, initialMessages, messageLoadError } = messages;
   const shouldAutoSubmitInitialPrompt = Boolean(
     initialPrompt &&
-    dbMessages &&
-    dbMessages.length === 0,
+    latestTurn &&
+    latestTurn.length === 0,
   );
   const loading =
     project === undefined ||
     thread === undefined ||
-    (initialMessages === undefined && (dbMessages === undefined || !messageLoadError));
+    (initialMessages === undefined && (latestTurn === undefined || !messageLoadError));
   return {
     shouldAutoSubmitInitialPrompt,
     loading,
-    startingPrompt: initialPrompt && (dbMessages === undefined || dbMessages.length === 0) ? initialPrompt : undefined,
+    startingPrompt: initialPrompt && (latestTurn === undefined || latestTurn.length === 0) ? initialPrompt : undefined,
     messageLoadFailed: Boolean(messageLoadError && initialMessages === undefined),
     notFound: !loading && (!project || !thread || thread.projectId !== projectId),
     coordinatorOnly: Boolean(thread?.pilot && !thread.pullRequest && !thread.gitStatus?.hasWorkingTreeChanges),
@@ -183,20 +183,23 @@ function PilotCrewLink({ pilot }: { pilot: PilotState["pilotOfThread"] }) {
 function ThreadPageHeaderSummary({
   threadId,
   thread,
+  listedTitle,
   startingPrompt,
   pilotOfThread,
   onOpenSideThread,
 }: {
   threadId: string;
   thread: ThreadPageData["thread"];
+  listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
   onOpenSideThread: (sideThreadId: string) => void;
 }) {
+  const untitled = startingPrompt ? DEFAULT_THREAD_TITLE : thread ? "Untitled conversation" : "";
   return (
     <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
       <ThreadHeaderTitle
-        title={thread?.title ?? (startingPrompt ? DEFAULT_THREAD_TITLE : "Untitled conversation")}
+        title={thread?.title ?? listedTitle ?? untitled}
         subtitle={thread?.featureBranch}
         icon={thread?.pilot
           ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] lg:inline-flex" />
@@ -237,7 +240,7 @@ function ThreadChangesToggle({
   onDiffPanelOpenChange,
 }: {
   diffVisible: boolean;
-  diffCount: number;
+  diffCount?: string;
   onDiffPanelOpenChange: (open: boolean) => void;
 }) {
   return (
@@ -259,9 +262,9 @@ function ThreadChangesToggle({
             )}
           >
             <PanelRight className="size-4" aria-hidden="true" />
-            {diffCount > 0 ? (
+            {diffCount ? (
               <span className="absolute -right-0.5 -top-0.5 min-w-3.5 rounded-full bg-[color:var(--project-selected-strong)] px-1 text-center font-mono text-[8px] leading-3 text-white ring-2 ring-[color:var(--project-panel)]">
-                {diffCount > 99 ? "99+" : diffCount}
+                {diffCount}
               </span>
             ) : null}
           </button>
@@ -279,6 +282,7 @@ function ThreadPageHeader({
   projectId,
   threadId,
   thread,
+  listedTitle,
   startingPrompt,
   pilotOfThread,
   coordinatorOnly,
@@ -292,13 +296,14 @@ function ThreadPageHeader({
   projectId: string;
   threadId: string;
   thread: ThreadPageData["thread"];
+  listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
   coordinatorOnly: boolean;
   gitStatusEnabled: boolean;
   commitDisabled: boolean;
   diffVisible: boolean;
-  diffCount: number;
+  diffCount?: string;
   onDiffPanelOpenChange: (open: boolean) => void;
   onOpenSideThread: (sideThreadId: string) => void;
 }) {
@@ -307,6 +312,7 @@ function ThreadPageHeader({
       <ThreadPageHeaderSummary
         threadId={threadId}
         thread={thread}
+        listedTitle={listedTitle}
         startingPrompt={startingPrompt}
         pilotOfThread={pilotOfThread}
         onOpenSideThread={onOpenSideThread}
@@ -362,15 +368,8 @@ function ThreadPageBody({
   if (notFound) {
     return <div className="border border-border p-5 text-sm text-muted-foreground">Thread not found.</div>;
   }
-  if (loading && startingPrompt) {
-    return <ThreadStartPreview prompt={startingPrompt} />;
-  }
   if (loading) {
-    return (
-      <section className="min-h-0 w-full min-w-0 flex-1">
-        <Loader />
-      </section>
-    );
+    return <ThreadStartPreview prompt={startingPrompt} />;
   }
   if (messageLoadFailed) {
     return (
@@ -414,19 +413,19 @@ function ProjectThreadPageContent() {
   const { isAuthenticated, project, thread, sidebarThreads, modelProviders } =
     useThreadPageQueries(projectId, threadId);
   const pilot = usePilotState({ threadId, thread, sidebarThreads, isAuthenticated });
-  const messages = useThreadMessages(
-    threadId,
-    isAuthenticated,
-    Boolean(thread && !activeRun(thread)),
-  );
   const diffPanel = useThreadDiffPanel({
     diffDeepLink,
     isPilot: pilot.isPilot,
     pilotView: pilot.pilotView,
     setPilotView: pilot.setPilotView,
   });
+  const messages = useThreadMessages(threadId, isAuthenticated, {
+    showCached: Boolean(thread && !activeRun(thread)),
+    wholeHistory: diffPanel.diffPanelOpen,
+  });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
+  const diffCount = changeCountLabel(diffPanel.diffCount, messages.earlier.more);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
   const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
     setSideThreadLink({ threadId: sideThreadId, draft });
@@ -439,13 +438,14 @@ function ProjectThreadPageContent() {
         projectId={projectId}
         threadId={threadId}
         thread={thread}
+        listedTitle={sidebarThreads?.find((entry) => entry.threadId === threadId)?.title}
         startingPrompt={status.startingPrompt}
         pilotOfThread={pilot.pilotOfThread}
         coordinatorOnly={status.coordinatorOnly}
         gitStatusEnabled={status.gitStatusEnabled}
         commitDisabled={projectDisabled || status.loading || status.notFound}
         diffVisible={diffPanel.diffVisible}
-        diffCount={diffPanel.diffCount}
+        diffCount={diffCount}
         onDiffPanelOpenChange={diffPanel.handleDiffPanelOpenChange}
         onOpenSideThread={openSideThread}
       />
@@ -461,7 +461,7 @@ function ProjectThreadPageContent() {
       ) : (
         <ThreadViewTabs
           changesOpen={diffPanel.diffPanelOpen}
-          changesCount={diffPanel.diffCount}
+          changesCount={diffCount}
           onChangesOpenChange={diffPanel.handleDiffPanelOpenChange}
         />
       )}
@@ -479,6 +479,7 @@ function ProjectThreadPageContent() {
               threadId={threadId}
               currentRunId={activeRun(thread)?.runId}
               initialMessages={messages.initialMessages ?? []}
+              earlierMessages={messages.earlier}
               lastReplyPersisted={messages.lastReplyPersisted}
               initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
               {...threadChatAgentSelection(selection, thread)}
@@ -503,7 +504,7 @@ function ProjectThreadPageContent() {
 function ProjectThreadPage() {
   const { threadId } = Route.useParams();
   return (
-    <Suspense key={threadId} fallback={<Loader />}>
+    <Suspense key={threadId} fallback={null}>
       <ProjectThreadPageContent />
     </Suspense>
   );

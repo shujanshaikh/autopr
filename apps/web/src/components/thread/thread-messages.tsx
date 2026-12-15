@@ -30,6 +30,7 @@ import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
+  ConversationLoadEarlier,
   ConversationMessage,
   ConversationMessageNavigation,
   ConversationScrollButton,
@@ -55,6 +56,7 @@ import {
   getAssistantRunUsage,
   readAssistantRunMetadata,
 } from "@autopr/shared/assistant-message-metadata";
+import type { EarlierMessages } from "#/lib/thread-messages-query";
 import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
 import {
   Tool,
@@ -386,8 +388,28 @@ function AssistantRunTimerRow({
   );
 }
 
+const OLDER_MESSAGES_AT_ONCE = 4;
+
+const latestTurnStart = (messages: UIMessage[]) =>
+  Math.max(0, messages.findLastIndex((message) => message.role === "user"));
+
+function useShownMessages(messages: UIMessage[], earlierMessages: EarlierMessages | undefined) {
+  const [firstShownId, setFirstShownId] = useState(() => messages[latestTurnStart(messages)]?.id);
+  const firstShown = messages.findIndex((message) => message.id === firstShownId);
+  const hidden = firstShownId === undefined ? 0 : firstShown === -1 ? latestTurnStart(messages) : firstShown;
+  const shown = useMemo(() => hidden === 0 ? messages : messages.slice(hidden), [hidden, messages]);
+  const nextShownId = messages[Math.max(0, hidden - OLDER_MESSAGES_AT_ONCE)]?.id;
+  const showOlder = useCallback(() => setFirstShownId(nextShownId), [nextShownId]);
+  const earlier = useMemo(
+    () => hidden > 0 ? { more: true, loading: false, failed: false, load: showOlder } : earlierMessages,
+    [earlierMessages, hidden, showOlder],
+  );
+  return { shown, earlier };
+}
+
 export function ThreadMessages({
-  messages,
+  messages: allMessages,
+  earlierMessages: unloadedMessages,
   ready,
   error,
   initialPrompt,
@@ -404,6 +426,7 @@ export function ThreadMessages({
   emptyState,
 }: {
   messages: UIMessage[];
+  earlierMessages?: EarlierMessages;
   ready: boolean;
   error?: Error;
   initialPrompt?: string;
@@ -420,6 +443,7 @@ export function ThreadMessages({
   emptyState?: ReactNode;
 }) {
   const { scrollMessagesToTop } = useUserPreferences().preferences;
+  const { shown: messages, earlier: earlierMessages } = useShownMessages(allMessages, unloadedMessages);
   const displayedMessages = useMemo<UIMessage[]>(
     () => messages.length === 0 && initialPrompt
       ? [{ id: "thread-start-prompt", role: "user", parts: [{ type: "text", text: initialPrompt }] }]
@@ -434,6 +458,8 @@ export function ThreadMessages({
       return { message, messageKey: count === 0 ? message.id : `${message.id}-${count}` };
     });
   }, [displayedMessages]);
+  const [openedAtMessageId] = useState(() => displayedMessages.at(-1)?.id);
+  const lastSettledIndex = Math.max(0, displayedMessages.findIndex((message) => message.id === openedAtMessageId));
   const userMessageNavigation: Array<{ id: string; preview: string }> = [];
   for (const message of messages) {
     if (message.role === "user") {
@@ -449,10 +475,10 @@ export function ThreadMessages({
 
   return (
   <Conversation autoScroll={!scrollMessagesToTop} className="minimal-scrollbar h-full min-h-0">
-    <ConversationContent className="px-(--chat-gutter) pb-[var(--composer-dock-height,10.5rem)]">
+    <ConversationContent firstMessageId={displayedMessages[0]?.id} followEnd={!scrollMessagesToTop} className="px-(--chat-gutter) pb-[var(--composer-dock-height,10.5rem)]">
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
-      : keyedMessages.length > 0 ? <div aria-hidden="true" className="min-h-0 flex-1" /> : null}
+      : null}
     {keyedMessages.length === 0 && emptyState ? emptyState : keyedMessages.length === 0 ? (
       <ConversationEmptyState className="mx-auto max-w-4xl items-start px-4 py-10 text-left">
         <div className="max-w-xl">
@@ -483,7 +509,7 @@ export function ThreadMessages({
       </ConversationEmptyState>
     ) : null}
   
-    {keyedMessages.map(({ message, messageKey }) => {
+    {keyedMessages.map(({ message, messageKey }, messageIndex) => {
       const filteredParts = message.parts.filter(Boolean).map(readMachineToolPart);
       type GroupedItem =
         | { kind: "single"; part: (typeof filteredParts)[number]; stableKey: string }
@@ -708,6 +734,7 @@ export function ThreadMessages({
         <ConversationMessage
           key={messageKey}
           messageId={message.id}
+          className={cn(messageIndex === 0 && displayedMessages === messages && "mt-auto")}
           scrollAnchor={isUser && scrollMessagesToTop}
         >
           <MessageGroup className="gap-0">
@@ -717,7 +744,7 @@ export function ThreadMessages({
               className={cn(
                 "mx-auto w-full min-w-0 max-w-4xl px-4",
                 isUser ? "py-2.5" : "py-3.5",
-                messageKey === keyedMessages[0]?.messageKey && "animate-none!",
+                messageIndex <= lastSettledIndex && "animate-none!",
               )}
             >
               <MessageContent
@@ -820,6 +847,13 @@ export function ThreadMessages({
   
     {awaitingAgentResponse || displayedMessages !== messages ? <AwaitingAgentIndicator startedAt={activeRunStartedAt} /> : null}
     <div className="h-8 shrink-0" />
+    {earlierMessages?.more ? (
+      <ConversationLoadEarlier
+        loading={earlierMessages.loading}
+        failed={earlierMessages.failed}
+        onLoad={earlierMessages.load}
+      />
+    ) : null}
     </ConversationContent>
     <ConversationMessageNavigation messages={userMessageNavigation} />
     <ConversationScrollButton className="bottom-[calc(var(--composer-dock-height,10.5rem)+0.5rem)]" />

@@ -10,8 +10,8 @@ import {
   useMessageScrollerVisibility,
 } from "@shadcn/react/message-scroller";
 import { ArrowDownIcon } from "lucide-react";
-import type { ComponentProps } from "react";
-import { useCallback, useMemo } from "react";
+import type { ComponentProps, RefObject } from "react";
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 export type ConversationProps = ComponentProps<typeof MessageScroller.Root> & {
   autoScroll?: boolean;
@@ -33,21 +33,77 @@ export const Conversation = ({
   </MessageScroller.Provider>
 );
 
+type ReadingPosition = { message: HTMLElement; top: number; atEnd: boolean };
+
+type KeepPlaceOnPrependProps = {
+  firstMessageId: string | undefined;
+  viewportRef: RefObject<HTMLDivElement | null>;
+  followEnd: () => boolean;
+};
+
+class KeepPlaceOnPrepend extends Component<KeepPlaceOnPrependProps> {
+  override getSnapshotBeforeUpdate(previous: KeepPlaceOnPrependProps): ReadingPosition | null {
+    const viewport = this.props.viewportRef.current;
+    if (!viewport || previous.firstMessageId === this.props.firstMessageId) return null;
+    const viewportTop = viewport.getBoundingClientRect().top;
+    const atEnd = !viewport.dataset.scrollable?.includes("end");
+    for (const message of viewport.querySelectorAll<HTMLElement>("[data-message-id]")) {
+      const { top, bottom } = message.getBoundingClientRect();
+      if (bottom > viewportTop) return { message, top, atEnd };
+    }
+    return null;
+  }
+
+  override componentDidUpdate(_props: unknown, _state: unknown, position: ReadingPosition | null) {
+    const viewport = this.props.viewportRef.current;
+    if (!viewport || !position?.message.isConnected) return;
+    if (!position.atEnd || !this.props.followEnd()) {
+      viewport.scrollTop += position.message.getBoundingClientRect().top - position.top;
+    }
+    viewport.dispatchEvent(new Event("scroll"));
+  }
+
+  override render() {
+    return null;
+  }
+}
+
 export type ConversationContentProps = ComponentProps<
   typeof MessageScroller.Content
->;
+> & {
+  firstMessageId?: string;
+  followEnd?: boolean;
+};
 
 export const ConversationContent = ({
   className,
+  firstMessageId,
+  followEnd = false,
   ...props
-}: ConversationContentProps) => (
-  <MessageScroller.Viewport className="h-full w-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+}: ConversationContentProps) => {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const { scrollToEnd } = useMessageScroller();
+  return (
+  <MessageScroller.Viewport
+    ref={viewportRef}
+    data-slot="conversation-viewport"
+    className={cn(
+      "h-full w-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain",
+      followEnd && "[&:not([data-scrollable~=end])]:[overflow-anchor:none]",
+    )}
+  >
     <MessageScroller.Content
-      className={cn("flex min-h-full w-full min-w-0 max-w-full flex-col gap-0", className)}
+      className={cn("relative flex min-h-full w-full min-w-0 max-w-full flex-col gap-0", className)}
       {...props}
     />
+    <KeepPlaceOnPrepend
+      firstMessageId={firstMessageId}
+      viewportRef={viewportRef}
+      followEnd={() => followEnd && scrollToEnd()}
+    />
   </MessageScroller.Viewport>
-);
+  );
+};
 
 export type ConversationMessageProps = ComponentProps<
   typeof MessageScroller.Item
@@ -59,6 +115,51 @@ export const ConversationMessage = ({
 }: ConversationMessageProps) => (
   <MessageScroller.Item className={cn("w-full min-w-0 max-w-full", className)} {...props} />
 );
+
+const LOAD_EARLIER_MARGIN = "4000px 0px 0px 0px";
+
+export type ConversationLoadEarlierProps = {
+  loading: boolean;
+  failed: boolean;
+  onLoad: () => void;
+};
+
+export const ConversationLoadEarlier = ({ loading, failed, onLoad }: ConversationLoadEarlierProps) => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const viewport = ref.current?.closest('[data-slot="conversation-viewport"]');
+    if (viewport && !loading && !failed && viewport.scrollHeight <= viewport.clientHeight) onLoad();
+  }, [failed, loading, onLoad]);
+
+  useEffect(() => {
+    const marker = ref.current;
+    if (!marker || loading || failed || typeof IntersectionObserver === "undefined") return;
+    const viewport = marker.closest('[data-slot="conversation-viewport"]');
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) startTransition(onLoad);
+      },
+      { root: viewport, rootMargin: LOAD_EARLIER_MARGIN },
+    );
+    observer.observe(marker);
+    return () => observer.disconnect();
+  }, [failed, loading, onLoad]);
+
+  return (
+    <div ref={ref} className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-10 items-center justify-center text-xs text-muted-foreground">
+      {failed ? (
+        <button
+          type="button"
+          onClick={onLoad}
+          className="pointer-events-auto rounded-full bg-[color:var(--project-panel-soft,var(--popover))] px-3 py-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
+        >
+          Could not load earlier messages. Try again
+        </button>
+      ) : null}
+    </div>
+  );
+};
 
 export type ConversationEmptyStateProps = ComponentProps<"div">;
 

@@ -2,6 +2,7 @@ import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  changeCountLabel,
   changedFilesForMessage,
   createDiffPromptContext,
   mergeChangedFilesWithWorkspace,
@@ -114,5 +115,12 @@ describe("diff prompt contexts", () => {
     };
     expect(parseThreadDiffSearch({ ...expected, line: 2, lineEnd: 3 })).toEqual(expected);
     expect(parseThreadDiffSearch({ ...expected, line: "2", lineEnd: "3" })).toEqual(expected);
+  });
+});
+
+describe("changeCountLabel", () => {
+  it("marks a count that does not cover the whole thread yet", () => {
+    expect([changeCountLabel(0, true), changeCountLabel(3, false), changeCountLabel(3, true), changeCountLabel(120, true)])
+      .toEqual([undefined, "3", "3+", "99+"]);
   });
 });

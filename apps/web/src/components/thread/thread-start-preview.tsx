@@ -44,12 +44,12 @@ export function ThreadHeaderBar({ children }: { children: ReactNode }) {
 
 export function ThreadViewTabs({
   changesOpen,
-  changesCount = 0,
+  changesCount,
   disabled,
   onChangesOpenChange,
 }: {
   changesOpen: boolean;
-  changesCount?: number;
+  changesCount?: string;
   disabled?: boolean;
   onChangesOpenChange: (open: boolean) => void;
 }) {
@@ -87,9 +87,9 @@ export function ThreadViewTabs({
         >
           <GitCompareArrows className="size-3.5" aria-hidden="true" />
           Changes
-          {changesCount > 0 ? (
+          {changesCount ? (
             <span className="min-w-4.5 rounded-full bg-primary px-1.5 text-center font-mono text-[10px] leading-4 tabular-nums text-primary-foreground">
-              {changesCount > 99 ? "99+" : changesCount}
+              {changesCount}
             </span>
           ) : null}
         </button>
@@ -101,7 +101,7 @@ export function ThreadViewTabs({
 const threadViewTabClassName =
   "relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-[8px] text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-60";
 
-export function ThreadStartPreview({ prompt, header }: { prompt: string; header?: string }) {
+export function ThreadStartPreview({ prompt, header }: { prompt?: string; header?: string }) {
   const [startedAt] = useState(() => Date.now());
   const dockRef = useRef<HTMLDivElement>(null);
 
@@ -133,7 +133,8 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
             messages={NO_MESSAGES}
             ready={false}
             initialPrompt={prompt}
-            awaitingAgentResponse
+            awaitingAgentResponse={Boolean(prompt)}
+            emptyState={prompt ? undefined : <></>}
             activeRunStartedAt={startedAt}
             onSubmitMessage={ignore}
             diffEntries={NO_MESSAGES}
@@ -141,14 +142,14 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
             onSelectChangedFile={ignore}
           />
         </div>
-        <div ref={dockRef} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div ref={dockRef} inert={!prompt} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto w-full min-w-0 max-w-4xl">
             <PromptInputProvider>
               <PromptInput className="autopr-chat-composer relative z-10 min-w-0 max-w-full" onSubmit={ignore}>
                 <PromptInputBody>
                   <div className="relative w-full min-w-0">
                     <PromptInputTextarea
-                      disabled
+                      disabled={Boolean(prompt)}
                       placeholder="Ask anything, or describe the next change"
                       rows={1}
                       aria-label="Follow-up prompt"
@@ -158,7 +159,7 @@ export function ThreadStartPreview({ prompt, header }: { prompt: string; header?
                 </PromptInputBody>
                 <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
                   <span className="min-w-0 flex-1" />
-                  <PromptInputSubmit className="size-8 shrink-0 rounded-[10px]" status="submitted" disabled />
+                  <PromptInputSubmit className="size-8 shrink-0 rounded-[10px]" status={prompt ? "submitted" : "ready"} disabled={Boolean(prompt)} />
                 </PromptInputFooter>
               </PromptInput>
               <div className="flex h-8.5 min-w-0 items-center px-1.5 pt-1.5" />

@@ -87,6 +87,12 @@ export function mergeChangedFilesWithWorkspace(
   return summaries;
 }
 
+export function changeCountLabel(count: number, moreUnloaded: boolean) {
+  if (count === 0) return undefined;
+  if (count > 99) return "99+";
+  return moreUnloaded ? `${count}+` : String(count);
+}
+
 export type DiffPromptContext = {
   id: string;
   file: string;

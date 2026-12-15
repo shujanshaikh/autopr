@@ -4,7 +4,9 @@ import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
 import { deferMachineToolContent, machineToolContent } from "@autopr/shared/deferred-tool-content";
+import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
 import { Clock, Effect, Schema } from "effect";
@@ -12,7 +14,7 @@ import { HttpClient } from "effect/http";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { action, type DatabaseReader, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { runMutation, runQuery, type ActionContext } from "./lib/action";
 import {
   hashAgentPersistenceToken,
@@ -180,23 +182,50 @@ const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
     concurrency: "unbounded",
   });
 
+const ownLatestUserMessage = Effect.fnUntraced(function* (threadId: string) {
+  const identity = yield* currentIdentity;
+  const message = identity ? yield* latestUserMessage(threadId) : null;
+  return message && message.authorId === identity?.subject ? message : null;
+});
+
+const messagesBefore = (db: DatabaseReader, latestUser: MessageDoc) => db
+  .query("messages")
+  .withIndex("by_thread_created", (q) => q.eq("threadId", latestUser.threadId).lt("createdAt", latestUser.createdAt));
+
 export const listEarlierTurns = query({
   args: {
     threadId: v.string(),
   },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    const identity = yield* currentIdentity;
-    const latestUser = identity ? yield* latestUserMessage(args.threadId) : null;
-    if (!identity || !latestUser || latestUser.authorId !== identity.subject) {
-      return [];
-    }
+    const latestUser = yield* ownLatestUserMessage(args.threadId);
+    if (!latestUser) return [];
 
-    const messages = yield* dbRead((db) => db
-      .query("messages")
-      .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId).lt("createdAt", latestUser.createdAt))
-      .collect());
+    const messages = yield* dbRead((db) => messagesBefore(db, latestUser).collect());
+    return yield* withFreshFileUrls(latestUser.authorId, messages);
+  })),
+});
 
-    return yield* withFreshFileUrls(identity.subject, messages);
+export const pageEarlierTurns = query({
+  args: {
+    threadId: v.string(),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const latestUser = yield* ownLatestUserMessage(args.threadId);
+    if (!latestUser) return { page: [], isDone: true, continueCursor: "" };
+
+    const result = yield* dbRead((db) => messagesBefore(db, latestUser).order("desc").paginate(args.paginationOpts));
+    return { ...result, page: yield* withFreshFileUrls(latestUser.authorId, result.page) };
+  })),
+});
+
+export const earlierTurnsCost = query({
+  args: {
+    threadId: v.string(),
+  },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const latestUser = yield* ownLatestUserMessage(args.threadId);
+    return modelCostTotals(latestUser ? yield* dbRead((db) => messagesBefore(db, latestUser).collect()) : []);
   })),
 });
 
@@ -287,14 +316,12 @@ export const listAssistantPieceMessagesForHydrationInternal = internalQuery({
       return null;
     }
 
-    const requested = new Set(args.messageIds);
-    const messages = yield* dbRead((db) => db
+    const messages = yield* Effect.forEach(new Set(args.messageIds), (messageId) => dbRead((db) => db
       .query("messages")
-      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
-      .collect());
+      .withIndex("by_thread_message_id", (q) => q.eq("threadId", args.threadId).eq("messageId", messageId))
+      .collect()), { concurrency: "unbounded" });
 
-    return messages.filter((message) =>
-      requested.has(message.messageId) && message.role === "assistant" && message.authorId === args.authorId);
+    return messages.flat().filter((message) => message.role === "assistant" && message.authorId === args.authorId);
   })),
 });
 

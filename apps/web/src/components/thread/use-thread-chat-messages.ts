@@ -1,4 +1,5 @@
 import type { UseChatHelpers } from "@ai-sdk/react";
+import { api } from "@autopr/backend/convex/_generated/api";
 import { mergePersistedAssistantParts } from "@autopr/shared/assistant-parts";
 import {
   firstUserMessageForTitle,
@@ -6,6 +7,7 @@ import {
   threadTitleRetryDelayMs,
 } from "@autopr/shared/thread-title";
 import type { UIMessage } from "ai";
+import { useQuery } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -95,15 +97,26 @@ export function useThreadTitleGeneration({
   featureBranch,
   worktreeStatus,
   messages,
+  startUnloaded,
 }: Omit<ThreadTitleState, "threadId"> & {
   projectId: string;
   threadId: string;
   messages: UIMessage[];
+  startUnloaded: boolean;
 }) {
-  const firstUserTitleMessage = useMemo(
-    () => firstUserMessageForTitle(messages),
-    [messages],
+  const needsMetadata = shouldRequestThreadMetadata({ title, featureBranch, threadId, worktreeStatus });
+  const [titleSource, setTitleSource] = useState<{ threadId: string; message: string }>();
+  const knownTitleMessage = titleSource?.threadId === threadId ? titleSource.message : undefined;
+  const storedTitleMessage = useQuery(
+    api.messages.getFirstUserMessageForTitle,
+    needsMetadata && startUnloaded && !knownTitleMessage ? { threadId } : "skip",
   );
+  const loadedTitleMessage = useMemo(
+    () => startUnloaded ? undefined : firstUserMessageForTitle(messages),
+    [messages, startUnloaded],
+  );
+  const firstUserTitleMessage = knownTitleMessage ?? loadedTitleMessage ?? storedTitleMessage ?? undefined;
+  if (firstUserTitleMessage && !knownTitleMessage) setTitleSource({ threadId, message: firstUserTitleMessage });
   const [titleGenerationRetry, setTitleGenerationRetry] = useState({
     threadId,
     attempt: 0,
@@ -111,8 +124,6 @@ export function useThreadTitleGeneration({
   const titleGenerationAttempt = titleGenerationRetry.threadId === threadId
     ? titleGenerationRetry.attempt
     : 0;
-
-  const needsMetadata = shouldRequestThreadMetadata({ title, featureBranch, threadId, worktreeStatus });
 
   useEffect(() => {
     if (

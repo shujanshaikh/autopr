@@ -5,6 +5,7 @@ import {
   getAssistantRunCost,
   getAssistantRunUsage,
   readAssistantRunMetadata,
+  modelCostTotals,
   threadModelCost,
 } from "./assistant-message-metadata";
 
@@ -12,18 +13,20 @@ const turn = (usage: object) => ({ role: "assistant", metadata: { usage } });
 
 describe("threadModelCost", () => {
   it("adds up the thread's turns and counts the ones without a price", () => {
-    expect(threadModelCost([
-      { role: "user" },
-      turn({ inputTokens: 100, cost: { total: 0.25 } }),
-      turn({ inputTokens: 100 }),
-      turn({ inputTokens: 100, cost: { total: 0.5 } }),
-    ])).toEqual({ total: 0.75, unpricedTurns: 1 });
+    expect(threadModelCost(
+      modelCostTotals([
+        { role: "user" },
+        turn({ inputTokens: 100, cost: { total: 0.25 } }),
+        turn({ inputTokens: 100 }),
+      ]),
+      modelCostTotals([turn({ inputTokens: 100, cost: { total: 0.5 } })]),
+    )).toEqual({ total: 0.75, unpricedTurns: 1 });
   });
 
   it("is zero before the first turn reports usage and unknown when no turn has a price", () => {
-    expect(threadModelCost([])).toEqual({ total: 0, unpricedTurns: 0 });
-    expect(threadModelCost([{ role: "user" }, { role: "assistant" }])).toEqual({ total: 0, unpricedTurns: 0 });
-    expect(threadModelCost([turn({ inputTokens: 100 })])).toBeUndefined();
+    expect(threadModelCost(modelCostTotals([]))).toEqual({ total: 0, unpricedTurns: 0 });
+    expect(threadModelCost(modelCostTotals([{ role: "user" }, { role: "assistant" }]))).toEqual({ total: 0, unpricedTurns: 0 });
+    expect(threadModelCost(modelCostTotals([turn({ inputTokens: 100 })]))).toBeUndefined();
   });
 });
 
