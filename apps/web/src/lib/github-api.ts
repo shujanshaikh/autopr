@@ -710,8 +710,8 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     const branchNamesStartingWith = Effect.fn("GithubApi.branchNamesStartingWith")(function* (token: Token, owner: string, repo: string, prefix: string) {
-      const refs = yield* paginated(token, `${repoPath(owner, repo)}/git/matching-refs/heads/${encodeURI(prefix)}?per_page=100`, Schema.Struct({ ref: Schema.String }));
-      return refs.map(({ ref }) => ref.replace(/^refs\/heads\//, ""));
+      const refs = yield* paginated(token, `${repoPath(owner, repo)}/git/matching-refs/heads/${prefix}?per_page=100`, Schema.Struct({ ref: Schema.String }));
+      return refs.map(({ ref }) => ref.slice("refs/heads/".length));
     });
 
     const resolvePullRequest = Effect.fn("GithubApi.resolvePullRequest")(function* (

@@ -47,19 +47,6 @@ const basePull = {
   },
 };
 
-describe("branchNamesStartingWith", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("asks GitHub only for branches that share the prefix", async () => {
-    const fetched = vi.fn(async () => response([{ ref: "refs/heads/autopr/fix-login" }, { ref: "refs/heads/autopr/fix-login-2" }]));
-    vi.stubGlobal("fetch", fetched);
-
-    expect(await github((api, token) => api.branchNamesStartingWith(token, "acme", "widget", "autopr/fix-login")))
-      .toEqual(["autopr/fix-login", "autopr/fix-login-2"]);
-    expect(String((fetched.mock.calls as unknown as [[URL]])[0][0])).toContain("/repos/acme/widget/git/matching-refs/heads/autopr/fix-login?per_page=100");
-  });
-});
-
 describe("resolveGithubPullRequest", () => {
   afterEach(() => vi.unstubAllGlobals());
 

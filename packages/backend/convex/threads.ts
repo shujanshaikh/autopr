@@ -329,7 +329,6 @@ export const reserveWorktreeInternal = internalMutation({
     acquired: v.boolean(),
     ready: v.optional(v.boolean()),
     sandboxId: v.optional(v.string()),
-    featureBranch: v.optional(v.string()),
   }),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
@@ -351,10 +350,9 @@ export const reserveWorktreeInternal = internalMutation({
       return { acquired: false };
     }
     const shouldInvalidate = thread.worktreeStatus !== "ready";
-    const featureBranch = thread.featureBranch ?? args.featureBranch;
     yield* dbWrite((db) => db.patch(thread._id, {
       baseBranch: thread.baseBranch ?? args.baseBranch,
-      featureBranch,
+      featureBranch: thread.featureBranch ?? args.featureBranch,
       worktreeStatus: "provisioning",
       worktreeProvisionAttemptId: args.attemptId,
       worktreeError: undefined,
@@ -365,7 +363,7 @@ export const reserveWorktreeInternal = internalMutation({
       } : {}),
       updatedAt: now,
     }));
-    return { acquired: true, sandboxId: thread.sandboxId, featureBranch };
+    return { acquired: true, sandboxId: thread.sandboxId };
   })),
 });
 
@@ -733,15 +731,8 @@ export const claimFeatureBranchBeforeCheckout = mutation({
   returns: v.union(v.string(), v.null()),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
-    const neverCheckedOut = !thread.headSha && thread.worktreeStatus !== "ready" && thread.worktreeStatus !== "cleaned";
-    if (!neverCheckedOut || !hasOwnMachine(thread) || thread.pullRequest || !isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId)) {
-      return null;
-    }
-    const preferred = args.preferredBranch.trim();
-    if (!preferred || preferred.length > MAX_BRANCH_LENGTH) {
-      return yield* new ClientError({ code: "INVALID_FEATURE_BRANCH" });
-    }
-    const featureBranch = resolveAvailableThreadFeatureBranch(preferred, [...args.takenBranches, ...yield* siblingFeatureBranches(thread)]);
+    if (thread.headSha || !isTemporaryThreadFeatureBranch(thread.featureBranch, thread.threadId)) return null;
+    const featureBranch = resolveAvailableThreadFeatureBranch(args.preferredBranch, [...args.takenBranches, ...yield* siblingFeatureBranches(thread)]);
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(thread._id, { featureBranch, updatedAt: now }));
     return featureBranch;

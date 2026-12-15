@@ -68,7 +68,7 @@ function setup(state: Partial<Doc<"threads">>, options: { readyOnceTitled?: bool
     fakeWorkOSLayer,
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  const name = Effect.suspend(() => nameThread({ project, thread }, { message: "Make the dashboard load faster" })).pipe(Effect.provide(layer));
+  const name = Effect.suspend(() => nameThread(project, thread, "Make the dashboard load faster")).pipe(Effect.provide(layer));
   return { name, calls, commands, thread: () => thread };
 }
 

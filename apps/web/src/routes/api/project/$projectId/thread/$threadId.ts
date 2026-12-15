@@ -237,8 +237,8 @@ const act = Effect.fn("threadAction")(function* (request: Request, params: Threa
   const input = yield* decodeBody(ThreadAction, new ApiError({ status: 400, code: "INVALID_THREAD_ACTION", message: "Invalid thread action." }));
 
   if (input.action === "generate_title" || input.action === "regenerate_title") {
-    return yield* Effect.flatMap(loadThread(params), (context) =>
-      nameThread(context, { message: input.action === "generate_title" ? input.message : undefined })).pipe(
+    return yield* Effect.flatMap(loadThread(params), ({ project, thread }) =>
+      nameThread(project, thread, input.action === "generate_title" ? input.message : undefined)).pipe(
       Effect.map((named) => Response.json(named)),
       Effect.mapError(titleFailure),
     );

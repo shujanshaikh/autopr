@@ -161,7 +161,7 @@ export const generateThreadNames = Effect.fn("generateThreadNames")(function* (o
   });
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: NonEmptyTrimmed, branch: Schema.optional(Schema.String) }));
   const title = normalizeGeneratedThreadTitle(generated.title, options.message);
-  return { title, branch: createSemanticFeatureBranch(generated.branch?.trim() || title) };
+  return { title, branch: createSemanticFeatureBranch(generated.branch || title) };
 });
 
 type CommitPromptInput = MetadataContext & {
