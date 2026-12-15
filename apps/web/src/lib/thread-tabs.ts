@@ -37,6 +37,7 @@ export function withoutThreadTab(tabs: readonly ThreadTab[], threadId: string) {
   return { tabs: remaining, neighbor: remaining[index] ?? remaining[index - 1] };
 }
 
-export function knownThreadTabs(tabs: readonly ThreadTab[], threadIds: ReadonlySet<string>) {
-  return tabs.every((tab) => threadIds.has(tab.threadId)) ? tabs : tabs.filter((tab) => threadIds.has(tab.threadId));
+export function knownThreadTabs(tabs: readonly ThreadTab[], checkedIds: ReadonlySet<string>, knownIds: ReadonlySet<string>) {
+  const missing = (tab: ThreadTab) => checkedIds.has(tab.threadId) && !knownIds.has(tab.threadId);
+  return tabs.some(missing) ? tabs.filter((tab) => !missing(tab)) : tabs;
 }

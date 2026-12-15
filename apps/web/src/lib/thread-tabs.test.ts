@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { MAX_THREAD_TABS, withThreadTab } from "#/lib/thread-tabs";
+import { knownThreadTabs, MAX_THREAD_TABS, withThreadTab } from "#/lib/thread-tabs";
 
 const tab = (threadId: string) => ({ projectId: "p1", threadId });
 
@@ -13,5 +13,12 @@ describe("thread tabs", () => {
       ...full.slice(1).map((open) => open.threadId),
       "new",
     ]);
+  });
+
+  it("closes only tabs that were looked up and came back missing", () => {
+    const tabs = [tab("kept"), tab("deleted"), tab("just-opened")];
+    expect(knownThreadTabs(tabs, new Set(["kept", "deleted"]), new Set(["kept"])).map((open) => open.threadId))
+      .toEqual(["kept", "just-opened"]);
+    expect(knownThreadTabs(tabs, new Set(["kept"]), new Set(["kept"]))).toBe(tabs);
   });
 });

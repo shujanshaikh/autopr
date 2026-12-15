@@ -4,9 +4,9 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
-import { isThreadSettled } from "@autopr/shared/thread-settled";
+import { isThreadSettled, mergeThreadLists, settledThreadsBefore } from "@autopr/shared/thread-settled";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useQuery } from "convex/react";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import {
   Archive,
   Folder,
@@ -33,6 +33,8 @@ import type { RootStackParamList } from "../types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Projects">;
 type ThreadFilter = "all" | "archived";
+
+const SETTLED_PAGE_SIZE = 25;
 
 const threadKey = (thread: ThreadListRow) => thread.threadId;
 
@@ -98,9 +100,24 @@ export function ProjectsScreen({ navigation }: Props) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const projects = useQuery(api.projects.list, {});
-  const threads = useQuery(api.threads.listForSidebar, {});
+  const [settledBefore] = useState(() => settledThreadsBefore(Date.now()));
+  const liveThreads = useQuery(api.threads.listForSidebar, { settledBefore });
+  const settledPages = usePaginatedQuery(
+    api.threads.listSettledForSidebar,
+    { settledBefore },
+    { initialNumItems: SETTLED_PAGE_SIZE },
+  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ThreadFilter>("all");
+  const searchResults = useQuery(api.threads.searchForSidebar, search.trim() ? { search: search.trim() } : "skip");
+  const threads = useMemo(
+    () => liveThreads && mergeThreadLists([liveThreads, settledPages.results, searchResults])
+      .sort((left, right) => right.updatedAt - left.updatedAt),
+    [liveThreads, searchResults, settledPages.results],
+  );
+  const loadMoreThreads = useCallback(() => {
+    if (settledPages.status === "CanLoadMore") settledPages.loadMore(SETTLED_PAGE_SIZE);
+  }, [settledPages]);
 
   const projectById = useMemo(
     () => new Map((projects ?? []).map((project) => [project.projectId, project])),
@@ -203,6 +220,8 @@ export function ProjectsScreen({ navigation }: Props) {
         data={visibleThreads}
         keyboardDismissMode="on-drag"
         keyExtractor={threadKey}
+        onEndReached={loadMoreThreads}
+        onEndReachedThreshold={0.5}
         ListEmptyComponent={(
           <View style={styles.empty}>
             <Text style={[styles.emptyTitle, { color: theme.ink }]}>

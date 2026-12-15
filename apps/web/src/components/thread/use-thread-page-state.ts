@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { type PilotView, usePilotDigest } from "#/components/pilot/pilot-panel";
 import { useModelProviders } from "#/lib/model-providers";
+import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
 
 export type ThreadPageData = ReturnType<typeof useThreadPageQueries>;
 export type PilotState = ReturnType<typeof usePilotState>;
@@ -14,7 +15,7 @@ export function useThreadPageQueries(projectId: string, threadId: string) {
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const sidebarThreads = useQuery(api.threads.listForSidebar, isAuthenticated ? {} : "skip");
+  const sidebarThreads = useLiveSidebarThreads();
   const project = loadedProject === undefined
     ? projects?.find((entry) => entry.projectId === projectId)
     : loadedProject;

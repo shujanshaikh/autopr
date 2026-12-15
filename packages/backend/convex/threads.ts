@@ -1,4 +1,6 @@
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
+import { settledThreadsBefore } from "@autopr/shared/thread-settled";
+import { paginationOptsValidator } from "convex/server";
 import { v, type Infer } from "convex/values";
 import { Clock, Effect, Equal } from "effect";
 
@@ -29,6 +31,7 @@ import {
 } from "./lib/autopilot";
 import { releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
+import { liveSidebarThreads, searchSidebarThreads, settledSidebarThreads, tabThreads } from "./lib/sidebarThreads";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
@@ -665,19 +668,56 @@ export const listByProject = query({
 });
 
 export const listForSidebar = query({
-  args: {},
-  handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
+  args: { settledBefore: v.optional(v.number()) },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
     if (!identity) {
       return [];
     }
 
-    const threads = yield* dbRead((db) => db
-      .query("threads")
-      .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
-      .order("desc")
-      .collect());
-    return threads.flatMap((thread) => thread.parentThreadId || thread.subagent ? [] : [threadListRow(thread)]);
+    const settledBefore = args.settledBefore ?? settledThreadsBefore(yield* Clock.currentTimeMillis);
+    const threads = yield* liveSidebarThreads(identity.subject, settledBefore);
+    return threads.map(threadListRow);
+  })),
+});
+
+export const listSettledForSidebar = query({
+  args: { settledBefore: v.number(), paginationOpts: paginationOptsValidator },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) {
+      return { page: [], isDone: true, continueCursor: "" };
+    }
+
+    const result = yield* settledSidebarThreads(identity.subject, args.settledBefore, args.paginationOpts);
+    return { ...result, page: result.page.map(threadListRow) };
+  })),
+});
+
+export const searchForSidebar = query({
+  args: { search: v.string() },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    const search = args.search.trim();
+    if (!identity || !search) {
+      return [];
+    }
+
+    const threads = yield* searchSidebarThreads(identity.subject, search);
+    return threads.map(threadListRow);
+  })),
+});
+
+export const listForTabs = query({
+  args: { threadIds: v.array(v.string()) },
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const identity = yield* currentIdentity;
+    if (!identity) {
+      return [];
+    }
+
+    const threads = yield* tabThreads(identity.subject, args.threadIds);
+    return threads.map(threadListRow);
   })),
 });
 

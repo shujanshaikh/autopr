@@ -12,6 +12,10 @@ type Range = {
   gte: (field: string, value: number | string) => Range;
   lt: (field: string, value: number | string) => Range;
 };
+type SearchFilter = {
+  search: (field: string, text: string) => SearchFilter;
+  eq: (field: string, value: unknown) => SearchFilter;
+};
 
 function fieldValue(row: Record<string, unknown>, path: string): unknown {
   return path.split(".").reduce<unknown>((value, key) =>
@@ -84,6 +88,26 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
           lt: (field, value) => compare(field, value, (order) => order < 0),
         };
         range?.(builder);
+        return results(rowsOf(table).filter((row) => conditions.every((matches) => matches(row))));
+      },
+      withSearchIndex: (_index: string, filter: (q: SearchFilter) => SearchFilter) => {
+        const conditions: Array<(row: Row) => boolean> = [];
+        const builder: SearchFilter = {
+          search: (field, text) => {
+            const terms = text.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+            conditions.push((row) => {
+              const value = fieldValue(row, field);
+              const words = (typeof value === "string" ? value : "").toLocaleLowerCase().split(/\s+/);
+              return terms.every((term) => words.some((word) => word.startsWith(term)));
+            });
+            return builder;
+          },
+          eq: (field, value) => {
+            conditions.push((row) => fieldValue(row, field) === value);
+            return builder;
+          },
+        };
+        filter(builder);
         return results(rowsOf(table).filter((row) => conditions.every((matches) => matches(row))));
       },
     }),
