@@ -30,9 +30,19 @@ describe("model catalog", () => {
     expect(catalog.anthropic.models.map((model) => model.id)).toEqual([
       "claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5-20251001",
     ]);
-    expect(catalog.openai.models.map((model) => model.id)).toEqual(["gpt-5.6-terra"]);
+    expect(catalog.openai.models.map((model) => model.id)).toEqual(["gpt-5.6-terra", "gpt-6.1-terra"]);
     expect(catalog.openai.models[0]?.reasoningEfforts).toEqual(["none", "low"]);
     expect(catalog.anthropic).toMatchObject({ defaultModel: "claude-sonnet-5", utilityModel: "claude-haiku-4-5-20251001" });
+  });
+
+  it("lists GPT-6.1 Terra beside its siblings until the list carries it itself", () => {
+    const entry = (id: string, label: string) => ({ id, label, credentialIds: ["openai-api-key"] });
+    const labels = (...models: unknown[]) => parseModelCatalog({ codex: { models } }).openai.models.map((model) => model.label);
+    const astra = entry("gpt-6.3-astra", "GPT-6.3 Astra");
+    const sol = entry("gpt-6.1-sol", "GPT-6.1 Sol");
+    expect(labels(astra, sol)).toEqual(["GPT-6.3 Astra", "GPT-6.1 Terra", "GPT-6.1 Sol"]);
+    expect(labels(astra, sol, entry("gpt-6.1-terra", "Listed Terra"))).toEqual(["GPT-6.3 Astra", "GPT-6.1 Sol", "Listed Terra"]);
+    expect(labels()).toEqual([]);
   });
 
   it("finds a provider's chosen model, or its default when none is chosen", () => {
