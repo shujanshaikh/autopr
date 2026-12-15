@@ -42,12 +42,12 @@ export function CommandPalette({
   onOpenThread: (threadId: string) => void;
   onNewThread: (prompt?: string) => void;
   onOpenSettings: () => void;
-  onQueryChange?: (query: string) => void;
+  onQueryChange: (query: string) => void;
 }) {
   const [query, setStoredQuery] = useState("");
   const setQuery = (next: string) => {
     setStoredQuery(next);
-    onQueryChange?.(next);
+    onQueryChange(next);
   };
   const run = (action: () => void) => {
     onOpenChange(false);

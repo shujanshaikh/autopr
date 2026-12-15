@@ -29,9 +29,8 @@ import {
   type RunOutcome,
   runOutcomeValidator,
 } from "./lib/autopilot";
-import { releaseCrew } from "./lib/pilot";
+import { crewOf, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
-import { liveSidebarThreads, searchSidebarThreads, settledSidebarThreads, tabThreads } from "./lib/sidebarThreads";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
@@ -675,9 +674,36 @@ export const listForSidebar = query({
       return [];
     }
 
+    const authorId = identity.subject;
     const settledBefore = args.settledBefore ?? settledThreadsBefore(yield* Clock.currentTimeMillis);
-    const threads = yield* liveSidebarThreads(identity.subject, settledBefore);
-    return threads.map(threadListRow);
+    const [recent, snoozed, keptActive, pilots] = yield* Effect.all([
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_top_level_updated", (q) => q
+          .eq("authorId", authorId)
+          .eq("parentThreadId", undefined)
+          .eq("subagent.parentThreadId", undefined)
+          .gte("updatedAt", settledBefore))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_snoozed", (q) => q.eq("authorId", authorId).gte("snoozedUntil", settledBefore))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_settled_override", (q) => q.eq("authorId", authorId).eq("settledOverride", "active"))
+        .collect()),
+      dbRead((db) => db
+        .query("threads")
+        .withIndex("by_author_pilot", (q) => q.eq("authorId", authorId).gte("pilot.face", ""))
+        .collect()),
+    ], { concurrency: "unbounded" });
+    const crews = yield* Effect.forEach(pilots, crewOf, { concurrency: "unbounded" });
+    const threads = new Map<string, Doc<"threads">>();
+    for (const thread of [...recent, ...snoozed, ...keptActive, ...pilots, ...crews.flat()]) {
+      if (!thread.parentThreadId && !thread.subagent) threads.set(thread.threadId, thread);
+    }
+    return [...threads.values()].sort((left, right) => right.updatedAt - left.updatedAt).map(threadListRow);
   })),
 });
 
@@ -689,7 +715,15 @@ export const listSettledForSidebar = query({
       return { page: [], isDone: true, continueCursor: "" };
     }
 
-    const result = yield* settledSidebarThreads(identity.subject, args.settledBefore, args.paginationOpts);
+    const result = yield* dbRead((db) => db
+      .query("threads")
+      .withIndex("by_author_top_level_updated", (q) => q
+        .eq("authorId", identity.subject)
+        .eq("parentThreadId", undefined)
+        .eq("subagent.parentThreadId", undefined)
+        .lt("updatedAt", args.settledBefore))
+      .order("desc")
+      .paginate(args.paginationOpts));
     return { ...result, page: result.page.map(threadListRow) };
   })),
 });
@@ -698,12 +732,18 @@ export const searchForSidebar = query({
   args: { search: v.string() },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
-    const search = args.search.trim();
-    if (!identity || !search) {
+    if (!identity) {
       return [];
     }
 
-    const threads = yield* searchSidebarThreads(identity.subject, search);
+    const threads = yield* dbRead((db) => db
+      .query("threads")
+      .withSearchIndex("search_title", (q) => q
+        .search("title", args.search)
+        .eq("authorId", identity.subject)
+        .eq("parentThreadId", undefined)
+        .eq("subagent.parentThreadId", undefined))
+      .take(50));
     return threads.map(threadListRow);
   })),
 });
@@ -716,8 +756,12 @@ export const listForTabs = query({
       return [];
     }
 
-    const threads = yield* tabThreads(identity.subject, args.threadIds);
-    return threads.map(threadListRow);
+    const threads = yield* Effect.forEach(
+      args.threadIds,
+      (threadId) => findOwnedThread(threadId, identity.subject),
+      { concurrency: "unbounded" },
+    );
+    return threads.flatMap((thread) => thread && !thread.parentThreadId && !thread.subagent ? [threadListRow(thread)] : []);
   })),
 });
 

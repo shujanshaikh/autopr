@@ -34,7 +34,7 @@ import { PilotRow } from "#/components/pilot/pilot-row";
 import { CommandPalette } from "#/components/command-palette";
 import { AutoprIcon } from "#/components/icons/autopr-logo";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useConvex, useMutation } from "convex/react";
+import { useConvex, useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowRightLeft,
@@ -70,6 +70,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useDeferredValue,
   useEffectEvent,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -89,7 +90,7 @@ import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { threadApi } from "@autopr/shared/web-api";
 import { isThreadSettled, mergeThreadLists } from "@autopr/shared/thread-settled";
 import type { PullRequestSignal, ThreadActivity } from "@autopr/backend/convex/lib/threadListRow";
-import { useSettledSidebarThreads, useSidebarThreadSearch } from "#/lib/sidebar-threads";
+import { sidebarSettledBefore } from "#/lib/sidebar-threads";
 import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
 import {
@@ -833,11 +834,11 @@ type ThreadRowOptions = {
 function sidebarListState(
   threads: WorkspaceThread[] | undefined,
   projects: WorkspaceProject[] | undefined,
-  threadCount: number,
+  hasThreads: boolean,
 ) {
   if (threads === undefined || projects === undefined) return "loading";
   if (projects.length === 0) return "no-projects";
-  return threadCount === 0 ? "empty" : "ready";
+  return hasThreads ? "ready" : "empty";
 }
 
 function SidebarSearchField({
@@ -1086,7 +1087,7 @@ function SidebarThreadList({
             : undefined,
         });
       })}
-      {settled.length > 0 ? (
+      {settled.length > 0 || moreSettled ? (
         <li className="list-none">
           <button
             type="button"
@@ -1276,8 +1277,14 @@ export function WorkspaceSidebar({
     [nowTimestamp],
   );
 
-  const settledPages = useSettledSidebarThreads();
-  const searchResults = useSidebarThreadSearch(paletteOpen ? paletteQuery : searchQuery);
+  const { isAuthenticated } = useConvexAuth();
+  const settledPages = usePaginatedQuery(
+    api.threads.listSettledForSidebar,
+    isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip",
+    { initialNumItems: SETTLED_INITIAL_COUNT },
+  );
+  const serverSearch = useDeferredValue((paletteOpen ? paletteQuery : searchQuery).trim());
+  const searchResults = useQuery(api.threads.searchForSidebar, isAuthenticated && serverSearch ? { search: serverSearch } : "skip");
   const threads = useMemo(
     () => liveThreads && mergeThreadLists([liveThreads, settledPages.results, searchResults]),
     [liveThreads, searchResults, settledPages.results],
@@ -1330,7 +1337,7 @@ export function WorkspaceSidebar({
   );
   const hiddenSettledCount = settledExpanded ? Math.max(0, settled.length - visibleSettled.length) : 0;
   const threadCount = pinned.length + active.length + snoozed.length + settled.length;
-  const listState = sidebarListState(threads, projects, threadCount);
+  const listState = sidebarListState(threads, projects, threadCount > 0 || moreSettled);
   const visibleThreads = useMemo(
     () => [...pinned, ...active, ...visibleSnoozed, ...visibleSettled],
     [active, pinned, visibleSettled, visibleSnoozed],

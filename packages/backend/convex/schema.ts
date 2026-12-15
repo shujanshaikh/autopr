@@ -183,7 +183,7 @@ export default defineSchema({
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"])
-    .searchIndex("search_title", { searchField: "title", filterFields: ["authorId"] }),
+    .searchIndex("search_title", { searchField: "title", filterFields: ["authorId", "parentThreadId", "subagent.parentThreadId"] }),
 
   gitOperations: defineTable({
     operationId: v.string(),

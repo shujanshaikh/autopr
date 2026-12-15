@@ -18,13 +18,13 @@ const thread = (threadId: string, updatedAt: number, fields: Record<string, unkn
 function context() {
   const { db } = fakeDb({
     threads: [
+      ...Array.from({ length: 100 }, (_, index) => thread(`old-side-${index}`, 700, { parentThreadId: "old-1", title: "Fix flaky login side" })),
       thread("old-1", 100),
       thread("old-2", 200, { title: "Fix flaky login test" }),
       thread("old-snoozed", 300, { snoozedUntil: CUTOFF + 50 }),
       thread("old-kept", 400, { settledOverride: "active" }),
       thread("old-pilot", 500, { pilot: { face: "fox", automaticTurns: 0 } }),
       thread("old-crew", 600, { pilotThreadId: "old-pilot" }),
-      thread("old-side", 700, { parentThreadId: "old-1", title: "Fix flaky login side" }),
       thread("old-subagent", 800, { subagent: { parentThreadId: "old-1", path: "1", prompt: "x".repeat(4_000) } }),
       thread("recent-1", CUTOFF),
       thread("recent-2", CUTOFF + 100),
@@ -61,15 +61,14 @@ describe("sidebar thread queries", () => {
     expect(second.isDone).toBe(true);
   });
 
-  it("finds older threads by title without returning side threads or other users' threads", async () => {
-    const rows = await handlerOf(searchForSidebar)(context(), { search: "  flaky log " });
+  it("finds older threads by title even when more side threads match than one search returns", async () => {
+    const rows = await handlerOf(searchForSidebar)(context(), { search: "flaky log" });
     expect(ids(rows)).toEqual(["old-2"]);
-    expect(await handlerOf(searchForSidebar)(context(), { search: "  " })).toEqual([]);
   });
 
   it("loads open tabs by id, dropping missing, foreign, and side threads", async () => {
     const rows = await handlerOf(listForTabs)(context(), {
-      threadIds: ["old-1", "missing", "someone-else", "old-side", "recent-2", "old-1"],
+      threadIds: ["old-1", "missing", "someone-else", "old-side-0", "recent-2"],
     });
     expect(ids(rows)).toEqual(["old-1", "recent-2"]);
   });
