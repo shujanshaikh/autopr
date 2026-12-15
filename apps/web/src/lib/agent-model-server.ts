@@ -21,7 +21,8 @@ export interface ModelSelection {
 type ModelUse = "agent" | "utility";
 type ProviderOptions = NonNullable<HarnessModel["providerOptions"]>;
 
-const forProvider = (options: object) => options as ProviderOptions[string];
+const forAnthropic = (options: AnthropicLanguageModelOptions): ProviderOptions => ({ anthropic: options as ProviderOptions[string] });
+const forOpenAI = (options: OpenAILanguageModelResponsesOptions): ProviderOptions => ({ openai: options });
 
 const COMPACT_ABOVE_INPUT_TOKENS = 200_000;
 const CLEAR_ABOVE_INPUT_TOKENS = 120_000;
@@ -74,15 +75,15 @@ function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse
   const model = createAnthropic({ apiKey })(selection.model);
   const effort = selection.reasoningEffort;
   if (use === "utility") {
-    return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } };
+    return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: forAnthropic({ cacheControl: { type: "ephemeral" } }) };
   }
   const options = anthropicOptions(selection.model, effort);
   return {
     model,
     family: "claude",
     ...(effort && !options.effort ? { reasoning: effort } : {}),
-    providerOptions: { anthropic: forProvider(options) },
-    instructionOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } },
+    providerOptions: forAnthropic(options),
+    instructionOptions: forAnthropic({ cacheControl: { type: "ephemeral", ttl: "1h" } }),
   };
 }
 
@@ -90,17 +91,16 @@ function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
   const provider = createOpenAI({ apiKey });
   const model = provider(selection.model);
   const reasoning = selection.reasoningEffort ? { reasoning: selection.reasoningEffort } : {};
-  if (use === "utility") return { model, ...reasoning, providerOptions: { openai: { store: false } } };
-  const options: OpenAILanguageModelResponsesOptions = {
-    store: false,
-    contextManagement: [{ type: "compaction", compactThreshold: COMPACT_ABOVE_INPUT_TOKENS }],
-    ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}),
-  };
+  if (use === "utility") return { model, ...reasoning, providerOptions: forOpenAI({ store: false }) };
   return {
     model,
     family: "gpt",
     ...reasoning,
-    providerOptions: { openai: forProvider(options) },
+    providerOptions: forOpenAI({
+      store: false,
+      contextManagement: [{ type: "compaction", compactThreshold: COMPACT_ABOVE_INPUT_TOKENS }],
+      ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}),
+    }),
     ...(EDITS_WITH_PATCHES.test(selection.model)
       ? { patchTool: (apply) => provider.tools.applyPatch({ execute: ({ operation }) => apply(operation) }) as unknown as Tool }
       : {}),
