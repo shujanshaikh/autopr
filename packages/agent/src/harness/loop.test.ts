@@ -202,7 +202,7 @@ describe("provider failures", () => {
     const model = scriptedModel({ text: "The bug is in", then: new Error("terminated") }, { text: " parse.js." });
     const turn = yield* start({ model: { model } });
 
-    expect(yield* turn.end).toMatchObject({ status: "finished" });
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "The bug is in parse.js." });
     expect(promptText(model, 1)).toContain("The bug is in");
     expect(promptText(model, 1)).toContain("connection to the model was lost");
     expect(turn.recorder.parts).toMatchObject([
@@ -224,6 +224,12 @@ describe("provider failures", () => {
     expect(promptText(model, 1)).toContain("write was not run: the reply reached its output limit");
     expect(turn.recorder.parts[1]).toMatchObject({ type: "tool-write", state: "output-error" });
     expect(yield* fileText(session, "/workspace/big.txt")).toBe("whole");
+  }));
+
+  it.live("returns a reply that took several requests as one", () => Effect.gen(function* () {
+    const model = scriptedModel(echo("call-1", "one"), { text: "{\"summary\":", cutOff: true }, { text: "\"Looks right\"}" });
+    const turn = yield* start({ model: { model }, tools: yield* tools });
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "{\"summary\":\"Looks right\"}" });
   }));
 
   it.live("fails a turn whose replies keep being cut off", () => Effect.gen(function* () {

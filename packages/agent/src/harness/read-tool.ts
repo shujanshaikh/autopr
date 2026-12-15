@@ -85,6 +85,7 @@ export function readTool(session: SandboxSession): MachineTool<typeof ReadInput.
     toModelOutput: ({ output, toolCallId }) => {
       const image = images.get(toolCallId);
       if (!image) return toolResultOutput("read", output);
+      images.delete(toolCallId);
       return {
         type: "content",
         value: [

@@ -1,5 +1,5 @@
 import { COMPACTION_PART } from "@autopr/shared/assistant-parts";
-import { smoothStream, streamText, toUIMessageStream, type LanguageModelUsage, type ToolSet, type UIMessageChunk } from "ai";
+import { isToolUIPart, smoothStream, streamText, toUIMessageStream, type LanguageModelUsage, type ToolSet, type UIMessageChunk } from "ai";
 import { type Cause, Clock, Duration, Effect, Fiber, Option, Predicate, Queue, Ref, Schema, Stream } from "effect";
 
 import { compact, contextLimit, estimateTokens } from "./compaction";
@@ -62,6 +62,11 @@ const CUT_OFF_NOTE =
   "[Autopr] Your last reply reached the output limit and was cut off. Continue from where it stopped, without repeating it, in smaller steps.";
 const DROPPED_NOTE =
   "[Autopr] The connection to the model was lost during your last reply. Continue from where it stopped, without repeating it.";
+
+function closingReply(parts: readonly Part[]) {
+  const spoken = parts.slice(parts.findLastIndex((part) => isToolUIPart(part)) + 1);
+  return spoken.flatMap((part) => part.type === "text" ? [part.text] : []).join("").trim();
+}
 
 interface LoopState {
   readonly conversation: Conversation;
@@ -233,7 +238,7 @@ const runLoop = Effect.fn("runAgentLoop")(function* (loop: Loop): Effect.fn.Retu
     );
     if (Option.isNone(answer)) return { status: "out-of-time", reply };
     const { finishReason, text, calledTools } = answer.value;
-    reply = text;
+    reply = closingReply(loop.recorder.parts) || text;
     if (finishReason === "content-filter") return yield* new ReplyStopped({ message: "The provider's content filter stopped the model's reply." });
     cutOffReplies = finishReason === "length" ? cutOffReplies + 1 : 0;
     if (cutOffReplies > MAX_CUT_OFF_REPLIES) {
