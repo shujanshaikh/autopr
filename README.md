@@ -1,149 +1,72 @@
-# autopr
+# Autopr
 
-An open-source, bring-your-own-key cloud coding agent: web and mobile clients on Convex, with Autopr's own coding agent working in each thread's own [Boat](https://boat.dev) VM. Architecture decisions live in [`docs/adr`](docs/adr/README.md).
+Describe a change, close the laptop, and come back to a pull request.
 
-## Getting Started
+Autopr is an open-source cloud coding agent for web and mobile. Each thread gets its own cloud machine, and you bring your own keys.
 
-Use Node 24.21.0 from `.node-version` and pnpm 10.33.2 from `packageManager`.
-The project installs Vite+ locally. A global `vp` installation is optional.
-First, install the dependencies:
+[autopr.app](https://autopr.app)
 
-```bash
-pnpm install
-```
+![An Autopr thread with the agent's summary, its diff and the pull request it opened](apps/web/public/images/landing/app-thread.webp)
 
-Run the workspace checks and tests:
+## What it does
 
-```bash
-pnpm exec vp check
-pnpm exec vp run test
-pnpm exec vp run check-types
-pnpm exec vp run build
-```
+- **Threads:** each one has its own machine and branch, with live diffs, a terminal and a desktop.
+- **Pull requests:** the agent opens them as you, then keeps working until CI is green, review is clean and there are no conflicts.
+- **Pilots:** a long-lived thread that starts other threads, reviews their work and tells you only what needs you.
+- **Subagents:** a thread can split off work to helpers that run beside it.
 
-Tests run from each package to preserve package-relative paths and runner resolution.
-`vp check` runs lint and type checks. Formatting is opt-in through `pnpm exec vp fmt`;
-the repository does not yet have a consistent formatting baseline.
-Generated code such as Convex declarations and the route tree stays generator-owned.
+## What you need
 
-`vp dev` starts Vite directly. For a local-only web server on port 3001, use
-`pnpm --filter web exec vp run dev`. `pnpm exec vp run dev` runs the existing
-workspace development script, including Convex and the Trigger.dev worker.
-`vp run <task>` runs a project script or task; `vp test` runs Vitest directly.
-For example, `pnpm --filter web exec vp test run` runs only the web tests.
-The workspace build still uses Turbo to preserve its caching and environment policy.
-Shared packages export TypeScript source, so they do not need `vp pack` builds.
+- An [Anthropic](https://platform.claude.com/settings/keys) or [OpenAI](https://platform.openai.com/api-keys) API key. It never enters a thread's machine.
+- A [Boat](https://boat.dev) account, which runs the machines and bills you directly.
+- A GitHub account.
 
-## Convex Setup
+Connect all three in Settings.
 
-This project uses Convex as a backend. You'll need to set up Convex before running the app:
+## How it works
 
-```bash
-pnpm run dev:setup
-```
+1. The web or mobile app saves your message in [Convex](https://convex.dev), which keeps every client live.
+2. A [Trigger.dev](https://trigger.dev) worker runs Autopr's own agent loop and calls the model with your key.
+3. The agent's tools read, edit and run code in the thread's Boat machine.
 
-Follow the prompts to create a new Convex project and connect it to your application.
+The reasons behind the design are in the [decision records](docs/adr/README.md).
 
-Use the development deployment URL for `VITE_CONVEX_URL` in `apps/web/.env` and `EXPO_PUBLIC_CONVEX_URL` in `apps/mobile/.env`. See `apps/mobile/.env.example` for the other public settings. Keep backend credentials out of mobile builds and variables prefixed with `VITE_` or `EXPO_PUBLIC_`.
+## Prepare your repository
 
-### WorkOS AuthKit Setup
-
-- Follow the Convex guide for [adding WorkOS AuthKit to an existing app](https://docs.convex.dev/auth/authkit/add-to-app) and use the **Standard WorkOS team** flow.
-- In the WorkOS Dashboard, configure AuthKit redirect URIs and session CORS for the app origin. Local development uses `http://localhost:3001` and `http://localhost:3001/callback`. For mobile, register the exact redirect URI `autopr://auth/callback`. Keep the `client_id`, `sub`, `sid` and `exp` claims in WorkOS access tokens.
-- Set `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` on the Convex deployment with `pnpm --filter @autopr/backend exec convex env set`.
-- Set `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, `WORKOS_REDIRECT_URI`, and `VITE_CONVEX_URL` in `apps/web/.env`.
-- Set `WORKOS_CLIENT_ID` in `packages/backend/.env.local` for local Convex auth config evaluation.
-
-### Vercel + Convex deployment
-
-This repo's Vercel project is configured with `apps/web` as the project root, so a normal Vercel build only bundles the TanStack Start app. Convex functions and `packages/backend/convex/auth.config.ts` are deployed separately by the Convex CLI.
-
-`apps/web/vercel.json` makes Vercel run:
-
-```bash
-pnpm run build:vercel
-```
-
-That script delegates to:
-
-```bash
-pnpm --filter @autopr/backend run deploy:vercel
-```
-
-which runs `convex deploy --cmd "pnpm --filter web build" --cmd-url-env-var-name VITE_CONVEX_URL`. This deploys Convex first, then builds the web app with the Convex deployment URL injected into `VITE_CONVEX_URL`.
-
-For production deploys, configure Vercel with:
-
-- `CONVEX_DEPLOY_KEY`: a production deploy key from the Convex dashboard.
-- `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`: the WorkOS values for the same WorkOS environment used by the Convex deployment.
-- `TRIGGER_SECRET_KEY`: the Trigger.dev environment secret used by the Vercel routes to start, inspect, stream, and cancel agent runs.
-- `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: the **Autopr** GitHub App with repository Contents read/write access, plus read access to Checks, Commit statuses, Actions and Issues and read/write access to Pull requests for PR autopilot and its review agent. Configure it for installation on any account and see [PR autopilot](#pr-autopilot) for its webhook. The private key may be GitHub's downloaded PKCS#1 PEM, PKCS#8 PEM, escaped-newline PEM, or base64-encoded PEM. Users install or configure Autopr from the GitHub connection and sandbox screens, selecting only the repositories they want Autopr to open. Sandbox Git commands use one-repository installation tokens instead of the user's broad OAuth token.
-- `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`: the same GitHub App's client ID and a client secret. Users connect GitHub once in Settings, and the agent pushes and opens pull requests as them. In the App settings, add `https://<your-app>/api/github/authorize/callback` as a Callback URL, keep **Expire user authorization tokens** on, and leave **Request user authorization (OAuth) during installation** off.
-
-Also make sure the Convex deployment itself has `WORKOS_CLIENT_ID`, `BOAT_OAUTH_CLIENT_ID`, `BOAT_OAUTH_CLIENT_SECRET`, and `AUTOPR_ENV_SECRET` (any long random string; it encrypts project environment variables, so keep it stable) set. `WORKOS_CLIENT_ID` must match the WorkOS AuthKit client ID used by the web app. If the web bundle uses one WorkOS app but the Convex deployment was never deployed or has a different `WORKOS_CLIENT_ID`, the browser will reconnect but Convex will log `No auth provider found matching the given token`.
-
-### PR autopilot
-
-Threads that open a pull request keep working on it until CI is green, review is clean and there are no conflicts ([ADR 0005](docs/adr/0005-git-github-access-and-pull-requests.md)). To turn it on:
-
-1. Generate the server signing key once:
-
-   ```bash
-   node -e 'const {generateKeyPairSync}=require("crypto");const {privateKey,publicKey}=generateKeyPairSync("ec",{namedCurve:"P-256"});console.log(privateKey.export({type:"pkcs8",format:"pem"}).replace(/\n/g,"\\n"));console.log(JSON.stringify({keys:[{...publicKey.export({format:"jwk"}),alg:"ES256",use:"sig",kid:"autopr-server"}]}))'
-   ```
-
-   Set the first line as `AUTOPR_SERVER_JWT_PRIVATE_KEY` in Vercel and Trigger.dev, and the JSON line as `AUTOPR_SERVER_JWKS` on the Convex deployment.
-2. In the GitHub App settings, enable the webhook with URL `https://<your-app>/api/github/webhook`, a random secret, and these events: Check suite, Check run, Status, Pull request, Pull request review, Pull request review comment, Pull request review thread, Issue comment, Push. Set the same secret as `GITHUB_WEBHOOK_SECRET` in Vercel.
-3. Give the Trigger.dev environment `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` too: the autopilot task reads the PR, pushes fixes and starts turns from there, and agent turns sign their machine in to GitHub as the user.
-
-### Trigger.dev agent runtime
-
-The frontend and authenticated API routes stay on Vercel. Agent-start routes persist the turn in Convex, call Trigger.dev, and return `202` immediately with the Trigger.dev run ID. The browser then consumes the task's indexed realtime stream and can reconnect from its last chunk.
-
-Set `TRIGGER_PROJECT_REF` in `apps/web/.env` to your own project reference before running the Trigger.dev CLI; without it the CLI targets the hosted Autopr project. Configure the following in the matching Trigger.dev environment (or sync them from the Vercel project):
-
-- `VITE_CONVEX_URL`
-- `WORKOS_CLIENT_ID`, `WORKOS_API_KEY`, `WORKOS_COOKIE_PASSWORD`, and `WORKOS_REDIRECT_URI`
-- `AUTOPR_SERVER_JWT_PRIVATE_KEY` (see [PR autopilot](#pr-autopilot)): Pilots' crew tools and PR autopilot act as the thread's owner with it
-
-#### Boat sandboxes
-
-Every thread runs on its own [Boat](https://boat.dev) sandbox on the user's own Boat account, which Boat bills directly. Autopr has no Boat account of its own: each user connects theirs in Settings → Sandboxes before starting a thread. Register an OAuth app with `boat app create "Autopr" --redirect-uri https://<your-app>/api/boat/callback` and set `BOAT_OAUTH_CLIENT_ID` and `BOAT_OAUTH_CLIENT_SECRET` in Convex. Boat's stock image already has the desktop (Xorg on `:0`), Chrome, `xdotool`, `scrot`, and `ffmpeg`, so there is no image to build. The repository lives under `/home/user`, which Boat keeps across stop and resume. Sandboxes are created without the account's Boat environment, so your Boat GitHub and agent credentials never reach a thread VM. Project environment variables are encrypted in Convex with `AUTOPR_ENV_SECRET`, which must be set on the Convex deployment before anyone saves a variable. Saved setup snapshots need a paid Boat plan; on the trial, thread machines boot from the stock image. See [ADR 0001](docs/adr/0001-boat-sandboxes-and-lifecycle.md) and [ADR 0002](docs/adr/0002-desktop-preview-and-terminal.md).
-
-The root development command starts the web app, Convex, and the Trigger.dev task worker together:
-
-```bash
-pnpm run dev
-```
-
-To run only the Trigger.dev worker, use `pnpm --filter web run trigger:dev`.
-
-Deploy in this order so every boundary is available during the rollout: Convex schema/functions, the Trigger.dev task, then the Vercel frontend.
-
-```bash
-pnpm --filter @autopr/backend run deploy
-pnpm --filter web run trigger:deploy
-```
-
-After those complete, deploy or promote the Vercel application normally.
-
-Open [http://localhost:3001](http://localhost:3001) in your browser to see the web application.
-Your app will connect to the Convex cloud backend automatically.
-
-## Repository setup script
-
-Commit a shell script at `.autopr/setup.sh` to prepare a workspace before the agent starts, for example:
+Commit a `.autopr/setup.sh` and Autopr runs it before the agent starts, and again only when it changes:
 
 ```sh
 pnpm install --frozen-lockfile
 ```
 
-Before a thread's first step, Autopr runs it with `bash` from the repository root and records the result in that workspace's Git directory. Later turns skip it until the script changes, and the agent is told setup already ran instead of reinstalling dependencies. A failed setup is retried on the next turn, and its log tail is shown to the agent. Setup has a 15-minute limit.
+## Development
 
-## Shared UI
-
-shadcn/ui primitives and design tokens live in `packages/ui`. Add a shared primitive from the repository root:
+Use the Node version in `.node-version` and pnpm 10.
 
 ```bash
-npx shadcn@latest add <component> -c packages/ui
+pnpm install
+pnpm dev:setup   # create your Convex project
+pnpm dev         # web, mobile, Convex and the Trigger.dev worker
 ```
+
+Before the first `pnpm dev`, set up the services and keys in the [self-hosting guide](docs/self-hosting.md). The web app runs on [localhost:3001](http://localhost:3001).
+
+Before you open a pull request:
+
+```bash
+pnpm check
+pnpm test
+```
+
+| Path | What it holds |
+| --- | --- |
+| `apps/web` | Web app, API routes and Trigger.dev tasks |
+| `apps/mobile` | [Expo app](apps/mobile/README.md) |
+| `packages/agent` | Agent loop, tools and machines |
+| `packages/backend` | Convex schema and functions |
+| `packages/shared` | Code shared by web, mobile and backend |
+| `packages/ui` | Shared components and design tokens |
+
+## License
+
+[MIT](LICENSE)
