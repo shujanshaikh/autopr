@@ -62,6 +62,7 @@ export default defineSchema({
   })
     .index("by_author", ["authorId"])
     .index("by_author_repo", ["authorId", "repoFullName"])
+    .index("by_repo", ["repoFullName"])
     .index("by_project_id", ["projectId"]),
 
   projectEnvironments: defineTable({
@@ -113,7 +114,9 @@ export default defineSchema({
     ...userPreferencesPatchFields,
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_author", ["authorId"]),
+  })
+    .index("by_author", ["authorId"])
+    .index("by_sandbox_retention", ["sandboxRetentionDays"]),
 
   threads: defineTable({
     threadId: v.string(),
@@ -182,6 +185,7 @@ export default defineSchema({
     .index("by_author_project_git_status_pull_request", ["authorId", "projectId", "gitStatus.pullRequest.number"])
     .index("by_author_project_feature_branch", ["authorId", "projectId", "featureBranch"])
     .index("by_sandbox_last_active", ["sandboxLastActiveAt"])
+    .index("by_author_sandbox_last_active", ["authorId", "sandboxLastActiveAt"])
     .index("by_autopilot_pull_request", ["autopilot.pullRequestKey"])
     .searchIndex("search_title", { searchField: "title", filterFields: ["authorId", "parentThreadId", "subagent.parentThreadId"] }),
 

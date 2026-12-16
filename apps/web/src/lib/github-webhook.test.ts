@@ -40,4 +40,13 @@ describe("githubWebhookTargets", () => {
     expect(pushed({ ref: "refs/heads/main", deleted: true })).toEqual([]);
     expect(pushed({ ref: "refs/tags/v1" })).toEqual([]);
   });
+
+  it("reports a merge with its head commit, and nothing for a pull request closed unmerged", () => {
+    const merged = (payload: object) => githubWebhookTargets("pull_request", JSON.stringify({ repository, ...payload })).merged;
+    const pullRequest = { number: 7, merged_at: "2026-12-16T10:00:00Z", head: { sha: "abc" } };
+    expect(merged({ action: "closed", pull_request: pullRequest }))
+      .toEqual({ repository: "acme/app", number: 7, headSha: "abc", mergedAt: Date.parse("2026-12-16T10:00:00Z") });
+    expect(merged({ action: "closed", pull_request: { ...pullRequest, merged_at: null } })).toBeUndefined();
+    expect(merged({ action: "edited", pull_request: pullRequest })).toBeUndefined();
+  });
 });

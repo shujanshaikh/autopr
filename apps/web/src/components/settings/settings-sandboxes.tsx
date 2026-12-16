@@ -1,9 +1,13 @@
 import type { api } from "@autopr/backend/convex/_generated/api";
+import type { SandboxRetentionDays } from "@autopr/backend/convex/lib/userPreferences";
 import type { FunctionReturnType } from "convex/server";
 import { Loader2 } from "lucide-react";
+import { useState } from "react";
 
 import { BoatLogo } from "#/components/icons/boat-logo";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
+import { SettingsSelect } from "#/components/settings/settings-select";
+import { useUserPreferences } from "#/lib/user-preferences";
 
 export type BoatStatus = FunctionReturnType<typeof api.boatAccounts.status>;
 
@@ -59,6 +63,44 @@ export function SandboxAccountSettings({
           Disconnecting stops Autopr from reaching the sandboxes on your Boat account.
         </p>
       ) : null}
+      {error ? <p role="alert" className="px-1 text-xs leading-5 text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
+const RETENTION_OPTIONS = [
+  { value: 7, label: "7 days" },
+  { value: 14, label: "14 days" },
+  { value: 30, label: "30 days" },
+] as const satisfies readonly { value: SandboxRetentionDays; label: string }[];
+
+export function SandboxCleanupSettings() {
+  const { preferences, loaded, update } = useUserPreferences();
+  const [error, setError] = useState<string>();
+  const save = (sandboxRetentionDays: SandboxRetentionDays) => {
+    setError(undefined);
+    update({ sandboxRetentionDays }).catch(() => setError("Could not save that setting. Try again."));
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <SettingsSection title="Cleanup">
+        <SettingsRow
+          label="Delete unused sandboxes after"
+          description="Work that was never pushed is deleted with the sandbox. The thread stays."
+        >
+          <SettingsSelect
+            label="Delete unused sandboxes after"
+            value={preferences.sandboxRetentionDays}
+            options={RETENTION_OPTIONS}
+            disabled={!loaded}
+            onChange={save}
+          />
+        </SettingsRow>
+      </SettingsSection>
+      <p className="px-1 text-xs leading-5 text-muted-foreground">
+        When a pull request merges, its sandbox is deleted right away unless it still has unpushed work. Your next message in the thread starts a new one.
+      </p>
       {error ? <p role="alert" className="px-1 text-xs leading-5 text-destructive">{error}</p> : null}
     </div>
   );

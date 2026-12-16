@@ -6,7 +6,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@autopr/ui/components/select";
 import { Switch } from "@autopr/ui/components/switch";
 import { cn } from "@autopr/ui/lib/utils";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
@@ -44,7 +43,8 @@ import { SettingsDrive } from "./settings-drive";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
-import { SandboxAccountSettings } from "./settings-sandboxes";
+import { SandboxAccountSettings, SandboxCleanupSettings } from "./settings-sandboxes";
+import { SettingsSelect } from "./settings-select";
 
 interface SettingsTabDefinition {
   id: SettingsTab;
@@ -76,8 +76,8 @@ const SETTINGS_TABS = [
     id: "sandboxes",
     label: "Sandboxes",
     group: "Agents",
-    description: "Connect the Boat account your sandboxes run on.",
-    keywords: "boat sandbox account connect sign in bring your own",
+    description: "The Boat account your sandboxes run on, and when they are deleted.",
+    keywords: "boat sandbox account connect sign in bring your own cleanup delete unused days merged",
     icon: BoatLogo,
   },
   {
@@ -363,37 +363,6 @@ const SEND_BEHAVIOR_OPTIONS = [
   { value: "interrupt", label: "Interrupt" },
 ] as const satisfies readonly { value: SendBehavior; label: string }[];
 
-function BehaviorSelect<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: readonly { value: T; label: string }[];
-  onChange: (value: T) => void;
-}) {
-  return (
-    <Select
-      value={value}
-      onValueChange={(next) => {
-        const option = options.find((item) => item.value === next);
-        if (option) onChange(option.value);
-      }}
-    >
-      <SelectTrigger size="sm" aria-label={label} className="h-8 w-32 border-border/80 bg-transparent text-[13px] dark:bg-transparent">
-        <SelectValue>{options.find((item) => item.value === value)?.label}</SelectValue>
-      </SelectTrigger>
-      <SelectContent align="end" alignItemWithTrigger={false}>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 function InterfaceAndInputSettings() {
   const { preferences, loaded, update } = useUserPreferences();
   const [error, setError] = useState<string>();
@@ -462,7 +431,7 @@ function InterfaceAndInputSettings() {
           label="Enter behavior"
           description="What pressing Enter does mid-run. Newline keeps ⌘/Ctrl+Enter and ⌥/Alt+Enter sending."
         >
-          <BehaviorSelect
+          <SettingsSelect
             label="Enter behavior"
             value={preferences.enterBehavior}
             options={ENTER_BEHAVIOR_OPTIONS}
@@ -470,7 +439,7 @@ function InterfaceAndInputSettings() {
           />
         </SettingsRow>
         <SettingsRow label="⌘/Ctrl+Enter behavior" description="What pressing ⌘/Ctrl+Enter does mid-run.">
-          <BehaviorSelect
+          <SettingsSelect
             label="⌘/Ctrl+Enter behavior"
             value={preferences.modEnterBehavior}
             options={SEND_BEHAVIOR_OPTIONS}
@@ -478,7 +447,7 @@ function InterfaceAndInputSettings() {
           />
         </SettingsRow>
         <SettingsRow label="⌥/Alt+Enter behavior" description="What pressing ⌥/Alt+Enter does mid-run.">
-          <BehaviorSelect
+          <SettingsSelect
             label="⌥/Alt+Enter behavior"
             value={preferences.altEnterBehavior}
             options={SEND_BEHAVIOR_OPTIONS}
@@ -534,11 +503,14 @@ function SandboxSettings() {
   };
 
   return (
-    <SandboxAccountSettings
-      status={boatStatus}
-      busy={busy}
-      error={error}
-      onDisconnect={() => void run(() => disconnectBoat({}), "Could not disconnect Boat.")}
-    />
+    <div className="flex flex-col gap-8">
+      <SandboxAccountSettings
+        status={boatStatus}
+        busy={busy}
+        error={error}
+        onDisconnect={() => void run(() => disconnectBoat({}), "Could not disconnect Boat.")}
+      />
+      <SandboxCleanupSettings />
+    </div>
   );
 }

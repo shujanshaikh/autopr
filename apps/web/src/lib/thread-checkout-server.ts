@@ -131,7 +131,9 @@ start="refs/remotes/origin/$base" upstream= from=base`;
   const mayBePushed = thread.headSha || thread.upstreamBranch || thread.pullRequest?.branch === featureBranch;
   const checkedOut = yield* run(mayBePushed ? `${SYNC_BASE}${FIND_PUSHED_BRANCH}` : SYNC_BASE, `${RESUME}${START_BRANCH}`, token);
   const notes: Record<string, string | undefined> = {
-    unpushed: `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.`,
+    unpushed: thread.pullRequest || thread.upstreamBranch
+      ? `The branch ${featureBranch} no longer exists on origin, usually because its pull request was merged, so this machine starts it again from ${baseBranch}. Tell the user if that matters for this task.`
+      : `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.`,
     restored: `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`,
   };
   return { ...checkedOut, note: notes[checkedOut.from] };

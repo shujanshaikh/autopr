@@ -2,10 +2,16 @@ import { type Infer, v } from "convex/values";
 import { Effect } from "effect";
 
 import { ClientError } from "./errors";
+import type { SandboxRetentionDays } from "./userPreferences";
 
-export const THREAD_MACHINE_IDLE_DELETE_MS = 14 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+export const LONGEST_SANDBOX_RETENTION_DAYS = 30 satisfies SandboxRetentionDays;
+export const SHORTER_SANDBOX_RETENTION_DAYS = [7, 14] as const satisfies readonly SandboxRetentionDays[];
 export const THREAD_MACHINE_DELETION_LEASE_MS = 15 * 60_000;
-export const SETUP_SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+export const SETUP_SNAPSHOT_MAX_AGE_MS = 7 * DAY_MS;
+
+export const sandboxIdleSince = (now: number, days: SandboxRetentionDays) => now - days * DAY_MS;
 
 export const setupSnapshotValidator = v.object({
   snapshotId: v.string(),

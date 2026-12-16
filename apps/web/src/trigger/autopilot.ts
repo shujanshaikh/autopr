@@ -12,12 +12,15 @@ import {
   runAutopilotForCommit,
   runAutopilotForThread,
   runAutopilotForPullRequest,
+  runMergedSandboxCleanup,
 } from "#/lib/autopilot-server";
+import type { MergedPullRequest } from "#/lib/github-webhook";
 import { ServerRuntime } from "#/lib/server-runtime";
 import { AUTOPILOT_TASK_ID } from "#/lib/trigger-agent-contract";
 
 export type AutopilotTaskPayload =
   | ({ type: "pull_request" } & AutopilotPullRequest)
+  | ({ type: "pull_request_merged" } & MergedPullRequest)
   | ({ type: "commit" } & AutopilotCommit)
   | ({ type: "base_branch" } & AutopilotBaseBranch)
   | ({ type: "thread" } & AutopilotThread)
@@ -27,6 +30,8 @@ const runAutopilot = Effect.fnUntraced(function* (payload: AutopilotTaskPayload)
   switch (payload.type) {
     case "pull_request":
       return yield* runAutopilotForPullRequest(payload);
+    case "pull_request_merged":
+      return yield* runMergedSandboxCleanup(payload);
     case "commit":
       return yield* runAutopilotForCommit(payload);
     case "base_branch":
