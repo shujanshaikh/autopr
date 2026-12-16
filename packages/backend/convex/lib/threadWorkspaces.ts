@@ -223,8 +223,10 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             const session = yield* connect(target);
             const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain`));
             if (!assessWorktreeCleanup(status).canRemoveWorktree) return true;
-            const merged = mergedSha ? ` --ignore-missing ${shellQuote(mergedSha)}` : "";
-            const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count HEAD --not --remotes${merged}`);
+            const commits = mergedSha
+              ? `HEAD --branches --glob='refs/stas[h]' --not --remotes --ignore-missing ${shellQuote(mergedSha)}`
+              : "HEAD --not --remotes";
+            const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count ${commits}`);
             return sandboxCommandText(unpushed) !== "0";
           }).pipe(Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed(false)));
           if (workWouldBeLost) {
@@ -252,7 +254,8 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       { sandboxId, headSha }: { sandboxId: string; headSha: string },
     ) {
       const context = yield* worktreeContext(key);
-      if (!hasOwnMachine(context.thread) || context.thread.sandboxId !== sandboxId) return;
+      const { thread } = context;
+      if (!hasOwnMachine(thread) || thread.sandboxId !== sandboxId || thread.worktreeStatus !== "ready") return;
       const attemptId = yield* deleteMachine(key, context, headSha);
       yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: key.threadId, sandboxId, attemptId });
     });

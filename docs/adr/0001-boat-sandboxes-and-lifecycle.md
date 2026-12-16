@@ -29,6 +29,6 @@
 - An authorization code is claimed before it is exchanged, because a reloaded callback would exchange it twice and Boat may revoke what a reused code issued.
 - An agent run reads its Boat token with the thread's newest persistence grant, because a connection cached by the previous turn can outlive that turn's grant. Work an agent run hands to `ServerRuntime` must carry `BoatCredentials` along, or it falls back to the deployment's account.
 - A merged pull request deletes its thread's sandbox at once, but a merge can leave uncommitted or unpushed work behind, so the sandbox is woken to check and kept if it has any. The idle limit later deletes it without checking.
-- The unpushed check excludes the pull request's merged head, because after a squash merge and `git fetch --prune` no remote branch contains those commits.
+- After a merge the unpushed check also covers other local branches and stashes, and a checkout that is not ready is kept, because nobody asked for this deletion. It excludes the pull request's merged head, because after a squash merge and `git fetch --prune` no remote branch contains those commits.
 - A message sent after the merge means the thread is still in use, so its sandbox is left to the idle limit.
 - A merge is only seen through the GitHub webhook. Without one, the idle limit is the only cleanup.
