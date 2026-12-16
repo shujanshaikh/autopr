@@ -8,6 +8,14 @@ const SANDBOX_SLEEP_MS = 2 * MINUTE_MS;
 
 const INPUT_EVENTS = ["pointerdown", "keydown", "wheel"] as const;
 
+const sandbox = { usedAt: 0, awakeAt: 0, wokeAt: 0 };
+
+function noteAwake() {
+  const now = Date.now();
+  if (now - sandbox.awakeAt >= SANDBOX_SLEEP_MS) sandbox.wokeAt = now;
+  sandbox.awakeAt = now;
+}
+
 interface SandboxPresenceOptions {
   connected: boolean;
   visible: boolean;
@@ -18,28 +26,35 @@ interface SandboxPresenceOptions {
 
 export function useSandboxPresence({ connected, visible, agentRunning, keepWhileHidden, ping }: SandboxPresenceOptions) {
   const [state, setState] = useState<"watching" | "probing" | "paused">("watching");
-  const usedAt = useRef(0);
   const outputAt = useRef(0);
-  const awakeAt = useRef(0);
+  const pausedAt = useRef(0);
   const paused = state === "paused";
   const probing = state === "probing";
 
   const wake = useCallback(() => {
-    awakeAt.current = Date.now();
+    noteAwake();
     void ping().catch(() => undefined);
   }, [ping]);
 
   useEffect(() => {
+    if (!connected || !agentRunning) return;
+    noteAwake();
+    const timer = setInterval(noteAwake, MINUTE_MS);
+    return () => clearInterval(timer);
+  }, [agentRunning, connected]);
+
+  useEffect(() => {
     if (!connected || paused || agentRunning) return;
-    usedAt.current = Date.now();
-    awakeAt.current = Date.now();
+    sandbox.usedAt = Date.now();
+    noteAwake();
 
     const check = () => {
       const now = Date.now();
-      const unusedFor = now - usedAt.current;
+      const unusedFor = now - sandbox.usedAt;
       const printing = now - outputAt.current < PRESENCE_IDLE_MS && unusedFor < PRESENCE_OUTPUT_LIMIT_MS;
-      const slept = !keepWhileHidden && now - awakeAt.current >= SANDBOX_SLEEP_MS;
+      const slept = !keepWhileHidden && now - sandbox.awakeAt >= SANDBOX_SLEEP_MS;
       if (slept || (unusedFor >= PRESENCE_IDLE_MS && !printing)) {
+        pausedAt.current = now;
         setState("paused");
         return;
       }
@@ -59,7 +74,7 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
     if (!visible || paused) return;
     let point: { x: number; y: number } | undefined;
     const used = () => {
-      usedAt.current = Date.now();
+      sandbox.usedAt = Date.now();
       setState("watching");
     };
     const moved = ({ clientX: x, clientY: y }: PointerEvent) => {
@@ -79,7 +94,7 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
   }, []);
 
   const resume = useCallback(() => {
-    const slept = Date.now() - awakeAt.current >= SANDBOX_SLEEP_MS;
+    const slept = Date.now() - sandbox.awakeAt >= SANDBOX_SLEEP_MS || sandbox.wokeAt >= pausedAt.current;
     setState("watching");
     if (!slept) wake();
     return { slept };

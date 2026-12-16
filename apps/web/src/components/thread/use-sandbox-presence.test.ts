@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { useSandboxPresence } from "./use-sandbox-presence";
 
 const MINUTE_MS = 60_000;
+let startAt = 0;
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  startAt += 24 * 60 * MINUTE_MS;
+  vi.useFakeTimers({ now: startAt });
   setVisibility("visible");
 });
 afterEach(() => {
@@ -34,6 +36,13 @@ const setVisibility = (next: DocumentVisibilityState) => {
   fireEvent(document, new Event("visibilitychange"));
 };
 const moveTo = (clientX: number) => fireEvent(window, new MouseEvent("pointermove", { clientX, clientY: 1 }));
+const resume = (result: { current: ReturnType<typeof useSandboxPresence> }) => {
+  let slept: boolean | undefined;
+  act(() => {
+    ({ slept } = result.current.resume());
+  });
+  return slept;
+};
 
 describe("useSandboxPresence", () => {
   it("keeps the sandbox awake while it is used, and stops 10 minutes after the last input", () => {
@@ -115,21 +124,37 @@ describe("useSandboxPresence", () => {
     expect(result.current.paused).toBe(true);
   });
 
+  it("keeps a terminal going while another view of the sandbox is used", () => {
+    const { result } = watch({ keepWhileHidden: true, visible: false });
+    watch();
+    for (let used = 0; used < 6; used++) {
+      pass(5 * MINUTE_MS);
+      fireEvent.keyDown(window, { key: "a" });
+    }
+    expect(result.current.paused).toBe(false);
+  });
+
+  it("knows a paused terminal's sandbox stayed awake for an agent, until it sleeps once", () => {
+    const { result, rerender } = watch({ keepWhileHidden: true });
+    pass(10 * MINUTE_MS);
+    rerender({ agentRunning: true });
+    pass(30 * MINUTE_MS);
+    expect(result.current.paused).toBe(true);
+    expect(resume(result)).toBe(false);
+    rerender({});
+    pass(15 * MINUTE_MS);
+    rerender({ agentRunning: true });
+    expect(resume(result)).toBe(true);
+  });
+
   it("resumes, and says whether the sandbox has had time to fall asleep", () => {
     const { result } = watch();
-    const resume = () => {
-      let slept: boolean | undefined;
-      act(() => {
-        ({ slept } = result.current.resume());
-      });
-      return slept;
-    };
     pass(10 * MINUTE_MS);
-    expect(resume()).toBe(false);
+    expect(resume(result)).toBe(false);
     expect(result.current.paused).toBe(false);
     pass(15 * MINUTE_MS);
     expect(result.current.paused).toBe(true);
-    expect(resume()).toBe(true);
+    expect(resume(result)).toBe(true);
     expect(result.current.paused).toBe(false);
   });
 });
