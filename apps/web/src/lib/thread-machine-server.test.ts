@@ -357,6 +357,18 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("does not call a merged branch unpushed once GitHub has deleted it", () => {
+    const repo = remote();
+    const { layer } = harness(repo.path, { thread: { headSha: "old", pullRequest: { number: 7, url: "u", branch: "autopr/fix" } } });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project(repo.origin), pending);
+
+      expect(git(repo.path, "rev-parse HEAD")).toBe(git(repo.seed, "rev-parse HEAD"));
+      expect(prepared.machineContext).toContain("no longer exists on origin");
+      expect(prepared.machineContext).not.toContain("never pushed");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("ignores a stale feature branch, its upstream and its old worktree that a snapshot carried, even on a retry", () => {
     const repo = remote();
     git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);

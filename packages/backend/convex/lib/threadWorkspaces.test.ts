@@ -202,6 +202,35 @@ describe("thread machine deletion", () => {
     }
   }));
 
+  it.effect("deletes a merged machine without counting the pull request's own commits as unpushed, and keeps the thread usable", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { commands, ctx, layer } = setup((command) => ({ exitCode: 0, stdout: command.includes("rev-list") ? "0\n" : "" }), ready, {
+      sandboxes: { delete: remove },
+    });
+    const deleteMerged = (sandboxId: string) =>
+      ThreadWorkspaces.use((workspaces) => workspaces.deleteMerged(key, { sandboxId, headSha: "abc123" })).pipe(Effect.provide(layer));
+
+    yield* deleteMerged("replaced-sandbox");
+    expect(remove).not.toHaveBeenCalled();
+
+    yield* deleteMerged("thread-sandbox-1");
+    expect(commands).toContainEqual(expect.stringContaining("rev-list --count HEAD --branches --glob='refs/stas[h]' --not --remotes --ignore-missing 'abc123'"));
+    expect(remove).toHaveBeenCalledExactlyOnceWith("thread-sandbox-1");
+    expect(mutationNames(ctx)).toEqual(["threads:claimThreadMachineDeletionInternal", "threads:markThreadMachineDeletedInternal"]);
+    expect(mutationArgs(ctx, "threads:markThreadMachineDeletedInternal")?.attemptId)
+      .toBe(mutationArgs(ctx, "threads:claimThreadMachineDeletionInternal")?.attemptId);
+  }));
+
+  it.effect("leaves a merged machine whose checkout failed, because its work cannot be checked", () => Effect.gen(function* () {
+    const remove = vi.fn(() => Effect.void);
+    const { layer } = setup(ok, { ...ready, worktreeStatus: "failed" }, { sandboxes: { delete: remove } });
+
+    yield* ThreadWorkspaces.use((workspaces) =>
+      workspaces.deleteMerged(key, { sandboxId: "thread-sandbox-1", headSha: "abc123" })).pipe(Effect.provide(layer));
+
+    expect(remove).not.toHaveBeenCalled();
+  }));
+
   it.effect("claims a thread that has no machine yet, so provisioning cannot bind one behind the delete", () => Effect.gen(function* () {
     const { ctx, layer } = setup(ok, { worktreeStatus: "pending" });
 

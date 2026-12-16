@@ -1,10 +1,9 @@
 import { Effect } from "effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
-import { THREAD_MACHINE_IDLE_DELETE_MS } from "./lib/threadMachine";
 import { getDesktopSandboxInternal, recordSetupSnapshot, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 import {
   beginGitMutation,
@@ -12,6 +11,8 @@ import {
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
   deferIdleThreadMachineDeletionInternal,
+  deleteMergedPullRequestMachines,
+  isMergedMachineUnusedInternal,
   listIdleThreadMachinesInternal,
   markThreadMachineDeletedInternal,
   recordThreadMachineInternal,
@@ -21,17 +22,24 @@ import {
   touchThreadMachineInternal,
 } from "./threads";
 
-const project = { projectId: "project-1", authorId: "owner", sandboxStatus: "ready", sandboxId: "base-1", repoName: "app" };
+const DAY_MS = 24 * 60 * 60_000;
+const THREAD_MACHINE_IDLE_DELETE_MS = 30 * DAY_MS;
+
+const project = { projectId: "project-1", authorId: "owner", repoFullName: "acme/app", sandboxStatus: "ready", sandboxId: "base-1", repoName: "app" };
 const machineThread = {
   threadId: "thread-1", projectId: "project-1", authorId: "owner",
   sandboxId: "machine-1", sandboxRuntimeStatus: "stopped", worktreeStatus: "ready",
 } as const;
 
-async function context(threads: Array<Record<string, unknown>> = [machineThread]) {
+async function context(
+  threads: Array<Record<string, unknown>> = [machineThread],
+  userSettings: Array<Record<string, unknown>> = [],
+) {
   const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
   const { db, rows } = fakeDb({
     projects: [{ ...project, sandboxRuntimeStatus: "stopped" }],
     threads,
+    userSettings,
     messages: [{
       threadId: "thread-1", projectId: "project-1", authorId: "owner", messageId: "assistant-1",
       role: "assistant", agentPersistenceTokenHash: tokenHash,
@@ -111,18 +119,41 @@ describe("setup snapshots", () => {
 });
 
 describe("thread machine state", () => {
-  it("lists machines asleep for 14 days and forgets a deleted one so the next turn recreates it", async () => {
+  it("lists machines asleep for 30 days and forgets a deleted one so the next turn recreates it", async () => {
     const old = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS - 1;
     const { ctx, thread } = await context([
       { ...machineThread, sandboxLastActiveAt: old },
       { ...machineThread, threadId: "thread-2", sandboxId: "machine-2", sandboxLastActiveAt: Date.now() },
     ]);
-    const idle = await handlerOf(listIdleThreadMachinesInternal)(ctx, { idleSince: Date.now() - THREAD_MACHINE_IDLE_DELETE_MS, limit: 10 });
-    expect(idle).toEqual([{ authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxId: "machine-1" }]);
+    const idle = await handlerOf(listIdleThreadMachinesInternal)(ctx, { now: Date.now(), limit: 10 });
+    expect(idle).toEqual([{
+      authorId: "owner", projectId: "project-1", threadId: "thread-1", sandboxId: "machine-1", idleSince: expect.any(Number),
+    }]);
 
     expect(await handlerOf(markThreadMachineDeletedInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1" })).toBe(true);
     expect(thread()).toMatchObject({ sandboxId: undefined, sandboxLastActiveAt: undefined, worktreeStatus: "pending" });
-    expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { idleSince: Date.now() + 1, limit: 10 })).toHaveLength(1);
+    expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { now: Date.now() + THREAD_MACHINE_IDLE_DELETE_MS + 1, limit: 10 })).toHaveLength(1);
+  });
+
+  it("deletes each person's machines after the number of days they chose, most overdue first", async () => {
+    const now = Date.now();
+    const asleep = (authorId: string, days: number) => ({
+      ...machineThread, threadId: `${authorId}-${days}`, authorId, sandboxId: `${authorId}-${days}`, sandboxLastActiveAt: now - days * DAY_MS - 1,
+    });
+    const { ctx } = await context(
+      [asleep("week", 6), asleep("week", 10), asleep("week", 40), asleep("fortnight", 8), asleep("fortnight", 16), asleep("owner", 15), asleep("owner", 31)],
+      [{ authorId: "week", sandboxRetentionDays: 7 }, { authorId: "fortnight", sandboxRetentionDays: 14 }],
+    );
+    const list = (limit: number) => handlerOf(listIdleThreadMachinesInternal)(ctx, { now, limit });
+    const expected = [["week-40", 7], ["week-10", 7], ["fortnight-16", 14], ["owner-31", 30]] as const;
+    expect(await list(10)).toMatchObject(expected.map(([threadId, days]) => ({ threadId, idleSince: now - days * DAY_MS })));
+    expect(await list(1)).toMatchObject([{ threadId: "week-40" }]);
+  });
+
+  it("does not move a thread up the sidebar when its machine is deleted", async () => {
+    const { ctx, thread } = await context([{ ...machineThread, updatedAt: 5 }]);
+    await handlerOf(markThreadMachineDeletedInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1" });
+    expect(thread()).toMatchObject({ sandboxId: undefined, updatedAt: 5 });
   });
 
   it("does not delete an idle machine that woke up after the cron listed it", async () => {
@@ -142,7 +173,7 @@ describe("thread machine state", () => {
     const retry = { ...machine, attemptId: "cleanup-2" };
     expect(await claim(ctx, { ...first, idleSince })).toBe(true);
     expect(thread()).toMatchObject({ sandboxId: "machine-1", sandboxLastActiveAt: idleSince - 1 });
-    expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { idleSince, limit: 1 })).toHaveLength(1);
+    expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { now: idleSince + THREAD_MACHINE_IDLE_DELETE_MS, limit: 1 })).toHaveLength(1);
     expect(await claim(ctx, { ...retry, idleSince })).toBe(false);
     expect(await handlerOf(touchThreadMachineInternal)(ctx, machine)).toBe(false);
     await expect(handlerOf(reserveThreadSandbox)(ctx, machine)).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
@@ -198,5 +229,43 @@ describe("thread machine state", () => {
     })).toBe(false);
     await expect(handlerOf(beginGitMutation)(ctx, { threadId: "thread-1", mutationId: "m", action: "commit" }))
       .rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
+  });
+});
+
+describe("machines of merged pull requests", () => {
+  const merged = { repository: "Acme/App", number: 7, headSha: "abc", mergedAt: 100 };
+
+  it("schedules deletion for every thread on the pull request that has its own machine", async () => {
+    const pullRequest = { number: 7, url: "u", branch: "x" };
+    const { ctx } = await context([
+      { ...machineThread, pullRequest },
+      { ...machineThread, threadId: "found-by-git", sandboxId: "machine-2", gitStatus: { pullRequest: { number: 7 } } },
+      { ...machineThread, threadId: "other", sandboxId: "machine-3", pullRequest: { ...pullRequest, number: 8 }, gitStatus: { pullRequest: { number: 7 } } },
+      { ...machineThread, threadId: "no-machine", sandboxId: undefined, pullRequest },
+      { ...machineThread, threadId: "other-project", projectId: "project-2", sandboxId: "machine-4", pullRequest },
+    ]);
+    const runAfter = vi.fn(async (_delay: number, _action: unknown, _args: Record<string, unknown>) => null);
+    const server = {
+      ...ctx,
+      scheduler: { runAfter },
+      auth: { getUserIdentity: async () => ({ issuer: AUTOPR_SERVER_ISSUER, subject: AUTOPR_SERVER_SUBJECT }) },
+    };
+    await expect(handlerOf(deleteMergedPullRequestMachines)({ ...server, auth: ctx.auth }, merged)).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await handlerOf(deleteMergedPullRequestMachines)(server, merged);
+    expect(runAfter.mock.calls.map(([delay, , args]) => [delay, args.threadId, args.sandboxId, args.headSha])).toEqual([
+      [0, "thread-1", "machine-1", "abc"],
+      [0, "found-by-git", "machine-2", "abc"],
+    ]);
+  });
+
+  it("counts a machine as unused until someone messages the thread after the merge", async () => {
+    const { ctx } = await context();
+    const unused = (sandboxId = "machine-1") =>
+      handlerOf(isMergedMachineUnusedInternal)(ctx, { threadId: "thread-1", sandboxId, mergedAt: 100 });
+    await ctx.db.insert("messages", { threadId: "thread-1", role: "user", createdAt: 99 });
+    expect(await unused()).toBe(true);
+    expect(await unused("replaced")).toBe(false);
+    await ctx.db.insert("messages", { threadId: "thread-1", role: "user", createdAt: 101 });
+    expect(await unused()).toBe(false);
   });
 });

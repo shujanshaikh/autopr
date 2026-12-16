@@ -29,6 +29,7 @@ import { withSessionBoat } from "#/lib/boat-credentials";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
+import type { MergedPullRequest } from "#/lib/github-webhook";
 import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
 import { openSandboxRepo } from "#/lib/sandbox-git-server";
@@ -218,6 +219,12 @@ export const runAutopilotForPullRequest = Effect.fn("runAutopilotForPullRequest"
     number: target.number,
   })).pipe(actingAs(WorkOSSession.layerServer));
   yield* Effect.forEach(threads, (thread) => wakeThreadAs(thread, target.mergeabilityRecheck), { discard: true });
+});
+
+export const runMergedSandboxCleanup = Effect.fn("runMergedSandboxCleanup")(function* (merged: MergedPullRequest) {
+  const { repository, number, headSha, mergedAt } = merged;
+  yield* ConvexServer.use((convex) =>
+    convex.mutation(api.threads.deleteMergedPullRequestMachines, { repository, number, headSha, mergedAt })).pipe(asServer);
 });
 
 export const runAutopilotForCommit = Effect.fn("runAutopilotForCommit")(function* (commit: AutopilotCommit) {

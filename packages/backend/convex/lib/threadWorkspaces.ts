@@ -82,6 +82,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
   resolve(thread: ThreadKey): Effect.Effect<ThreadWorkspaceResult, WorkspaceError, ActionContext>;
   terminalDirectory(thread: ThreadKey): Effect.Effect<string, WorkspaceError, ActionContext>;
   cleanup(thread: ThreadKey): Effect.Effect<{ removed: boolean; branchPreserved: boolean }, WorkspaceError, ActionContext>;
+  deleteMerged(thread: ThreadKey, merged: { sandboxId: string; headSha: string }): Effect.Effect<void, WorkspaceError, ActionContext>;
 }>()("@autopr/backend/ThreadWorkspaces") {
   static readonly layer: Layer.Layer<ThreadWorkspaces, never, Sandboxes | SandboxEnvironmentUpdates> =
     Layer.effect(ThreadWorkspaces, Effect.gen(function* () {
@@ -203,9 +204,11 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       return ready.worktreePath;
     });
 
-    const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {
-      const { project, thread } = yield* worktreeContext(key);
-      if (!hasOwnMachine(thread)) return { removed: false, branchPreserved: true };
+    const deleteMachine = Effect.fnUntraced(function* (
+      key: ThreadKey,
+      { project, thread }: { project: Doc<"projects">; thread: Doc<"threads"> },
+      mergedSha?: string,
+    ) {
       const target = thread.sandboxId ? { sandboxId: thread.sandboxId } : undefined;
       const claim = { threadId: key.threadId, sandboxId: thread.sandboxId, attemptId: crypto.randomUUID() };
       if (!(yield* runMutation(internal.threads.claimThreadMachineDeletionInternal, { ...claim, worktreeStatus: thread.worktreeStatus }))) {
@@ -220,7 +223,10 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
             const session = yield* connect(target);
             const status = sandboxCommandText(yield* runGit(session, `git -C ${repository} status --porcelain`));
             if (!assessWorktreeCleanup(status).canRemoveWorktree) return true;
-            const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count HEAD --not --remotes`);
+            const commits = mergedSha
+              ? `HEAD --branches --glob='refs/stas[h]' --not --remotes --ignore-missing ${shellQuote(mergedSha)}`
+              : "HEAD --not --remotes";
+            const unpushed = yield* runGit(session, `git -C ${repository} rev-list --count ${commits}`);
             return sandboxCommandText(unpushed) !== "0";
           }).pipe(Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed(false)));
           if (workWouldBeLost) {
@@ -232,10 +238,28 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
         }).pipe(Effect.tapError(() => release));
         yield* sandboxes.delete(target.sandboxId).pipe(Effect.tapError(() => release));
       }
+      return claim.attemptId;
+    });
+
+    const cleanup = Effect.fn("ThreadWorkspaces.cleanup")(function* (key: ThreadKey) {
+      const context = yield* worktreeContext(key);
+      if (!hasOwnMachine(context.thread)) return { removed: false, branchPreserved: true };
+      yield* deleteMachine(key, context);
       yield* runMutation(internal.threads.markWorktreeCleanedInternal, { authorId: key.authorId, threadId: key.threadId });
       return { removed: true, branchPreserved: false };
     });
 
-    return ThreadWorkspaces.of({ provision, resolve, terminalDirectory, cleanup });
+    const deleteMerged = Effect.fn("ThreadWorkspaces.deleteMerged")(function* (
+      key: ThreadKey,
+      { sandboxId, headSha }: { sandboxId: string; headSha: string },
+    ) {
+      const context = yield* worktreeContext(key);
+      const { thread } = context;
+      if (!hasOwnMachine(thread) || thread.sandboxId !== sandboxId || thread.worktreeStatus !== "ready") return;
+      const attemptId = yield* deleteMachine(key, context, headSha);
+      yield* runMutation(internal.threads.markThreadMachineDeletedInternal, { threadId: key.threadId, sandboxId, attemptId });
+    });
+
+    return ThreadWorkspaces.of({ provision, resolve, terminalDirectory, cleanup, deleteMerged });
   }));
 }

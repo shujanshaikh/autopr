@@ -34,7 +34,7 @@ import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
-import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
+import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler, withMutationCtx } from "./lib/functions";
 import { insertNewThread } from "./lib/newThread";
 import { githubPullRequestChecksSummaryValidator, gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
 import {
@@ -62,6 +62,7 @@ import {
   storedReasoningEffort,
 } from "./lib/projectSettings";
 import { runDefaultAction } from "./lib/runtime";
+import { requireServer } from "./lib/serverIdentity";
 import {
   DEFAULT_THREAD_TITLE,
   isTemporaryThreadFeatureBranch,
@@ -71,7 +72,10 @@ import {
   worktreeStatusValidator,
 } from "./lib/threadWorktree";
 import {
+  LONGEST_SANDBOX_RETENTION_DAYS,
   requireThreadMachineAvailable,
+  sandboxIdleSince,
+  SHORTER_SANDBOX_RETENTION_DAYS,
   threadMachineTarget,
   THREAD_MACHINE_DELETION_LEASE_MS,
 } from "./lib/threadMachine";
@@ -80,6 +84,8 @@ type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
 
 const MAX_THREAD_TITLE_LENGTH = 200;
 const WORKTREE_PROVISION_LEASE_MS = 10 * 60_000;
+const IDLE_MACHINES_PER_OWNER = 10;
+const MERGED_MACHINE_RETRY_MS = 24 * 60 * 60_000;
 
 export const create = mutation({
   args: {
@@ -95,6 +101,27 @@ export const create = mutation({
     const { projectId, ...thread } = args;
     return yield* insertNewThread(authorId, yield* requireOwnedProject(projectId, authorId), thread);
   })),
+});
+
+const threadsOnPullRequest = Effect.fnUntraced(function* (authorId: string, projectId: string, number: number) {
+  const [directMatches, discoveredMatches] = yield* Effect.all([
+    dbRead((db) => db
+      .query("threads")
+      .withIndex("by_author_project_pull_request", (q) =>
+        q.eq("authorId", authorId).eq("projectId", projectId).eq("pullRequest.number", number),
+      )
+      .collect()),
+    dbRead((db) => db
+      .query("threads")
+      .withIndex("by_author_project_git_status_pull_request", (q) =>
+        q.eq("authorId", authorId).eq("projectId", projectId).eq("gitStatus.pullRequest.number", number),
+      )
+      .collect()),
+  ], { concurrency: "unbounded" });
+  return [
+    ...directMatches,
+    ...discoveredMatches.filter((thread) => thread.pullRequest === undefined),
+  ];
 });
 
 const hasMessages = Effect.fnUntraced(function* (threadId: string) {
@@ -493,7 +520,6 @@ const forgetThreadMachine = Effect.fnUntraced(function* (thread: Doc<"threads">)
     worktreeUpdatedAt: now,
     gitStatusInvalidatedAt: now,
     gitStatusInvalidationReason: "worktree_created",
-    updatedAt: now,
   }));
 });
 
@@ -588,16 +614,75 @@ export const touchThreadMachineInternal = internalMutation({
   })),
 });
 
+const idleMachinesOfOwnersKeeping = Effect.fnUntraced(function* (days: (typeof SHORTER_SANDBOX_RETENTION_DAYS)[number], now: number) {
+  const idleSince = sandboxIdleSince(now, days);
+  const owners = yield* dbRead((db) => db
+    .query("userSettings")
+    .withIndex("by_sandbox_retention", (q) => q.eq("sandboxRetentionDays", days))
+    .collect());
+  const threads = yield* Effect.forEach(owners, ({ authorId }) => dbRead((db) => db
+    .query("threads")
+    .withIndex("by_author_sandbox_last_active", (q) =>
+      q.eq("authorId", authorId).gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", idleSince))
+    .take(IDLE_MACHINES_PER_OWNER)), { concurrency: "unbounded" });
+  return threads.flat().map((thread) => ({ thread, idleSince }));
+});
+
 export const listIdleThreadMachinesInternal = internalQuery({
-  args: { idleSince: v.number(), limit: v.number() },
+  args: { now: v.number(), limit: v.number() },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    const threads = yield* dbRead((db) => db
+    const longest = sandboxIdleSince(args.now, LONGEST_SANDBOX_RETENTION_DAYS);
+    const pastLongest = yield* dbRead((db) => db
       .query("threads")
-      .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", args.idleSince))
+      .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", longest))
       .take(args.limit));
-    return threads.map((thread) => thread.sandboxId
-      ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId }
-      : { threadId: thread.threadId, sandboxId: null });
+    const pastShorter = yield* Effect.forEach(SHORTER_SANDBOX_RETENTION_DAYS, (days) => idleMachinesOfOwnersKeeping(days, args.now));
+    const idle = new Map([...pastLongest.map((thread) => ({ thread, idleSince: longest })), ...pastShorter.flat()]
+      .map((machine) => [machine.thread.threadId, machine]));
+    const overdue = ({ thread, idleSince }: { thread: Doc<"threads">; idleSince: number }) => idleSince - (thread.sandboxLastActiveAt ?? 0);
+    return [...idle.values()]
+      .sort((left, right) => overdue(right) - overdue(left))
+      .slice(0, args.limit)
+      .map(({ thread, idleSince }) => thread.sandboxId
+        ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, idleSince }
+        : { threadId: thread.threadId, sandboxId: null, idleSince });
+  })),
+});
+
+export const deleteMergedPullRequestMachines = mutation({
+  args: { repository: v.string(), number: v.number(), headSha: v.string(), mergedAt: v.number() },
+  returns: v.null(),
+  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
+    yield* requireServer;
+    const { repository, number, headSha, mergedAt } = args;
+    const projects = yield* dbRead((db) => db
+      .query("projects")
+      .withIndex("by_repo", (q) => q.eq("repoFullName", repository.toLowerCase()))
+      .collect());
+    const threads = (yield* Effect.forEach(projects, (project) =>
+      threadsOnPullRequest(project.authorId, project.projectId, number), { concurrency: "unbounded" })).flat();
+    const retryUntil = (yield* Clock.currentTimeMillis) + MERGED_MACHINE_RETRY_MS;
+    for (const { authorId, projectId, threadId, sandboxId, ...thread } of threads) {
+      if (!sandboxId || !hasOwnMachine(thread)) continue;
+      yield* withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.threadMachineActions.deleteMergedThreadMachine, {
+        authorId, projectId, threadId, sandboxId, headSha, mergedAt, retryUntil,
+      }));
+    }
+    return null;
+  })),
+});
+
+export const isMergedMachineUnusedInternal = internalQuery({
+  args: { ...machineKeyArgs, mergedAt: v.number() },
+  returns: v.boolean(),
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    const thread = yield* machineThreadRow(args.threadId);
+    if (thread?.sandboxId !== args.sandboxId) return false;
+    const laterMessage = yield* dbRead((db) => db
+      .query("messages")
+      .withIndex("by_thread_role_created", (q) => q.eq("threadId", args.threadId).eq("role", "user").gt("createdAt", args.mergedAt))
+      .first());
+    return laterMessage === null;
   })),
 });
 
@@ -1674,25 +1759,7 @@ export const recordPullRequestCiOutcome = mutation({
     const authorId = yield* currentUserId;
     const ciOutcome = completedCiOutcome(args.number, args.checks, yield* Clock.currentTimeMillis);
     if (!ciOutcome) return null;
-    const [directMatches, discoveredMatches] = yield* Effect.all([
-      dbRead((db) => db
-        .query("threads")
-        .withIndex("by_author_project_pull_request", (q) =>
-          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("pullRequest.number", args.number),
-        )
-        .collect()),
-      dbRead((db) => db
-        .query("threads")
-        .withIndex("by_author_project_git_status_pull_request", (q) =>
-          q.eq("authorId", authorId).eq("projectId", args.projectId).eq("gitStatus.pullRequest.number", args.number),
-        )
-        .collect()),
-    ], { concurrency: "unbounded" });
-    const matching = [
-      ...directMatches,
-      ...discoveredMatches.filter((thread) => thread.pullRequest === undefined),
-    ];
-    for (const thread of matching) {
+    for (const thread of yield* threadsOnPullRequest(authorId, args.projectId, args.number)) {
       yield* dbWrite((db) => db.patch(thread._id, { pullRequestCiOutcome: ciOutcome }));
     }
     return null;
