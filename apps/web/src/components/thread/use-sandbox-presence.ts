@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const MINUTE_MS = 60_000;
-export const PRESENCE_CHECK_MS = MINUTE_MS;
-export const PRESENCE_IDLE_MS = 10 * MINUTE_MS;
+const PRESENCE_IDLE_MS = 10 * MINUTE_MS;
 const PRESENCE_PROBE_MS = 8 * MINUTE_MS;
-export const PRESENCE_OUTPUT_LIMIT_MS = 60 * MINUTE_MS;
+const PRESENCE_OUTPUT_LIMIT_MS = 60 * MINUTE_MS;
 const SANDBOX_SLEEP_MS = 2 * MINUTE_MS;
 
-const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+const INPUT_EVENTS = ["pointerdown", "keydown", "wheel"] as const;
 
 interface SandboxPresenceOptions {
   connected: boolean;
@@ -34,7 +33,6 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
     if (!connected || paused || agentRunning) return;
     usedAt.current = Date.now();
     awakeAt.current = Date.now();
-    setState("watching");
 
     const check = () => {
       const now = Date.now();
@@ -49,7 +47,7 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
       if (keepWhileHidden || document.visibilityState === "visible") wake();
     };
 
-    const timer = setInterval(check, PRESENCE_CHECK_MS);
+    const timer = setInterval(check, MINUTE_MS);
     document.addEventListener("visibilitychange", check);
     return () => {
       clearInterval(timer);
@@ -58,7 +56,7 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
   }, [agentRunning, connected, keepWhileHidden, paused, wake]);
 
   useEffect(() => {
-    if (!connected || !visible || paused) return;
+    if (!visible || paused) return;
     let point: { x: number; y: number } | undefined;
     const used = () => {
       usedAt.current = Date.now();
@@ -68,19 +66,13 @@ export function useSandboxPresence({ connected, visible, agentRunning, keepWhile
       if (point && (point.x !== x || point.y !== y)) used();
       point = { x, y };
     };
-    const enteredFrame = () => {
-      if (document.activeElement instanceof HTMLIFrameElement) used();
-    };
-    const options = { capture: true, passive: true };
-    for (const name of INPUT_EVENTS) window.addEventListener(name, used, options);
-    window.addEventListener("pointermove", moved, options);
-    window.addEventListener("blur", enteredFrame);
+    for (const name of INPUT_EVENTS) window.addEventListener(name, used, true);
+    window.addEventListener("pointermove", moved, true);
     return () => {
-      for (const name of INPUT_EVENTS) window.removeEventListener(name, used, options);
-      window.removeEventListener("pointermove", moved, options);
-      window.removeEventListener("blur", enteredFrame);
+      for (const name of INPUT_EVENTS) window.removeEventListener(name, used, true);
+      window.removeEventListener("pointermove", moved, true);
     };
-  }, [connected, paused, probing, visible]);
+  }, [paused, probing, visible]);
 
   const noteOutput = useCallback(() => {
     outputAt.current = Date.now();

@@ -144,12 +144,7 @@ export function SandboxStreamTab({ projectId, threadId, surface, active, agentRu
   }, [active, load, paused, url]);
 
   if (!active) return null;
-  if (url && paused) {
-    return <SandboxPausedPrompt onResume={() => {
-      resume();
-      void load(true);
-    }} />;
-  }
+  if (paused) return <SandboxPausedPrompt onResume={resume} />;
 
   return (
     <>

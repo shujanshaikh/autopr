@@ -3,15 +3,13 @@
 import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PRESENCE_CHECK_MS, PRESENCE_IDLE_MS, PRESENCE_OUTPUT_LIMIT_MS, useSandboxPresence } from "./use-sandbox-presence";
+import { useSandboxPresence } from "./use-sandbox-presence";
 
 const MINUTE_MS = 60_000;
-let visibility: DocumentVisibilityState = "visible";
 
 beforeEach(() => {
   vi.useFakeTimers();
-  visibility = "visible";
-  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  setVisibility("visible");
 });
 afterEach(() => {
   cleanup();
@@ -32,7 +30,7 @@ const pass = (ms: number) => {
   });
 };
 const setVisibility = (next: DocumentVisibilityState) => {
-  visibility = next;
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(next);
   fireEvent(document, new Event("visibilitychange"));
 };
 const moveTo = (clientX: number) => fireEvent(window, new MouseEvent("pointermove", { clientX, clientY: 1 }));
@@ -47,14 +45,14 @@ describe("useSandboxPresence", () => {
     pass(MINUTE_MS);
     expect(result.current.paused).toBe(true);
     const pings = ping.mock.calls.length;
-    pass(PRESENCE_IDLE_MS);
+    pass(10 * MINUTE_MS);
     expect(ping).toHaveBeenCalledTimes(pings);
   });
 
   it("stops pinging in a hidden tab, and pauses once the sandbox would be asleep", () => {
     const { result, ping } = watch();
     setVisibility("hidden");
-    pass(PRESENCE_CHECK_MS);
+    pass(MINUTE_MS);
     setVisibility("visible");
     expect(result.current.paused).toBe(false);
     expect(ping).toHaveBeenCalledOnce();
@@ -97,7 +95,7 @@ describe("useSandboxPresence", () => {
         pass(MINUTE_MS);
       }
     };
-    printFor(PRESENCE_OUTPUT_LIMIT_MS - MINUTE_MS);
+    printFor(59 * MINUTE_MS);
     expect(result.current.paused).toBe(false);
     printFor(MINUTE_MS);
     expect(result.current.paused).toBe(true);
@@ -126,10 +124,10 @@ describe("useSandboxPresence", () => {
       });
       return slept;
     };
-    pass(PRESENCE_IDLE_MS);
+    pass(10 * MINUTE_MS);
     expect(resume()).toBe(false);
     expect(result.current.paused).toBe(false);
-    pass(PRESENCE_IDLE_MS + 5 * MINUTE_MS);
+    pass(15 * MINUTE_MS);
     expect(result.current.paused).toBe(true);
     expect(resume()).toBe(true);
     expect(result.current.paused).toBe(false);
