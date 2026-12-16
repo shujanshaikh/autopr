@@ -3,7 +3,6 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
-export const DESKTOP_PREVIEW_HEARTBEAT_MS = 60 * 1_000;
 const DESKTOP_URL_LIFETIME_MS = 60 * 1_000;
 
 type DesktopSnapshot = {
@@ -63,7 +62,6 @@ function createDesktopSession(surface: SandboxStreamSurface, onIdle: () => void)
 }
 
 const desktopSessions = new Map<string, ReturnType<typeof createDesktopSession>>();
-const activity = new Map<string, { callbacks: Set<() => Promise<unknown>>; timer: ReturnType<typeof setInterval> }>();
 
 function desktopSession(key: string, surface: SandboxStreamSurface) {
   const existing = desktopSessions.get(key);
@@ -73,31 +71,6 @@ function desktopSession(key: string, surface: SandboxStreamSurface) {
   });
   desktopSessions.set(key, session);
   return session;
-}
-
-export function subscribeDesktopActivity(key: string, refresh: () => Promise<unknown>): () => void {
-  let subscription = activity.get(key);
-  if (!subscription) {
-    const callbacks = new Set<() => Promise<unknown>>();
-    subscription = {
-      callbacks,
-      timer: setInterval(() => {
-        const callback = callbacks.values().next().value;
-        if (callback) void callback().catch(() => undefined);
-      }, DESKTOP_PREVIEW_HEARTBEAT_MS),
-    };
-    activity.set(key, subscription);
-  }
-  subscription.callbacks.add(refresh);
-  return () => {
-    const current = activity.get(key);
-    if (!current) return;
-    current.callbacks.delete(refresh);
-    if (current.callbacks.size === 0) {
-      clearInterval(current.timer);
-      activity.delete(key);
-    }
-  };
 }
 
 export function useSandboxDesktop(projectId: string, threadId: string, surface: SandboxStreamSurface = "desktop") {
@@ -110,9 +83,6 @@ export function useSandboxDesktop(projectId: string, threadId: string, surface: 
     (force = false) => session.request(() => getDesktopPreview({ projectId, threadId, surface }), force),
     [getDesktopPreview, projectId, session, surface, threadId],
   );
-  const keepAlive = useCallback(
-    () => subscribeDesktopActivity(key, () => refreshDesktopActivity({ projectId, threadId })),
-    [key, projectId, refreshDesktopActivity, threadId],
-  );
-  return { desktop, load, keepAlive };
+  const ping = useCallback(() => refreshDesktopActivity({ projectId, threadId }), [projectId, refreshDesktopActivity, threadId]);
+  return { desktop, load, ping };
 }
