@@ -4,16 +4,18 @@ import "@xterm/xterm/css/xterm.css";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePalette } from "#/lib/palette";
 
-import { subscribeDesktopActivity } from "./sandbox-desktop";
+import { SandboxPausedPrompt } from "./sandbox-paused-prompt";
+import { useSandboxPresence } from "./use-sandbox-presence";
 
 type SandboxTerminalViewProps = {
   projectId: string;
   threadId: string;
   active: boolean;
+  agentRunning: boolean;
 };
 
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
@@ -54,7 +56,7 @@ function terminalTheme(element: HTMLElement): ITheme {
   };
 }
 
-export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerminalViewProps) {
+export function SandboxTerminalView({ projectId, threadId, active, agentRunning }: SandboxTerminalViewProps) {
   const getTerminalPreview = useAction(api.projectActions.getTerminalPreview);
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
@@ -68,6 +70,15 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const loadedAttemptRef = useRef<number | undefined>(undefined);
+  const ping = useCallback(() => refreshDesktopActivity({ projectId, threadId }), [projectId, refreshDesktopActivity, threadId]);
+  const { paused, noteOutput, resume } = useSandboxPresence({ connected, visible: active, agentRunning, keepWhileHidden: true, ping });
+
+  const resumeTerminal = () => {
+    const { slept } = resume();
+    if (connected && !slept) return;
+    setConnection(undefined);
+    setConnectionAttempt((attempt) => attempt + 1);
+  };
 
   useEffect(() => {
     if (!active || loadedAttemptRef.current === connectionAttempt) return;
@@ -159,6 +170,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       const message = new Uint8Array(event.data);
       if (message[0] === "0".charCodeAt(0)) {
         terminal.write(message.subarray(1));
+        noteOutput();
       }
     };
     const handleError = () => {
@@ -208,12 +220,11 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
       if (fitAddonRef.current === fitAddon) fitAddonRef.current = null;
       container.replaceChildren();
     };
-  }, [connection]);
+  }, [connection, noteOutput]);
 
   useEffect(() => {
-    if (!connected) return;
-    return subscribeDesktopActivity(`${projectId}:${threadId}`, () => refreshDesktopActivity({ projectId, threadId }));
-  }, [connected, projectId, refreshDesktopActivity, threadId]);
+    if (terminalRef.current) terminalRef.current.options.disableStdin = paused;
+  }, [paused]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -232,7 +243,7 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
 
   return (
     <div className="autopr-terminal relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--autopr-terminal-bg)]">
-      {error ? (
+      {error && !paused ? (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-destructive/25 bg-destructive/[0.055] px-3 py-1.5 font-mono text-[10px] text-destructive" role="alert">
           <span className="truncate">{error}</span>
           <button
@@ -244,6 +255,8 @@ export function SandboxTerminalView({ projectId, threadId, active }: SandboxTerm
           </button>
         </div>
       ) : null}
+
+      {paused ? <SandboxPausedPrompt className="absolute inset-0 z-10 bg-[var(--autopr-terminal-bg)]/90" onResume={resumeTerminal} /> : null}
 
       {loading ? (
         <div className="absolute inset-0 z-10 grid place-items-center bg-[var(--autopr-terminal-bg)] font-mono text-[11px] text-muted-foreground">

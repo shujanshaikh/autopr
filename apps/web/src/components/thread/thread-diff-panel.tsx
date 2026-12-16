@@ -46,6 +46,7 @@ export type ThreadPullRequestLink = { number: number; requestId: number };
 export type ThreadDiffPanelProps = {
   entries: ThreadDiffEntry[];
   open: boolean;
+  agentRunning: boolean;
   onOpenChange: (open: boolean) => void;
   diff: ThreadDiffState;
   diffScope: ThreadDiffScope;
@@ -278,6 +279,7 @@ function ThreadDiffTabBody({ listState, diff, diffScope, entries, threadId, view
 export function ThreadDiffPanel({
   entries,
   open,
+  agentRunning,
   onOpenChange,
   diff,
   diffScope,
@@ -601,6 +603,7 @@ export function ThreadDiffPanel({
                 threadId={threadId}
                 surface={streamTab.surface}
                 active={active}
+                agentRunning={agentRunning}
                 runtimeStatus={sandboxRuntimeStatus}
                 statusLoading={sandboxStatusLoading}
                 statusError={sandboxStatusError}
@@ -618,7 +621,8 @@ export function ThreadDiffPanel({
               <SandboxTerminalView
                 projectId={projectId}
                 threadId={threadId}
-                active={isActiveTerminal}
+                active={open && isActiveTerminal}
+                agentRunning={agentRunning}
               />
             </div>
           );
