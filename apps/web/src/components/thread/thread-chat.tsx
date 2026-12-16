@@ -1123,6 +1123,7 @@ function ThreadChatRuntime({
       {sideThread ? null : <ThreadDiffPanel
         entries={diff.diffEntries}
         open={diffPanelOpen}
+        agentRunning={runActive}
         onOpenChange={onDiffPanelOpenChange}
         diff={diff.threadDiff}
         diffScope={diff.diffScope}

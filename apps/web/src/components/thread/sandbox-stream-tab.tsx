@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useSandboxDesktop } from "./sandbox-desktop";
 import { SandboxDesktopView } from "./sandbox-desktop-view";
+import { SandboxPausedPrompt } from "./sandbox-paused-prompt";
+import { useSandboxPresence } from "./use-sandbox-presence";
 
 export type SandboxRuntimeStatus = NonNullable<Doc<"projects">["sandboxRuntimeStatus"]>;
 
@@ -14,6 +16,7 @@ type SandboxStreamTabProps = {
   threadId: string;
   surface: SandboxStreamSurface;
   active: boolean;
+  agentRunning: boolean;
   runtimeStatus?: SandboxRuntimeStatus;
   statusLoading: boolean;
   statusError?: string;
@@ -85,11 +88,12 @@ type StreamViewportProps = {
   url: string;
   revision: number;
   surface: SandboxStreamSurface;
+  probing: boolean;
   fullscreen: boolean;
   onExitFullscreen: () => void;
 };
 
-function StreamViewport({ url, revision, surface, fullscreen, onExitFullscreen }: StreamViewportProps) {
+function StreamViewport({ url, revision, surface, probing, fullscreen, onExitFullscreen }: StreamViewportProps) {
   const copy = SURFACE_COPY[surface];
   const Icon = copy.icon;
   return (
@@ -112,15 +116,23 @@ function StreamViewport({ url, revision, surface, fullscreen, onExitFullscreen }
       ) : null}
       <div className="relative min-h-0 flex-1">
         <SandboxDesktopView key={revision} url={url} surface={surface} className="absolute inset-0" />
+        {probing ? <div className="absolute inset-0 bg-black/1" data-presence-probe="" aria-hidden="true" /> : null}
       </div>
     </div>
   );
 }
 
-export function SandboxStreamTab({ projectId, threadId, surface, active, runtimeStatus, statusLoading, statusError, onRefreshStatus }: SandboxStreamTabProps) {
+export function SandboxStreamTab({ projectId, threadId, surface, active, agentRunning, runtimeStatus, statusLoading, statusError, onRefreshStatus }: SandboxStreamTabProps) {
   const [fullscreen, setFullscreen] = useState(false);
-  const { desktop: stream, load, keepAlive } = useSandboxDesktop(projectId, threadId, surface);
+  const { desktop: stream, load, ping } = useSandboxDesktop(projectId, threadId, surface);
   const url = stream.url;
+  const { paused, probing, resume } = useSandboxPresence({
+    connected: active && Boolean(url),
+    visible: active,
+    agentRunning,
+    keepWhileHidden: false,
+    ping,
+  });
   const error = stream.error ?? (url ? undefined : statusError);
 
   const openStream = useCallback(() => {
@@ -128,15 +140,11 @@ export function SandboxStreamTab({ projectId, threadId, surface, active, runtime
   }, [error, load, onRefreshStatus]);
 
   useEffect(() => {
-    if (active && url) void load();
-  }, [active, load, url]);
-
-  useEffect(() => {
-    if (!active || !url) return;
-    return keepAlive();
-  }, [active, keepAlive, url]);
+    if (active && url && !paused) void load();
+  }, [active, load, paused, url]);
 
   if (!active) return null;
+  if (paused) return <SandboxPausedPrompt onResume={resume} />;
 
   return (
     <>
@@ -164,7 +172,7 @@ export function SandboxStreamTab({ projectId, threadId, surface, active, runtime
           onOpen={openStream}
         />
       ) : (
-        <StreamViewport url={url} revision={stream.revision} surface={surface} fullscreen={fullscreen} onExitFullscreen={() => setFullscreen(false)} />
+        <StreamViewport url={url} revision={stream.revision} surface={surface} probing={probing} fullscreen={fullscreen} onExitFullscreen={() => setFullscreen(false)} />
       )}
     </>
   );
