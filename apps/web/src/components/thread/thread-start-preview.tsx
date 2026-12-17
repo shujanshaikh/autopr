@@ -5,7 +5,6 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PromptInput,
   PromptInputBody,
-  PromptInputFooter,
   PromptInputProvider,
   PromptInputSubmit,
   PromptInputTextarea,
@@ -146,21 +145,21 @@ export function ThreadStartPreview({ prompt, header }: { prompt?: string; header
           <div className="mx-auto w-full min-w-0 max-w-4xl">
             <PromptInputProvider>
               <PromptInput className="autopr-chat-composer relative z-10 min-w-0 max-w-full" onSubmit={ignore}>
-                <PromptInputBody>
-                  <div className="relative w-full min-w-0">
+                <PromptInputBody className="flex w-full min-w-0 items-end">
+                  <div className="relative min-w-0 flex-1">
                     <PromptInputTextarea
                       disabled={Boolean(prompt)}
                       placeholder="Ask anything, or describe the next change"
                       rows={1}
                       aria-label="Follow-up prompt"
-                      className="autopr-composer-textarea max-h-50 resize-none px-4 py-3 text-[14px] leading-relaxed"
+                      className="autopr-composer-textarea max-h-50 resize-none py-2.5 pr-2 pl-4 text-[14px] leading-relaxed"
                     />
                   </div>
+                  <div className="flex shrink-0 items-center gap-1 py-1.5 pr-1.5">
+                    <span aria-hidden="true" className="size-8" />
+                    <PromptInputSubmit className="size-8 shrink-0 rounded-lg" status={prompt ? "submitted" : "ready"} disabled={Boolean(prompt)} />
+                  </div>
                 </PromptInputBody>
-                <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
-                  <span className="min-w-0 flex-1" />
-                  <PromptInputSubmit className="size-8 shrink-0 rounded-[10px]" status={prompt ? "submitted" : "ready"} disabled={Boolean(prompt)} />
-                </PromptInputFooter>
               </PromptInput>
               <div className="flex h-8.5 min-w-0 items-center px-1.5 pt-1.5" />
             </PromptInputProvider>

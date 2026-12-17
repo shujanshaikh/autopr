@@ -25,7 +25,6 @@ import { FileTypeIcon } from "#/lib/file-type-icon";
 import {
   PromptInput,
   PromptInputBody,
-  PromptInputFooter,
   PromptInputHeader,
   type PromptInputMessage,
   PromptInputProvider,
@@ -128,7 +127,7 @@ type ThreadChatProps = {
 };
 
 const promptControlTriggerClassName =
-  "max-w-[min(15rem,58vw)] sm:max-w-[12rem]";
+  "max-w-[min(15rem,62vw)] shrink-0 text-[12.5px]";
 
 function insertNewline(textarea: HTMLTextAreaElement, setInput: (value: string) => void) {
   const { selectionStart, selectionEnd, value } = textarea;
@@ -179,7 +178,7 @@ function ThreadChatTextarea({
   const { preferences } = useUserPreferences();
 
   return (
-    <div className="relative w-full min-w-0">
+    <div className="relative min-w-0 flex-1">
       {skillPicker.menu}
       <button ref={interruptButtonRef} type="submit" hidden disabled={disabled} tabIndex={-1} data-composer-intent="interrupt" />
       <PromptInputTextarea
@@ -203,7 +202,7 @@ function ThreadChatTextarea({
           : idlePlaceholder}
         rows={1}
         aria-label="Follow-up prompt"
-        className="autopr-composer-textarea max-h-50 resize-none px-4 py-3 text-[14px] leading-relaxed"
+        className="autopr-composer-textarea max-h-50 resize-none py-2.5 pr-2 pl-4 text-[14px] leading-relaxed"
       />
     </div>
   );
@@ -628,7 +627,6 @@ function ThreadChatMessagesPane({
 function ThreadChatPromptInput({
   projectId,
   disabled,
-  ready,
   busy,
   status,
   runActive,
@@ -638,14 +636,12 @@ function ThreadChatPromptInput({
   diffPromptContexts,
   onRemoveDiffPromptContext,
   imageUploads,
-  model,
   composerInsert,
   onSubmit,
   onStop,
 }: {
   projectId: string;
   disabled: boolean;
-  ready: boolean;
   busy: boolean;
   status: ChatStatus;
   runActive: boolean;
@@ -655,7 +651,6 @@ function ThreadChatPromptInput({
   diffPromptContexts: DiffPromptContext[];
   onRemoveDiffPromptContext: (id: string) => void;
   imageUploads: PromptImageUploadManager;
-  model: ModelSelection;
   composerInsert?: ComposerInsert;
   onSubmit: PromptQueue["handleComposerSubmit"];
   onStop: () => void;
@@ -681,7 +676,7 @@ function ThreadChatPromptInput({
           manager={imageUploads}
         />
       </PromptInputHeader>
-      <PromptInputBody>
+      <PromptInputBody className="flex w-full min-w-0 items-end">
         <ThreadChatTextarea
           disabled={disabled}
           runActive={runActive}
@@ -689,32 +684,35 @@ function ThreadChatPromptInput({
           insert={composerInsert}
           idlePlaceholder={pilotStart ? "Tell the Pilot its purpose" : undefined}
         />
-      </PromptInputBody>
-      <PromptInputFooter className="min-w-0 gap-1 px-2.5 pb-2.5">
-        <PromptInputTools className="min-w-0 flex-1 gap-1">
+        <PromptInputTools className="shrink-0 gap-1 py-1.5 pr-1.5">
           <PromptAddMenu disabled={disabled} />
-          <AgentModelPicker
-            models={model.modelOptions}
-            value={model.selectedModelKey}
-            onValueChange={model.handleModelSelectionChange}
-            compact
-            triggerClassName={promptControlTriggerClassName}
-            disabled={!ready || model.modelOptions.length === 0}
-            reasoning={{
-              efforts: model.selectedReasoningEfforts,
-              value: model.selectedReasoningEffort,
-              onValueChange: model.setSelectedReasoningEffortChoice,
-            }}
+          <PromptInputSubmit
+            className="size-8 shrink-0 rounded-lg"
+            disabled={disabled && !busy && !serverStreaming}
+            onStop={onStop}
+            status={serverStreaming && (status === "ready" || status === "error") ? "streaming" : status === "error" ? "ready" : status}
           />
         </PromptInputTools>
-        <PromptInputSubmit
-          className="size-8 shrink-0 rounded-[10px]"
-          disabled={disabled && !busy && !serverStreaming}
-          onStop={onStop}
-          status={serverStreaming && (status === "ready" || status === "error") ? "streaming" : status === "error" ? "ready" : status}
-        />
-      </PromptInputFooter>
+      </PromptInputBody>
     </PromptInput>
+  );
+}
+
+function ThreadChatModelPicker({ ready, model }: { ready: boolean; model: ModelSelection }) {
+  return (
+    <AgentModelPicker
+      models={model.modelOptions}
+      value={model.selectedModelKey}
+      onValueChange={model.handleModelSelectionChange}
+      compact
+      triggerClassName={promptControlTriggerClassName}
+      disabled={!ready || model.modelOptions.length === 0}
+      reasoning={{
+        efforts: model.selectedReasoningEfforts,
+        value: model.selectedReasoningEffort,
+        onValueChange: model.setSelectedReasoningEffortChoice,
+      }}
+    />
   );
 }
 
@@ -723,7 +721,9 @@ function ThreadChatComposerStatus({
   thread,
   composerGitStatusQuery,
   composerGitStatus,
+  modelPicker,
 }: {
+  modelPicker: ReactNode;
   sideThread: boolean;
   thread: ThreadDoc;
   composerGitStatusQuery: ThreadGitStatusQuery;
@@ -737,7 +737,8 @@ function ThreadChatComposerStatus({
   });
 
   return (
-    <div className="flex min-w-0 items-center gap-2 px-1 pt-1.5">
+    <div className="flex min-w-0 items-center gap-1 px-1 pt-1.5">
+      {modelPicker}
       {sideThread ? null : (
         <ComposerEnvironmentStatus
           branch={checkedOutBranch}
@@ -842,7 +843,6 @@ function ThreadChatComposerDock({
           <ThreadChatPromptInput
             projectId={projectId}
             disabled={disabled}
-            ready={ready}
             busy={busy}
             status={status}
             runActive={runActive}
@@ -852,12 +852,12 @@ function ThreadChatComposerDock({
             diffPromptContexts={diffPromptContexts}
             onRemoveDiffPromptContext={removeDiffPromptContext}
             imageUploads={imageUploads}
-            model={model}
             composerInsert={composerInsert}
             onSubmit={queue.handleComposerSubmit}
             onStop={stopGeneration}
           />
           <ThreadChatComposerStatus
+            modelPicker={<ThreadChatModelPicker ready={ready} model={model} />}
             sideThread={sideThread}
             thread={thread}
             composerGitStatusQuery={composerGitStatusQuery}
