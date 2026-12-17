@@ -58,6 +58,8 @@ import {
 } from "@autopr/shared/assistant-message-metadata";
 import type { EarlierMessages } from "#/lib/thread-messages-query";
 import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
+import { fileSizeOf, isPromptAttachment, isVideo } from "@autopr/shared/prompt-file-part";
+import { VideoAttachmentPreview } from "#/components/thread/video-attachment";
 import {
   Tool,
   ToolContent,
@@ -557,7 +559,7 @@ export function ThreadMessages({
       );
       const messageText = isUser ? getTextParts(message.parts) : "";
       const isImageFileItem = (item: GroupedItem) =>
-        item.kind === "single" && isFileUIPart(item.part) && item.part.mediaType.startsWith("image/");
+        item.kind === "single" && isFileUIPart(item.part) && isPromptAttachment(item.part.mediaType);
       const imageFileItems = isUser ? grouped.filter(isImageFileItem) : [];
       const displayGrouped = isUser
         ? grouped.filter((item) => !isImageFileItem(item))
@@ -771,6 +773,18 @@ export function ThreadMessages({
                     {imageFileItems.map((item) => {
                       if (item.kind !== "single" || !isFileUIPart(item.part)) {
                         return null;
+                      }
+
+                      if (isVideo(item.part.mediaType)) {
+                        return (
+                          <VideoAttachmentPreview
+                            key={`${message.id}-floating-file-${item.stableKey}`}
+                            filename={item.part.filename ?? "Video"}
+                            mediaType={item.part.mediaType}
+                            url={item.part.url}
+                            size={fileSizeOf(item.part)}
+                          />
+                        );
                       }
 
                       return (

@@ -6,6 +6,7 @@ import {
   usePromptInputController,
 } from "#/components/ai-elements/prompt-input";
 import type { DiffPromptContext } from "#/lib/thread-diff";
+import { isVideo } from "@autopr/shared/prompt-file-part";
 import { cn } from "@autopr/ui/lib/utils";
 
 export type QueuedPrompt = {
@@ -26,7 +27,7 @@ function queuedPromptPreview(prompt: QueuedPrompt) {
   const firstLine = prompt.text.trim().split("\n")[0];
   if (firstLine) return firstLine;
   if (prompt.contexts.length > 0) return "Code context";
-  return "Image attachment";
+  return prompt.files.some((file) => isVideo(file.mediaType)) ? "Video attachment" : "Image attachment";
 }
 
 export function ThreadQueuedMessages({

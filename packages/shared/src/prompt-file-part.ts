@@ -27,12 +27,28 @@ export function r2KeyOf(part: MessagePart): string | null {
   return Predicate.isObject(autopr) && Predicate.isString(autopr.r2Key) ? autopr.r2Key : null;
 }
 
-export function withR2Key(part: FileUIPart, r2Key: string): FileUIPart {
+export function withR2Key(part: FileUIPart, r2Key: string, size?: number): FileUIPart {
   const autopr = Predicate.isObject(part.providerMetadata?.autopr) ? part.providerMetadata.autopr : {};
   return {
     ...part,
-    providerMetadata: { ...part.providerMetadata, autopr: { ...autopr, r2Key } },
+    providerMetadata: { ...part.providerMetadata, autopr: { ...autopr, r2Key, ...(size === undefined ? {} : { size }) } },
   };
+}
+
+export function fileSizeOf(part: MessagePart): number | null {
+  if (part.type !== "file" || !Predicate.isObject(part.providerMetadata)) return null;
+  const autopr = part.providerMetadata.autopr;
+  return Predicate.isObject(autopr) && Predicate.isNumber(autopr.size) ? autopr.size : null;
+}
+
+export const PROMPT_ATTACHMENT_ACCEPT = "image/*,video/*";
+export const MAX_VIDEO_BYTES = 50 * 1_024 * 1_024;
+
+export const isVideo = (mediaType: string) => mediaType.startsWith("video/");
+export const isPromptAttachment = (mediaType: string) => mediaType.startsWith("image/") || isVideo(mediaType);
+
+export function attachmentTooLarge(file: { readonly type: string; readonly size: number }) {
+  return isVideo(file.type) && file.size > MAX_VIDEO_BYTES ? "Videos can be at most 50 MB." : null;
 }
 
 export function stripAutoprMetadata(part: MessagePart): MessagePart {

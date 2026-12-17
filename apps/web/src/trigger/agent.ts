@@ -18,6 +18,7 @@ import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
+import { isVideo, MAX_VIDEO_BYTES } from "@autopr/shared/prompt-file-part";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { FunctionReturnType } from "convex/server";
@@ -177,6 +178,7 @@ const MAX_INLINE_IMAGE_BYTES = 4 * 1_024 * 1_024;
 
 interface Attachment {
   readonly path: string;
+  readonly mediaType: string;
   readonly image?: { readonly mediaType: string; readonly data: Uint8Array } | undefined;
 }
 
@@ -185,13 +187,16 @@ const writeAttachment = Effect.fnUntraced(function* (session: SandboxSession, pa
     try: async (signal) => {
       const response = await fetch(file.url, { signal });
       if (!response.ok) throw new Error(`Could not download ${file.filename ?? "an attachment"} (${response.status}).`);
+      if (isVideo(file.mediaType) && Number(response.headers.get("content-length")) > MAX_VIDEO_BYTES) {
+        throw new Error(`${file.filename ?? "The video"} is larger than 50 MB.`);
+      }
       return new Uint8Array(await response.arrayBuffer());
     },
     catch: (cause) => new AgentTurnFailed({ message: cause instanceof Error ? cause.message : "Could not download an attachment." }),
   });
   yield* writeSandboxFile(session, path, downloaded);
   const inline = file.mediaType.startsWith("image/") && downloaded.byteLength <= MAX_INLINE_IMAGE_BYTES;
-  return { path, ...(inline ? { image: { mediaType: file.mediaType, data: downloaded } } : {}) } satisfies Attachment;
+  return { path, mediaType: file.mediaType, ...(inline ? { image: { mediaType: file.mediaType, data: downloaded } } : {}) } satisfies Attachment;
 });
 
 const attachmentsDir = (threadId: string) => `${SANDBOX_HOME}/attachments/${threadId}`;
@@ -204,7 +209,7 @@ const writeAttachments = Effect.fn("writeAttachments")(function* (session: Sandb
     return writeAttachment(session, path, file).pipe(
       Effect.catchIf(() => resumed, (error) => Effect.as(
         Effect.logWarning("Could not fetch an attachment again for the resumed turn", error),
-        { path } satisfies Attachment,
+        { path, mediaType: file.mediaType } satisfies Attachment,
       )),
     );
   }, { concurrency: 4 });
@@ -374,7 +379,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     }),
     history: stored.history,
     request: {
-      text: requestText(prompt.text, attachments.map((attachment) => attachment.path)),
+      text: requestText(prompt.text, attachments),
       context,
       files: attachments.flatMap(({ image }) => image ? [{ type: "file" as const, mediaType: image.mediaType, data: image.data }] : []),
     },

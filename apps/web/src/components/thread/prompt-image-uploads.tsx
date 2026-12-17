@@ -10,20 +10,21 @@ import {
   type PromptInputMessage,
   usePromptInputAttachments,
 } from "#/components/ai-elements/prompt-input";
-import { r2KeyOf, withR2Key } from "@autopr/shared/prompt-file-part";
+import { attachmentTooLarge, fileSizeOf, isPromptAttachment, isVideo, r2KeyOf, withR2Key } from "@autopr/shared/prompt-file-part";
+import { VideoAttachmentCard, videoDetail } from "#/components/thread/video-attachment";
 
 export type PromptAttachmentFile = PromptInputMessage["files"][number];
 
 export type PromptImageUploadState =
-  | { status: "uploading" }
+  | { status: "uploading"; progress?: number }
   | { status: "uploaded"; part: FileUIPart }
   | { status: "error"; error: string };
 
 export type PromptImageUploadManager = {
   imageUploadStates: Record<string, PromptImageUploadState>;
   uploadPromisesRef: RefObject<Map<string, Promise<void>>>;
-  uploadImageFile: (file: File) => Promise<FileUIPart>;
-  uploadImagePart: (part: FileUIPart) => Promise<FileUIPart>;
+  uploadImageFile: (file: File, onProgress?: (percent: number) => void) => Promise<FileUIPart>;
+  uploadImagePart: (part: FileUIPart, onProgress?: (percent: number) => void) => Promise<FileUIPart>;
   resolveMessageImages: (files: PromptAttachmentFile[]) => Promise<FileUIPart[]>;
   removeImageUploadState: (id: string) => void;
   setImageUploadState: (id: string, state: PromptImageUploadState) => void;
@@ -82,8 +83,15 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
     setImageUploadStates(next);
   }, []);
 
-  const uploadImageFile = useCallback(async (file: File) => {
-    const key = await uploadImage(file);
+  const uploadImageFile = useCallback(async (file: File, onProgress?: (percent: number) => void) => {
+    const tooLarge = attachmentTooLarge(file);
+    if (tooLarge) {
+      throw new Error(tooLarge);
+    }
+
+    const key = await uploadImage(file, onProgress && {
+      onProgress: ({ loaded, total }) => onProgress(total > 0 ? Math.floor((loaded / total) * 100) : 0),
+    });
     const url = await convex.query(api.imageUploads.getUrl, { key });
 
     return withR2Key({
@@ -91,12 +99,12 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
       filename: file.name,
       mediaType: file.type || "application/octet-stream",
       url,
-    }, key);
+    }, key, file.size);
   }, [convex, uploadImage]);
 
-  const uploadImagePart = useCallback(async (part: FileUIPart) => {
+  const uploadImagePart = useCallback(async (part: FileUIPart, onProgress?: (percent: number) => void) => {
     const file = await filePartToFile(part);
-    const uploadedPart = await uploadImageFile(file);
+    const uploadedPart = await uploadImageFile(file, onProgress);
 
     return {
       ...uploadedPart,
@@ -106,7 +114,7 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
   }, [uploadImageFile]);
 
   const resolveMessageImages = useCallback(async (files: PromptAttachmentFile[]) => {
-    const imageFiles = files.filter((file) => file.mediaType.startsWith("image/"));
+    const imageFiles = files.filter((file) => isPromptAttachment(file.mediaType));
 
     if (imageFiles.length === 0) {
       return [];
@@ -189,12 +197,24 @@ export function PromptAddMenu({ disabled, children }: { disabled: boolean; child
           className="rounded-[var(--radius-md)] py-2 text-sm"
         >
           <ImagePlus className="size-4 text-muted-foreground" aria-hidden="true" />
-          Add photos
+          Add photos & videos
         </DropdownMenuItem>
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+const removeButtonClassName = "absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full border border-border/60 bg-background/90 text-muted-foreground opacity-0 shadow-none transition hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover/image:opacity-100 group-hover/video:opacity-100";
+
+export function uploadDetail(uploadState: PromptImageUploadState | undefined, filename: string | undefined, mediaType: string): ReactNode {
+  if (uploadState?.status === "error") {
+    return <span className="text-destructive">{uploadState.error}</span>;
+  }
+  if (uploadState?.status === "uploaded") {
+    return videoDetail(filename, mediaType, fileSizeOf(uploadState.part));
+  }
+  return uploadState?.progress === undefined ? "Uploading…" : `Uploading ${uploadState.progress}%`;
 }
 
 export function PromptImageAttachments({
@@ -206,7 +226,7 @@ export function PromptImageAttachments({
 }) {
   const attachments = usePromptInputAttachments();
   const imageFiles = useMemo(
-    () => attachments.files.filter((file) => file.mediaType.startsWith("image/")),
+    () => attachments.files.filter((file) => isPromptAttachment(file.mediaType)),
     [attachments.files],
   );
   const {
@@ -241,15 +261,21 @@ export function PromptImageAttachments({
 
       const promise = (async () => {
         setImageUploadState(id, { status: "uploading" });
+        let shownProgress = 0;
+        const onProgress = (progress: number) => {
+          if (progress === shownProgress) return;
+          shownProgress = progress;
+          setImageUploadState(id, { status: "uploading", progress });
+        };
 
         try {
-          const uploadedPart = await uploadImagePart(part);
+          const uploadedPart = await uploadImagePart(part, onProgress);
           attachments.update(id, uploadedPart);
           setImageUploadState(id, { status: "uploaded", part: uploadedPart });
         } catch (error) {
           setImageUploadState(id, {
             status: "error",
-            error: error instanceof Error ? error.message : "Image upload failed.",
+            error: error instanceof Error ? error.message : "Upload failed.",
           });
         }
       })();
@@ -275,6 +301,27 @@ export function PromptImageAttachments({
     <div className="flex w-full flex-wrap gap-2">
       {imageFiles.map((file) => {
         const uploadState = imageUploadStates[file.id];
+
+        if (isVideo(file.mediaType)) {
+          return (
+            <VideoAttachmentCard
+              key={file.id}
+              filename={file.filename ?? "Video"}
+              url={file.url}
+              detail={uploadDetail(uploadState, file.filename, file.mediaType)}
+            >
+              <button
+                type="button"
+                aria-label={`Remove ${file.filename ?? "video"}`}
+                className={removeButtonClassName}
+                disabled={disabled}
+                onClick={() => attachments.remove(file.id)}
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </VideoAttachmentCard>
+          );
+        }
 
         return (
           <div
@@ -306,7 +353,7 @@ export function PromptImageAttachments({
             <button
               type="button"
               aria-label={`Remove ${file.filename ?? "image"}`}
-              className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full border border-border/60 bg-background/90 text-muted-foreground opacity-0 shadow-none transition hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover/image:opacity-100"
+              className={removeButtonClassName}
               disabled={disabled}
               onClick={() => attachments.remove(file.id)}
             >

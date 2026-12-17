@@ -34,9 +34,12 @@ import {
 } from "react";
 
 import {
+  uploadDetail,
   usePromptImageUploadManager,
   type PromptImageUploadState,
 } from "#/components/thread/prompt-image-uploads";
+import { VideoAttachmentCard } from "#/components/thread/video-attachment";
+import { isPromptAttachment, isVideo, PROMPT_ATTACHMENT_ACCEPT } from "@autopr/shared/prompt-file-part";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
@@ -255,10 +258,10 @@ function ProjectOverviewPage() {
       >
         <form onSubmit={handlePromptSubmit}>
           <input
-            aria-label="Attach prompt images"
+            aria-label="Attach prompt images and videos"
             ref={promptImageInputRef}
             type="file"
-            accept="image/*"
+            accept={PROMPT_ATTACHMENT_ACCEPT}
             multiple
             className="hidden"
             disabled={promptControlsDisabled}
@@ -386,7 +389,7 @@ function usePromptImages() {
   }, [setPromptImages]);
 
   const addPromptImages = useCallback((files: File[]) => {
-    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    const imageFiles = files.filter((file) => isPromptAttachment(file.type));
 
     if (imageFiles.length === 0) {
       return;
@@ -409,7 +412,17 @@ function usePromptImages() {
         },
       ]);
 
-      const uploadPromise = imageUploads.uploadImageFile(file)
+      let shownProgress = 0;
+      const onProgress = (progress: number) => {
+        if (progress === shownProgress) return;
+        shownProgress = progress;
+        setPromptImages((currentImages) => currentImages.map((image) => (
+          image.id === id && image.uploadState.status === "uploading"
+            ? { ...image, uploadState: { status: "uploading", progress } }
+            : image
+        )));
+      };
+      const uploadPromise = imageUploads.uploadImageFile(file, onProgress)
         .then((part) => {
           setPromptImages((currentImages) => currentImages.map((image) => {
             if (image.id !== id) {
@@ -428,7 +441,7 @@ function usePromptImages() {
           return part;
         })
         .catch((uploadError) => {
-          const message = uploadError instanceof Error ? uploadError.message : "Image upload failed.";
+          const message = uploadError instanceof Error ? uploadError.message : "Upload failed.";
           setPromptImages((currentImages) => currentImages.map((image) => (
             image.id === id
               ? {
@@ -491,7 +504,7 @@ function usePromptImages() {
       }
 
       const file = item.getAsFile();
-      if (file?.type.startsWith("image/")) {
+      if (file && isPromptAttachment(file.type)) {
         files.push(file);
       }
     }
@@ -578,7 +591,24 @@ function PromptImageStrip({
   if (images.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-2 px-3.5 pt-3">
-      {images.map((image) => (
+      {images.map((image) => isVideo(image.mediaType) ? (
+        <VideoAttachmentCard
+          key={image.id}
+          filename={image.filename}
+          url={image.previewUrl}
+          detail={uploadDetail(image.uploadState, image.filename, image.mediaType)}
+        >
+          <button
+            type="button"
+            aria-label={`Remove ${image.filename}`}
+            className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full border border-border bg-background/90 text-muted-foreground opacity-0 shadow-none transition hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover/video:opacity-100"
+            disabled={disabled}
+            onClick={() => onRemove(image.id)}
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        </VideoAttachmentCard>
+      ) : (
         <div
           key={image.id}
           className="group/image relative size-14 overflow-hidden rounded-[var(--radius-md)] border border-border/50 bg-muted"
@@ -653,7 +683,7 @@ function ComposerControls({
           <DropdownMenuContent side="top" align="start" sideOffset={6} className="w-60 p-1">
             <DropdownMenuItem onClick={onAddPhotos}>
               <ImagePlus aria-hidden="true" />
-              Add photos
+              Add photos & videos
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>

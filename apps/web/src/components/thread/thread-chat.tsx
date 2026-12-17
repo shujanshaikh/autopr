@@ -42,6 +42,7 @@ import {
   type PromptImageUploadManager,
 } from "#/components/thread/prompt-image-uploads";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
+import { PROMPT_ATTACHMENT_ACCEPT } from "@autopr/shared/prompt-file-part";
 import { DriveFullNotice } from "#/components/settings/drive-full-notice";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
@@ -662,7 +663,7 @@ function ThreadChatPromptInput({
   return (
     <PromptInput
       className="autopr-chat-composer relative z-10 min-w-0 max-w-full"
-      accept="image/*"
+      accept={PROMPT_ATTACHMENT_ACCEPT}
       multiple
       onSubmit={onSubmit}
     >
