@@ -352,6 +352,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     notes: [
       options.mainThreadNote,
       options.machineContext,
+      options.gitConventionsNote,
       github,
       options.pullRequestCi ? formatPullRequestCiContext(options.pullRequestCi) : undefined,
       pilotNote,

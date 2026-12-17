@@ -1,5 +1,7 @@
 import { type Infer, v } from "convex/values";
 
+import type { BranchNaming } from "./userPreferences";
+
 export const workspaceModeValidator = v.union(v.literal("checkout"), v.literal("worktree"));
 export const worktreeStatusValidator = v.union(
   v.literal("pending"),
@@ -57,14 +59,26 @@ export function isTemporaryThreadFeatureBranch(branch: string | undefined, threa
   return branch === createThreadFeatureBranch(DEFAULT_THREAD_TITLE, threadId);
 }
 
-export function createSemanticFeatureBranch(value: string) {
-  const withoutRefPrefix = value
-    .trim()
-    .replace(/^refs\/heads\//i, "")
-    .replace(/^(?:autopr|feature|feat|fix|chore)\//i, "");
-  const slug = safeIdentifier(withoutRefPrefix, "project-changes");
-  const availableSlugLength = MAX_BRANCH_LENGTH - "autopr/".length;
-  return `autopr/${slug.slice(0, availableSlugLength).replace(/-+$/g, "") || "project-changes"}`;
+export const SEMANTIC_BRANCH_PREFIXES = ["feat", "fix", "refactor", "perf", "docs", "test", "chore", "build", "ci", "style"] as const;
+const FALLBACK_BRANCH_SLUG = "project-changes";
+
+function prefixedBranch(prefix: string, words: readonly string[]) {
+  const slug = safeIdentifier(words.join("-"), FALLBACK_BRANCH_SLUG);
+  return `${prefix}/${slug.slice(0, MAX_BRANCH_LENGTH - prefix.length - 1).replace(/-+$/g, "") || FALLBACK_BRANCH_SLUG}`;
+}
+
+export function createGeneratedFeatureBranch(value: string, naming: BranchNaming) {
+  const parts = value.trim().replace(/^refs\/heads\//i, "").split("/").map((part) => part.trim()).filter(Boolean);
+  const [first = "", ...rest] = parts;
+  if (naming === "semantic") {
+    const prefix = SEMANTIC_BRANCH_PREFIXES.find((candidate) => candidate === first.toLowerCase());
+    return prefix && rest.length > 0 ? prefixedBranch(prefix, rest) : prefixedBranch("feat", parts);
+  }
+  if (naming === "custom") {
+    const branch = parts.map((part) => safeIdentifier(part, "")).filter(Boolean).join("/").slice(0, MAX_BRANCH_LENGTH).replace(/[-/]+$/g, "");
+    if (branch) return branch;
+  }
+  return prefixedBranch("autopr", rest.length > 0 && /^(?:autopr|feature|feat|fix|chore)$/i.test(first) ? rest : parts);
 }
 
 export function resolveAvailableThreadFeatureBranch(

@@ -1,8 +1,10 @@
 import "@tanstack/react-start/server-only";
 
-import { createSemanticFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { createGeneratedFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import type { GitConventions } from "@autopr/backend/convex/lib/userPreferences";
 import { Effect, Option, Schema, SchemaTransformation } from "effect";
 
+import { branchNamingRules, commitMessageRules, pullRequestRules } from "#/lib/git-conventions";
 import { generateHarnessText } from "#/lib/harness-text-server";
 
 const MAX_PROMPT_PATCH_CHARS = 40_000;
@@ -141,6 +143,7 @@ export function createPullRequestFallback(options: {
 interface MetadataContext {
   projectId: string;
   threadId: string;
+  conventions: GitConventions;
 }
 
 export const generateThreadNames = Effect.fn("generateThreadNames")(function* (options: MetadataContext & { message: string }) {
@@ -152,8 +155,7 @@ export const generateThreadNames = Effect.fn("generateThreadNames")(function* (o
       "Rules:",
       "- title summarizes the user's request in 3-8 short, specific words rather than repeating it verbatim.",
       "- title has no quotes, filler, prefixes, or trailing punctuation.",
-      "- branch describes the requested work in 2-6 short, specific words.",
-      "- branch uses plain words without an issue prefix, namespace, random identifier, or punctuation-heavy text.",
+      ...branchNamingRules(options.conventions),
       "",
       "User message:",
       limitPromptSection(options.message, 8_000),
@@ -161,13 +163,14 @@ export const generateThreadNames = Effect.fn("generateThreadNames")(function* (o
   });
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ title: NonEmptyTrimmed, branch: Schema.optional(Schema.String) }));
   const title = normalizeGeneratedThreadTitle(generated.title, options.message);
-  return { title, branch: createSemanticFeatureBranch(generated.branch || title) };
+  return { title, branch: createGeneratedFeatureBranch(generated.branch || title, options.conventions.branchNaming) };
 });
 
 type CommitPromptInput = MetadataContext & {
   branch: string;
   status: string;
   diff: string;
+  recentSubjects: string;
 };
 
 const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInput) {
@@ -177,7 +180,7 @@ const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInp
       "You write concise Git metadata for repository changes.",
       "Return a JSON object with key: subject.",
       "Rules:",
-      "- subject must be imperative, concise, at most 72 characters, and have no trailing period",
+      ...commitMessageRules(options.conventions, options.recentSubjects),
       "",
       `Current branch: ${options.branch}`,
       "",
@@ -203,6 +206,7 @@ export const generatePullRequestContent = Effect.fn("generatePullRequestContent"
   diffSummary: string;
   diffPatch: string;
   template?: string;
+  baseSubjects: string;
 }) {
   const fallback = createPullRequestFallback(options);
   const template = options.template?.trim();
@@ -212,17 +216,7 @@ export const generatePullRequestContent = Effect.fn("generatePullRequestContent"
       "You write source-control pull request content from the actual repository changes.",
       "Return a JSON object with keys: title, body.",
       "Rules:",
-      "- title must be concise, specific, and at most 72 characters",
-      ...(template
-        ? [
-            "- body must follow the repository pull request template",
-            "- fill relevant sections and remove HTML comments",
-          ]
-        : [
-            "- body must use the headings '## Summary' and '## Testing'",
-            "- use short bullets under Summary",
-            "- list concrete checks under Testing, or use 'Not run (not provided)'",
-          ]),
+      ...pullRequestRules(options.conventions, { template, baseSubjects: options.baseSubjects }),
       ...(template ? ["", "Repository pull request template:", limitPromptSection(options.template ?? "", 8_000)] : []),
       "",
       `Base branch: ${options.baseBranch}`,

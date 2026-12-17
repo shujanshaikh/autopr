@@ -36,6 +36,7 @@ vi.mock("#/lib/pull-request-ci-server", async () => {
   return { loadThreadPullRequestCiContext: () => Effect.succeed(undefined) };
 });
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import { DEFAULT_USER_PREFERENCES } from "@autopr/backend/convex/lib/userPreferences";
 import { describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Cause, Effect, Exit, Layer, Option, Redacted } from "effect";
@@ -75,6 +76,7 @@ const message = {
 const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   "projects:get": () => project,
   "threads:get": () => thread,
+  "userSettings:get": () => ({ ...DEFAULT_USER_PREFERENCES, favoriteModelKeys: [], commitStyle: "conventional" }),
   "messages:createTurn": (args) => args.assistantMessageId,
   "threads:markRunStarted": () => null,
   "imageUploads:getUrls": () => [{ key: "uploads/bug.png", url: "https://r2.test/bug.png" }],
@@ -132,6 +134,7 @@ describe("startThreadAgentTurn", () => {
         sandboxWorkDir: "/home/user/widget",
         repository: "acme/widget",
         sideThread: false,
+        gitConventionsNote: expect.stringContaining("Conventional Commit"),
       }),
       prompt: { text: "Fix it", files: [{ url: "https://r2.test/bug.png", mediaType: "image/png", filename: "bug.png" }] },
     })]);
