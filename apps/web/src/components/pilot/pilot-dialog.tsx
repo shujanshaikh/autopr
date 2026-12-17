@@ -16,7 +16,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useMutation } from "convex/react";
 import { type FormEvent, useState } from "react";
 
-import { PilotFace } from "#/components/pilot/pilot-face";
+import { PILOT_FACE_ART, PilotFace, PilotMascot } from "#/components/pilot/pilot-face";
 
 export type PilotDialogTarget =
   | { kind: "create"; projectId: string | undefined }
@@ -79,21 +79,42 @@ export function PilotDialog({
     }
   };
 
+  const art = PILOT_FACE_ART[face];
+  const repoName = projects.find((project) => project.projectId === (target?.kind === "promote" ? target.projectId : selectedProjectId))
+    ?.repoFullName.split("/").at(-1);
+
   return (
     <Dialog open={Boolean(requestedTarget)} onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="max-w-[400px] gap-0 p-0">
-        <form onSubmit={(event) => void submit(event)}>
-          <DialogHeader className="gap-1.5 px-5 pb-4 pt-5">
-            <DialogTitle className="text-[15px]">{target?.kind === "promote" ? "Promote to Pilot" : "New Pilot"}</DialogTitle>
-            <DialogDescription className="text-[13px] leading-relaxed">
-              A Pilot runs a crew of threads for one area or feature and tells you only what needs you.
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[640px] gap-0 overflow-y-auto p-0 sm:max-w-[640px]">
+        <form className="grid sm:grid-cols-[230px_minmax(0,1fr)]" onSubmit={(event) => void submit(event)}>
+          <div
+            style={{ background: `linear-gradient(170deg, ${art.tile}, color-mix(in oklab, ${art.tile} 82%, ${art.body[1]}))` }}
+            className={cn(
+              "flex flex-col items-center gap-3 px-4 pb-5 pt-6 text-center transition-[background] duration-300 sm:gap-6 sm:pb-6 sm:pt-10",
+              art.lightTile ? "text-[#1b1b22]" : "text-white",
+            )}
+          >
+            <div className="flex flex-1 items-center">
+              <PilotMascot face={face} className="aspect-[7/9] w-[96px] sm:w-[190px]" />
+            </div>
+            <div className="w-full min-w-0">
+              <p className={cn("truncate text-[19px] font-semibold tracking-[-0.01em]", !trimmedName && "opacity-45")}>
+                {trimmedName || "Mobile"}
+              </p>
+              <p className="truncate text-[12.5px] opacity-70">{repoName ? `Pilot of ${repoName}` : "Pilot"}</p>
+            </div>
+          </div>
 
-          <div className="space-y-4 px-5 pb-5">
-            <div className="flex items-end gap-3">
-              <PilotFace face={face} name={trimmedName || "Pilot"} className="size-9 rounded-[10px]" />
-              <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex min-w-0 flex-col">
+            <DialogHeader className="px-5 pb-0 pt-5">
+              <DialogTitle className="text-[15px]">{target?.kind === "promote" ? "Promote to Pilot" : "New Pilot"}</DialogTitle>
+              <DialogDescription className="sr-only">
+                A Pilot runs a crew of threads for one area or feature and tells you only what needs you.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex-1 space-y-4 px-5 pb-5 pt-4">
+              <div className="space-y-1.5">
                 <Label htmlFor="pilot-name" className="text-[12px] text-muted-foreground">Name</Label>
                 <Input
                   id="pilot-name"
@@ -104,63 +125,64 @@ export function PilotDialog({
                   onChange={(event) => setName(event.target.value)}
                 />
               </div>
+
+              <fieldset className="space-y-1.5">
+                <legend className="mb-1.5 text-[12px] text-muted-foreground">Face</legend>
+                <div className="grid grid-cols-4 gap-2.5">
+                  {PILOT_FACES.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-label={PILOT_FACE_ART[option].label}
+                      title={PILOT_FACE_ART[option].label}
+                      aria-pressed={face === option}
+                      onClick={() => setFace(option)}
+                      className={cn(
+                        "aspect-square rounded-[12px] outline-none transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+                        face === option && "ring-2 ring-foreground ring-offset-2 ring-offset-popover",
+                      )}
+                    >
+                      <PilotFace face={option} className="size-full rounded-[12px]" />
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              {target?.kind === "create" ? (
+                <div className="space-y-1.5">
+                  <Label className="text-[12px] text-muted-foreground">Project</Label>
+                  <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Choose a project">
+                        {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {projects.map((project) => (
+                        <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[12px] leading-relaxed text-muted-foreground">
+                    The Pilot takes crew threads only from this project.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-[12px] leading-relaxed text-muted-foreground">
+                  The thread keeps its history, machine, and pull request, and takes the Pilot's name.
+                </p>
+              )}
+
+              {error ? <p className="text-[12px] text-destructive" role="alert">{error}</p> : null}
             </div>
 
-            <fieldset className="space-y-1.5">
-              <legend className="text-[12px] text-muted-foreground">Face</legend>
-              <div className="flex flex-wrap gap-1.5">
-                {PILOT_FACES.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    aria-label={option}
-                    aria-pressed={face === option}
-                    onClick={() => setFace(option)}
-                    className={cn(
-                      "inline-flex size-9 items-center justify-center rounded-[10px] border border-transparent outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/45",
-                      face === option && "border-border bg-muted",
-                    )}
-                  >
-                    <PilotFace face={option} name={trimmedName || "Pilot"} className="size-6 rounded-[7px]" />
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            {target?.kind === "create" ? (
-              <div className="space-y-1.5">
-                <Label className="text-[12px] text-muted-foreground">Project</Label>
-                <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Choose a project">
-                      {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {projects.map((project) => (
-                      <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[12px] leading-relaxed text-muted-foreground">
-                  The Pilot takes crew threads only from this project.
-                </p>
-              </div>
-            ) : (
-              <p className="text-[12px] leading-relaxed text-muted-foreground">
-                The thread keeps its history, machine, and pull request, and takes the Pilot's name.
-              </p>
-            )}
-
-            {error ? <p className="text-[12px] text-destructive" role="alert">{error}</p> : null}
+            <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-5 py-3">
+              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={!canSubmit}>
+                {target?.kind === "promote" ? (saving ? "Promoting…" : "Promote") : saving ? "Creating…" : "Create Pilot"}
+              </Button>
+            </DialogFooter>
           </div>
-
-          <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-5 py-3">
-            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type="submit" size="sm" disabled={!canSubmit}>
-              {target?.kind === "promote" ? (saving ? "Promoting…" : "Promote") : saving ? "Creating…" : "Create Pilot"}
-            </Button>
-          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

@@ -123,7 +123,7 @@ export function ThreadTabs({
             </button>
             <span className="pointer-events-none relative shrink-0">
               {thread?.pilot
-                ? <PilotFace face={thread.pilot.face} name={title} className="size-4 rounded-[5px]" />
+                ? <PilotFace face={thread.pilot.face} className="size-4 rounded-[5px]" />
                 : <MessageSquare className="size-3.5 opacity-70" aria-hidden="true" />}
               {activeRun(thread) ? (
                 <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />

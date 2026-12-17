@@ -201,7 +201,7 @@ export function PilotRow({
           </button>
         ) : null}
         <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
-          <PilotFace face={pilot.pilot?.face} name={pilot.title} className={cn(archived && "opacity-60")} />
+          <PilotFace face={pilot.pilot?.face} className={cn(archived && "opacity-60")} />
           {isRenaming ? (
             <input
               autoFocus

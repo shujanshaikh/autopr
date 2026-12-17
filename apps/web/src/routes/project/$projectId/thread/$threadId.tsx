@@ -174,7 +174,7 @@ function PilotCrewLink({ pilot }: { pilot: PilotState["pilotOfThread"] }) {
       title={`In Pilot ${pilot.title}'s crew`}
       className="hidden h-8 min-w-0 max-w-[12rem] shrink items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] text-muted-foreground outline-none transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 lg:inline-flex"
     >
-      <PilotFace face={pilot.pilot?.face} name={pilot.title} className="size-4 rounded-[5px]" />
+      <PilotFace face={pilot.pilot?.face} className="size-4 rounded-[5px]" />
       <span className="min-w-0 truncate">{pilot.title}</span>
     </Link>
   );
@@ -202,7 +202,7 @@ function ThreadPageHeaderSummary({
         title={thread?.title ?? listedTitle ?? untitled}
         subtitle={thread?.featureBranch}
         icon={thread?.pilot
-          ? <PilotFace face={thread.pilot.face} name={thread.title} className="hidden size-4 rounded-[5px] lg:inline-flex" />
+          ? <PilotFace face={thread.pilot.face} className="hidden size-4 rounded-[5px] lg:inline-flex" />
           : undefined}
       />
       {thread && thread.subagent?.placement !== "shared" ? <NewSideThreadButton threadId={threadId} onOpen={onOpenSideThread} /> : null}
