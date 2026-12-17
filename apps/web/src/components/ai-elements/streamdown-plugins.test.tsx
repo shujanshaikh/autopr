@@ -2,13 +2,16 @@
 
 import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import { lazy } from "react";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { markdownComponents } from "./markdown-components";
 import { MessageResponse } from "./message";
 import { useStreamdownPlugins } from "./streamdown-plugins";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("useStreamdownPlugins", () => {
   it("adds only the code highlighter for plain markdown", () => {
@@ -49,6 +52,28 @@ describe("MessageResponse", () => {
       () => expect(container.querySelector(".katex")).not.toBeNull(),
       { timeout: 10_000 }
     );
+  });
+
+  it("gives a mermaid fence a diagram block instead of a code block", async () => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const { container } = render(
+      <MessageResponse>{"```mermaid\nflowchart TD\n  A --> B\n```"}</MessageResponse>
+    );
+
+    await waitFor(
+      () =>
+        expect(
+          container.querySelector('[data-streamdown="mermaid-block"]')
+        ).not.toBeNull(),
+      { timeout: 10_000 }
+    );
+    expect(container.querySelector('[data-streamdown="code-block"]')).toBeNull();
   });
 
   it("renders CJK emphasis the same as with an eager plugin", async () => {
