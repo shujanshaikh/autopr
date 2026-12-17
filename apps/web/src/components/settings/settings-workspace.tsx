@@ -45,6 +45,7 @@ import { SettingsDrive } from "./settings-drive";
 import { SettingsGit } from "./settings-git";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
+import { SettingsProject } from "./settings-project";
 import { SettingsProjects } from "./settings-projects";
 import { SandboxAccountSettings, SandboxCleanupSettings } from "./settings-sandboxes";
 import { SettingsSelect } from "./settings-select";
@@ -111,8 +112,8 @@ const SETTINGS_TABS = [
     id: "projects",
     label: "Projects",
     group: "Workspace",
-    description: "Your repositories and their sandboxes.",
-    keywords: "repositories sandboxes overview",
+    description: "Your repositories, their defaults for new threads, and their environment variables.",
+    keywords: "repositories sandboxes overview project settings environment variables env secrets model reasoning subagents defaults",
     icon: FolderGit2,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
@@ -492,9 +493,11 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
 
 function ProjectSettings() {
   const projects = useQuery(api.projects.list, {});
+  const [projectId, setProjectId] = useState<string>();
+  if (projectId) return <SettingsProject projectId={projectId} onBack={() => setProjectId(undefined)} />;
   return (
     <section aria-label="Projects" className="flex flex-col gap-4">
-      <SettingsProjects projects={projects} />
+      <SettingsProjects projects={projects} onSelect={setProjectId} />
     </section>
   );
 }

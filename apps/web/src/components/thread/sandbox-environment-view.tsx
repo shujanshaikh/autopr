@@ -1,10 +1,9 @@
 import { ENV_NAME_PATTERN, MAX_ENV_IMPORT_COUNT } from "@autopr/backend/convex/lib/sandboxEnvironment";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { Button } from "@autopr/ui/components/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { Input } from "@autopr/ui/components/input";
 import { useAction, useQuery } from "convex/react";
-import { Eye, EyeOff, KeyRound, Plus, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
@@ -15,7 +14,7 @@ type DraftEnvironmentVariable = {
   value: string;
 };
 
-const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. The agent sees only the names. Paste a .env file into any field to add many at once.";
+export const ENVIRONMENT_DESCRIPTION = "Encrypted at rest and loaded into every thread's machine before its next turn. The agent sees only the names. Paste a .env file into any field to add many at once.";
 const THREAD_DESCRIPTION = "Only this thread's machine gets these, and they override project variables with the same name. They are write-only: replace a value to change it.";
 
 type Scope = "project" | "thread";
@@ -419,7 +418,7 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
 
   return (
     <div className="minimal-scrollbar flex min-h-0 flex-1 flex-col overflow-auto">
-      {header ?? <EnvironmentViewHeader threadId={threadId} scope={scope} threadScope={threadScope} onChooseScope={chooseScope} />}
+      {header !== undefined ? header : <EnvironmentViewHeader threadId={threadId} scope={scope} threadScope={threadScope} onChooseScope={chooseScope} />}
 
       <section aria-label="Saved variables" className="divide-y divide-border px-5 sm:px-6">
         {scopeOwner === undefined || variables.length === 0 ? (
@@ -466,37 +465,5 @@ export function SandboxEnvironmentView({ projectId, threadId, header }: { projec
         <DraftFormActions saving={saving} draftCount={draftVariables.length} onAddRow={addDraftVariable} />
       </form>
     </div>
-  );
-}
-
-export function SandboxEnvironmentDialog({ projectId, repoFullName }: { projectId: string; repoFullName: string }) {
-  const [open, setOpen] = useState(false);
-  const project = useQuery(api.projects.get, { projectId });
-  const count = project?.sandboxEnvironmentVariables?.length ?? 0;
-
-  return (
-    <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-        <KeyRound className="size-3.5" aria-hidden="true" />
-        Environment
-        {count > 0 ? <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{count}</span> : null}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-xl bg-background p-0 sm:max-w-lg">
-          {open ? (
-            <SandboxEnvironmentView
-              projectId={projectId}
-              header={(
-                <div className="border-b border-border px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pr-12">
-                  <DialogTitle className="text-base font-medium tracking-tight text-foreground">Environment variables</DialogTitle>
-                  <p className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">{repoFullName}</p>
-                  <DialogDescription className="mt-2 text-[13px]">{ENVIRONMENT_DESCRIPTION}</DialogDescription>
-                </div>
-              )}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
-    </>
   );
 }
