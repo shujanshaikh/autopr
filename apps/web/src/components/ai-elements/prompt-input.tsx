@@ -6,7 +6,6 @@ import {
 } from "@autopr/ui/components/input-group";
 import { Spinner } from "@autopr/ui/components/spinner";
 import { cn } from "@autopr/ui/lib/utils";
-import { isVideo } from "@autopr/shared/prompt-file-part";
 import type { ChatStatus, FileUIPart } from "ai";
 import { ArrowUpIcon, SquareIcon, XIcon } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -350,7 +349,7 @@ export const PromptInput = ({
       try {
         const convertedFiles: PromptInputMessage["files"] = await Promise.all(
           files.map(async (item) => {
-            if (item.url?.startsWith("blob:") && !isVideo(item.mediaType)) {
+            if (item.url?.startsWith("blob:")) {
               const dataUrl = await convertBlobUrlToDataUrl(item.url);
               return { ...item, url: dataUrl ?? item.url };
             }
