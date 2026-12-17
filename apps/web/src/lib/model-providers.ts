@@ -10,6 +10,7 @@ export type HarnessKeyHints = Partial<Record<AgentProvider, { hint: string }>>;
 
 export type HarnessStatus = {
   keys: HarnessKeyHints;
+  chatgptDevice?: boolean;
   chatgpt?: "available" | "connected" | "standby" | "unavailable" | "limited";
   catalog: ModelCatalog | null;
 };

@@ -11,6 +11,7 @@ const ChatGPTSession = Schema.Struct({
   id: Schema.String,
   clientId: Schema.String,
   subject: Schema.String,
+  codexAccountId: Schema.optionalKey(Schema.String),
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAt: Schema.Number,

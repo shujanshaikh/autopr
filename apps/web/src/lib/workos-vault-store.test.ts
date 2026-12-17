@@ -18,6 +18,14 @@ describe("vaultStore", () => {
     expect(vaultObjectName("grok-account", "user-1")).toBe("autopr-lwc-grok-account-dXNlci0x");
   });
 
+  it.effect("keeps the Vault status without exposing sensitive SDK error details", () => Effect.gen(function* () {
+    fakeVault.readObjectByName.mockRejectedValueOnce(Object.assign(new Error("sensitive-token"), { status: 403, body: "sensitive-token" }));
+    const error = yield* Effect.flip(vaultStore("credentials", Schema.String).get("key"));
+    expect(error.status).toBe(403);
+    expect(error.message).not.toContain("sensitive-token");
+    expect(error.cause).toBeUndefined();
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
+
   it.effect("does not delete a value renewed while expired cleanup is in flight", () => Effect.gen(function* () {
     const store = vaultStore("race-test", Schema.Number);
     yield* store.set("key", 1, -1);

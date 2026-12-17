@@ -5,13 +5,14 @@ import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/
 import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { createCodexFetch, DEFAULT_CODEX_BASE_URL } from "@opencoredev/loginwithchatgpt-core";
 import { wrapLanguageModel, type Tool } from "ai";
 import { Effect, Option } from "effect";
 
-import { CHATGPT_RESOURCE, chatGPTAccessToken, chatGPTModels, handleChatGPTLimit } from "#/lib/chatgpt-server";
+import { CHATGPT_RESOURCE, chatGPTModels, chatGPTSession, codexConfig, handleChatGPTLimit } from "#/lib/chatgpt-server";
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT, type ChatGPTSession } from "#/lib/harness-keys-server";
 
 export interface ModelSelection {
   readonly provider: AgentProvider;
@@ -92,11 +93,21 @@ export function providerModel(selection: ModelSelection, apiKey: string, use: Mo
   return selection.provider === "anthropic" ? anthropicModel(selection, apiKey, use) : openaiModel(selection, apiKey, use);
 }
 
-const planModel = Effect.fnUntraced(function* (userId: string, sessionId: string, selection: ModelSelection) {
+const planModel = Effect.fnUntraced(function* (userId: string, session: ChatGPTSession, selection: ModelSelection) {
   const run = Effect.runPromiseWith(yield* Effect.context<WorkOSClient>());
-  const provider = createOpenAI({
+  const { id: sessionId, codexAccountId } = session;
+  const accessToken = async () => (await run(chatGPTSession(userId, sessionId))).accessToken;
+  const provider = createOpenAI(codexAccountId ? {
+    baseURL: DEFAULT_CODEX_BASE_URL,
+    apiKey: "login-with-chatgpt",
+    fetch: createCodexFetch({
+      config: codexConfig(120_000),
+      getAuth: async () => ({ accountId: codexAccountId, accessToken: await accessToken() }),
+    }),
+  } : {
     baseURL: CHATGPT_RESOURCE,
-    apiKey: () => run(chatGPTAccessToken(userId, sessionId)),
+    apiKey: accessToken,
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
   });
   const namespace = { name: "autopr", description: "Autopr coding tools" };
   const model = wrapLanguageModel({
@@ -134,7 +145,10 @@ const planModel = Effect.fnUntraced(function* (userId: string, sessionId: string
 });
 
 export const userModel = Effect.fn("userModel")(function* (userId: string, selection: ModelSelection) {
-  if (selection.chatGPTSessionId) return yield* planModel(userId, selection.chatGPTSessionId, selection);
+  if (selection.chatGPTSessionId) {
+    const session = yield* chatGPTSession(userId, selection.chatGPTSessionId);
+    return yield* planModel(userId, session, selection);
+  }
   const key = yield* requireHarnessKey(yield* readHarnessKeys(userId), selection.provider);
   return providerModel(selection, key);
 });
@@ -149,7 +163,7 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
   const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
   if (plan) {
     const { defaultModel } = yield* chatGPTModels(userId, plan.id);
-    const model = yield* planModel(userId, plan.id, { provider, model: defaultModel });
+    const model = yield* planModel(userId, plan, { provider, model: defaultModel });
     return Option.some<UtilityModel>({ ...model, stream: true });
   }
   const catalog = yield* modelCatalog;

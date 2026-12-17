@@ -49,17 +49,19 @@ Set `AUTOPR_ENV_SECRET` to a long random string before anyone saves an environme
 
 ### ChatGPT plan usage (optional)
 
-WorkOS signs users into Autopr. To let them connect a ChatGPT plan under **Settings → Models**, [request hosted app access from OpenAI](https://openai.com/form/sign-in-with-chatgpt-interest/). Confirm that your registered website client supports direct Responses API access with `resource.invoke` and `chatgpt.tokens.use.direct` for `https://api.openai.com/v1`. Identity-only clients cannot run agents. The [open-source registration flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) requires a loopback callback and does not cover a hosted website.
+WorkOS signs users into Autopr. On the website, **Settings → Models → Continue with ChatGPT** connects a subscription for GPT runs, reviews and related text generation. A user can keep an API key saved and choose which source to charge for new runs. A usage limit pauses plan requests until the user resumes them or selects another source.
 
-Register `https://<your-app>/api/harness/chatgpt` as the exact callback. Set the following server variables in both Web and Trigger.dev.
+**Device sign-in** is available by default when no website client is configured. It uses the [Login with ChatGPT SDK](https://github.com/opencoredev/login-with-chatgpt) and the public Codex client. Users approve a one-time code at OpenAI. Autopr and ChatGPT must have the same verified email to prevent another user from linking the approval to their account. They may need to [enable device code login](https://developers.openai.com/codex/auth/#preferred-device-code-authentication-beta) in their account or workspace. Autopr stores refreshable credentials in WorkOS Vault so its cloud worker can run agents. Disconnect removes them from Autopr and requests revocation from OpenAI.
+
+The SDK relies on Codex endpoints that can change. The Models page shows five-hour and weekly allowances only when Codex reports them. Missing usage data does not block inference. Set `CHATGPT_DEVICE_LOGIN=false` in both the web and Trigger.dev environments to disable this path. Check permission for your hosted deployment with OpenAI before enabling user access. [OpenAI’s open-source registration guide](https://developers.openai.com/siwc/token-sharing-open-source) describes a separate flow for local apps.
+
+**Registered website OAuth** takes precedence for new connections when both server variables below are set. [Request hosted access](https://openai.com/form/sign-in-with-chatgpt-interest/) for `resource.invoke` and `chatgpt.tokens.use.direct` on `https://api.openai.com/v1`. Configure the web app and Trigger.dev with the same values.
 
 - `CHATGPT_CLIENT_ID` is the approved website client ID.
-- `CHATGPT_REDIRECT_URI` is the registered callback for this environment.
-- `CHATGPT_CLIENT_SECRET` is required for confidential clients using `client_secret_basic`. Omit it for public clients.
+- `CHATGPT_REDIRECT_URI` is the exact registered callback, such as `https://autopr.app/api/harness/chatgpt`.
+- Set `CHATGPT_CLIENT_SECRET` only for confidential clients using `client_secret_basic`.
 
-Leave these unset to hide the connection option. Connected users run GPT agents, reviews and related text generation on their plan or credits. Users can keep an OpenAI key alongside ChatGPT and select which one to use for new runs. Disconnecting ChatGPT restores a saved key. A ChatGPT usage limit pauses plan runs until the user resumes in Settings or chooses another source. Tokens stay in WorkOS Vault. No ChatGPT credentials go to Convex or a thread machine.
-
-**Manage usage** opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). [Website sign-in](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#tracking-usage) does not provide remaining percentages or reset times. A [usage limit](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) can apply to Autopr alone or the whole plan. Autopr waits for an explicit resume and never estimates a reset time from the error.
+Website OAuth connections use [ChatGPT usage settings](https://chatgpt.com/settings/usage) for limits and resets. To change connection types, disconnect first and sign in again.
 
 ### GitHub App
 

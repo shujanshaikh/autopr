@@ -8,6 +8,7 @@ import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
 import { Effect, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
+import { DEFAULT_CLIENT_ID } from "@opencoredev/loginwithchatgpt-core";
 import type { UIMessageChunk } from "ai";
 import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
 
@@ -220,10 +221,17 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/v1`;
+  const request = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== new URL(baseUrl).origin) throw new Error("Expected the local provider server");
+    return request(input, init);
+  });
   vi.stubEnv("ANTHROPIC_BASE_URL", baseUrl);
   vi.stubEnv("OPENAI_BASE_URL", baseUrl);
 });
 afterAll(() => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   server.close();
 });
@@ -335,41 +343,52 @@ describe("a turn against each provider's API", () => {
 
   }), 60_000);
 
-  it.live("streams tools on the selected ChatGPT plan even with a saved OpenAI key", () => Effect.gen(function* () {
-    resetFakeVault();
-    seen.length = 0;
-    const repo = repository();
-    const session = yield* Effect.promise(() => hostSession(repo));
-    yield* saveHarnessKey("owner", "openai", "sk-saved-0002").pipe(Effect.provide(fakeWorkOSLayer));
-    yield* updateChatGPT("owner", () => Effect.succeed({
-      id: "plan", subject: "subject", clientId: "oaiapp_test",
-      accessToken: "plan-token", refreshToken: "refresh-token", expiresAt: Date.now() + 3600000,
-    })).pipe(Effect.provide(fakeWorkOSLayer));
-    const request = globalThis.fetch;
-    vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
-    vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
-    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
-      expect(String(url)).toBe("https://api.openai.com/v1/responses");
-      return request(baseUrl + "/responses", init);
-    });
-    try {
-      scripts.openai = [openaiTool("call_1", "bash", { command: "echo plan-run" }), openaiText("Done.")];
-      const run = services(session, rows);
-      const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", chatGPTSessionId: "plan" });
-      yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(run.layer));
-      expect(seen).toHaveLength(2);
-      for (const { headers, body } of seen) {
-        expect(headers.authorization).toBe("Bearer plan-token");
-        expect(body).toMatchObject({ stream: true, store: false, tools: [{ type: "namespace", name: "autopr" }] });
-        expect(body.input).toContainEqual(expect.objectContaining({ role: "developer" }));
+  for (const mode of ["website", "device"]) {
+    it.live(`streams tools on the ${mode} ChatGPT plan even with a saved OpenAI key`, () => Effect.gen(function* () {
+      resetFakeVault();
+      seen.length = 0;
+      const repo = repository();
+      const session = yield* Effect.promise(() => hostSession(repo));
+      yield* saveHarnessKey("owner", "openai", "sk-saved-0002").pipe(Effect.provide(fakeWorkOSLayer));
+      yield* updateChatGPT("owner", () => Effect.succeed({
+        id: "plan", subject: "subject",
+        ...(mode === "device" ? { clientId: DEFAULT_CLIENT_ID, codexAccountId: "workspace" } : { clientId: "oaiapp_test" }),
+        accessToken: "plan-token", refreshToken: "refresh-token", expiresAt: Date.now() + 3600000,
+      })).pipe(Effect.provide(fakeWorkOSLayer));
+      const request = globalThis.fetch;
+      vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
+      vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+        expect(init.redirect).toBe("error");
+        if (mode === "device") {
+          const target = new URL(url);
+          expect(target.origin + target.pathname).toBe("https://chatgpt.com/backend-api/codex/responses");
+          expect(target.searchParams.has("client_version")).toBe(true);
+          expect(new Headers(init.headers).get("chatgpt-account-id")).toBe("workspace");
+        } else {
+          expect(String(url)).toBe("https://api.openai.com/v1/responses");
+        }
+        return request(baseUrl + "/responses", init);
+      });
+      try {
+        scripts.openai = [openaiTool("call_1", "bash", { command: "echo plan-run" }), openaiText("Done.")];
+        const run = services(session, rows);
+        const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", chatGPTSessionId: "plan" });
+        yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(run.layer));
+        expect(seen).toHaveLength(2);
+        for (const { headers, body } of seen) {
+          expect(headers.authorization).toBe("Bearer plan-token");
+          expect(body).toMatchObject({ stream: true, store: false, tools: [{ type: "namespace", name: "autopr" }] });
+          expect(body.input).toContainEqual(expect.objectContaining({ role: "developer" }));
+        }
+        expect(seen[1]!.body.input).toContainEqual(expect.objectContaining({ type: "function_call", namespace: "autopr", name: "bash" }));
+        expect(JSON.stringify(seen[1]!.body.input)).toContain("plan-run");
+        expect(JSON.stringify([run.sent, run.convexCalls])).not.toContain("plan-token");
+      } finally {
+        vi.stubGlobal("fetch", request);
       }
-      expect(seen[1]!.body.input).toContainEqual(expect.objectContaining({ type: "function_call", namespace: "autopr", name: "bash" }));
-      expect(JSON.stringify(seen[1]!.body.input)).toContain("plan-run");
-      expect(JSON.stringify([run.sent, run.convexCalls])).not.toContain("plan-token");
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  }), 60_000);
+    }), 60_000);
+  }
 
   it.live("starts the next turn from everything the last one did, up to a cache breakpoint", () => Effect.gen(function* () {
     resetFakeVault();

@@ -224,6 +224,9 @@ importers:
       '@convex-dev/r2':
         specifier: ^0.10.1
         version: 0.10.1(@standard-schema/spec@1.1.0)(convex@1.51.2(react@19.2.5))(hono@4.13.27)(prettier@3.9.10)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(typescript@7.0.2)(zod@4.6.7)
+      '@opencoredev/loginwithchatgpt-core':
+        specifier: 0.2.0
+        version: 0.2.0
       '@pierre/diffs':
         specifier: ^1.7.2
         version: 1.7.2(@shikijs/themes@4.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -2058,6 +2061,10 @@ packages:
 
   '@open-draft/until@2.1.0':
     resolution: {integrity: sha512-U69T3ItWHvLwGg5eJ0n3I62nWuE6ilHlmz7zM0npLBRvPRd7e6NYmg54vvRtP5mZG7kZqZCFVdsTWo7BPtBujg==}
+
+  '@opencoredev/loginwithchatgpt-core@0.2.0':
+    resolution: {integrity: sha512-PRzUWEYJepxkcYVvk/Uc7bc8YfUr50PWqNMjfNs/AZOF6/H73QykzFhjZJIG5cphIKrNdjOmvofuy25cH1F8ow==}
+    engines: {node: '>=18'}
 
   '@opencoredev/sandbox-sdk@1.4.0':
     resolution: {integrity: sha512-x5xjbyJ1RY0x2UZeQMcvS+brnpAm2bZircCtr6U2OxeINWTlWf+TPL6hOsNTTgs4eI9GG9qwHpM0nMJJ3HWiUA==}
@@ -10650,6 +10657,8 @@ snapshots:
 
   '@open-draft/until@2.1.0':
     optional: true
+
+  '@opencoredev/loginwithchatgpt-core@0.2.0': {}
 
   '@opencoredev/sandbox-sdk@1.4.0(ai@7.0.183(zod@4.6.7))(vitest@5.1.0)(zod@4.6.7)':
     optionalDependencies:
