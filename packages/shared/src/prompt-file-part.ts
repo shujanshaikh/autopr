@@ -27,17 +27,16 @@ export function r2KeyOf(part: MessagePart): string | null {
   return Predicate.isObject(autopr) && Predicate.isString(autopr.r2Key) ? autopr.r2Key : null;
 }
 
-export function withR2Key(part: FileUIPart, r2Key: string, size?: number): FileUIPart {
+export function withR2Key(part: FileUIPart, r2Key: string, size: number): FileUIPart {
   const autopr = Predicate.isObject(part.providerMetadata?.autopr) ? part.providerMetadata.autopr : {};
   return {
     ...part,
-    providerMetadata: { ...part.providerMetadata, autopr: { ...autopr, r2Key, ...(size === undefined ? {} : { size }) } },
+    providerMetadata: { ...part.providerMetadata, autopr: { ...autopr, r2Key, size } },
   };
 }
 
-export function fileSizeOf(part: MessagePart): number | null {
-  if (part.type !== "file" || !Predicate.isObject(part.providerMetadata)) return null;
-  const autopr = part.providerMetadata.autopr;
+export function fileSizeOf(part: FileUIPart): number | null {
+  const autopr = part.providerMetadata?.autopr;
   return Predicate.isObject(autopr) && Predicate.isNumber(autopr.size) ? autopr.size : null;
 }
 

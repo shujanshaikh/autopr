@@ -89,8 +89,8 @@ export function usePromptImageUploadManager(): PromptImageUploadManager {
       throw new Error(tooLarge);
     }
 
-    const key = await uploadImage(file, onProgress && {
-      onProgress: ({ loaded, total }) => onProgress(total > 0 ? Math.floor((loaded / total) * 100) : 0),
+    const key = await uploadImage(file, {
+      onProgress: ({ loaded, total }) => onProgress?.(Math.floor((loaded / total) * 100)),
     });
     const url = await convex.query(api.imageUploads.getUrl, { key });
 
@@ -261,15 +261,9 @@ export function PromptImageAttachments({
 
       const promise = (async () => {
         setImageUploadState(id, { status: "uploading" });
-        let shownProgress = 0;
-        const onProgress = (progress: number) => {
-          if (progress === shownProgress) return;
-          shownProgress = progress;
-          setImageUploadState(id, { status: "uploading", progress });
-        };
 
         try {
-          const uploadedPart = await uploadImagePart(part, onProgress);
+          const uploadedPart = await uploadImagePart(part, (progress) => setImageUploadState(id, { status: "uploading", progress }));
           attachments.update(id, uploadedPart);
           setImageUploadState(id, { status: "uploaded", part: uploadedPart });
         } catch (error) {

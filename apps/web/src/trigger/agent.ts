@@ -18,7 +18,6 @@ import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
-import { isVideo, MAX_VIDEO_BYTES } from "@autopr/shared/prompt-file-part";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { FunctionReturnType } from "convex/server";
@@ -187,9 +186,6 @@ const writeAttachment = Effect.fnUntraced(function* (session: SandboxSession, pa
     try: async (signal) => {
       const response = await fetch(file.url, { signal });
       if (!response.ok) throw new Error(`Could not download ${file.filename ?? "an attachment"} (${response.status}).`);
-      if (isVideo(file.mediaType) && Number(response.headers.get("content-length")) > MAX_VIDEO_BYTES) {
-        throw new Error(`${file.filename ?? "The video"} is larger than 50 MB.`);
-      }
       return new Uint8Array(await response.arrayBuffer());
     },
     catch: (cause) => new AgentTurnFailed({ message: cause instanceof Error ? cause.message : "Could not download an attachment." }),

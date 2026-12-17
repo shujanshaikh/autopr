@@ -412,16 +412,9 @@ function usePromptImages() {
         },
       ]);
 
-      let shownProgress = 0;
-      const onProgress = (progress: number) => {
-        if (progress === shownProgress) return;
-        shownProgress = progress;
-        setPromptImages((currentImages) => currentImages.map((image) => (
-          image.id === id && image.uploadState.status === "uploading"
-            ? { ...image, uploadState: { status: "uploading", progress } }
-            : image
-        )));
-      };
+      const onProgress = (progress: number) => setPromptImages((currentImages) => currentImages.map((image) => (
+        image.id === id ? { ...image, uploadState: { status: "uploading", progress } } : image
+      )));
       const uploadPromise = imageUploads.uploadImageFile(file, onProgress)
         .then((part) => {
           setPromptImages((currentImages) => currentImages.map((image) => {
