@@ -1,4 +1,5 @@
 import type { ChatTransport, UIMessage } from "ai";
+import { reloadForStaleChunk } from "./stale-chunk-reload";
 
 export type ChatRuntime = typeof import("#/lib/chat-runtime");
 
@@ -14,6 +15,7 @@ export function loadChatRuntime() {
     (runtime) => (loadedRuntime = runtime),
     (error: unknown) => {
       runtimeLoad = undefined;
+      reloadForStaleChunk(error);
       throw error;
     },
   );

@@ -1,9 +1,27 @@
-import { createContext, use, type ComponentProps } from "react";
-import type { Components } from "streamdown";
+import { cloneElement, Component, createContext, isValidElement, use, type ComponentProps, type ReactNode } from "react";
+import type { Components, ExtraProps } from "streamdown";
 
 import { cn } from "@autopr/ui/lib/utils";
+import { isChunkLoadError } from "#/lib/stale-chunk-reload";
 
 type WithNode<P> = P & { node?: unknown };
+
+class MarkdownPre extends Component<ComponentProps<"pre"> & ExtraProps> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    if (!isChunkLoadError(error)) throw error;
+    return { failed: true };
+  }
+
+  override render() {
+    const { children } = this.props;
+    if (!isValidElement<{ children?: ReactNode; "data-block"?: string }>(children)) return children;
+    return this.state.failed
+      ? <pre>{children.props.children}</pre>
+      : cloneElement(children, { "data-block": "true" });
+  }
+}
 
 const MarkdownTable = ({
   node: _node,
@@ -94,7 +112,7 @@ export const MarkdownLinkHandlerContext = createContext<((href: string) => boole
 
 const INCOMPLETE_LINK = "streamdown:incomplete-link";
 
-export const MarkdownLink = ({
+const MarkdownLink = ({
   node: _node,
   className,
   href,
@@ -123,8 +141,10 @@ export const MarkdownLink = ({
   );
 };
 
+export const baseMarkdownComponents = { a: MarkdownLink, pre: MarkdownPre };
+
 export const markdownComponents = {
-  a: MarkdownLink,
+  ...baseMarkdownComponents,
   table: MarkdownTable,
   thead: MarkdownThead,
   tbody: MarkdownTbody,

@@ -3,35 +3,30 @@ const reloadCooldownMs = 10_000;
 
 let reloadPending = false;
 
+export function isChunkLoadError(error: unknown) {
+  return error instanceof Error && (
+    error.message.startsWith("Failed to fetch dynamically imported module") ||
+    error.message.startsWith("error loading dynamically imported module") ||
+    error.message.startsWith("Importing a module script failed") ||
+    error.message.startsWith("Unable to preload CSS for ")
+  );
+}
+
 export function staleChunkReloadPending() {
   return reloadPending;
 }
 
-function readLastReload() {
-  try {
-    return Number(window.sessionStorage.getItem(lastReloadKey)) || 0;
-  } catch {
-    return 0;
-  }
-}
+export function reloadForStaleChunk(error: unknown) {
+  if (reloadPending || !isChunkLoadError(error) || !window.navigator.onLine) return;
 
-function writeLastReload(time: number) {
   try {
-    window.sessionStorage.setItem(lastReloadKey, String(time));
-    return true;
+    const now = Date.now();
+    if (now - Number(window.sessionStorage.getItem(lastReloadKey)) < reloadCooldownMs) return;
+    window.sessionStorage.setItem(lastReloadKey, String(now));
   } catch {
-    return false;
+    return;
   }
-}
 
-function reloadForStaleChunk() {
-  if (reloadPending) return;
-  const now = Date.now();
-  if (now - readLastReload() < reloadCooldownMs || !writeLastReload(now)) return;
   reloadPending = true;
   window.location.reload();
-}
-
-export function reloadOnStaleChunks() {
-  window.addEventListener("vite:preloadError", reloadForStaleChunk);
 }
