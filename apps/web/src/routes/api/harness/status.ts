@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Option } from "effect";
 
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
-import { chatGPTClient, chatGPTModels } from "#/lib/chatgpt-server";
+import { chatGPTClient, chatGPTModels, deviceLoginEnabled } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
@@ -18,10 +18,11 @@ const harnessStatus = Effect.gen(function* () {
   const plan = active ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, active.id))) : undefined;
   const chatgpt = active
     ? active.limitReached ? "limited" : plan ? "connected" : "unavailable"
-    : keys.chatgpt ? "standby" : chatGPTClient() ? "available" : undefined;
+    : keys.chatgpt ? "standby" : chatGPTClient() || deviceLoginEnabled() ? "available" : undefined;
   return Response.json({
     keys: harnessKeyHints(keys),
     chatgpt,
+    chatgptDevice: keys.chatgpt ? Boolean(keys.chatgpt.codexAccountId) : deviceLoginEnabled(),
     catalog: active ? { anthropic: base?.anthropic ?? { models: [] }, openai: plan ?? { models: [] } } : base,
   }, { headers: NO_STORE_HEADERS });
 });

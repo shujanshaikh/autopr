@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 
+import { AUTH_CLAIM, DEFAULT_CLIENT_ID } from "@opencoredev/loginwithchatgpt-core";
 import { streamText } from "ai";
 import { Effect, Redacted } from "effect";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { userModel } from "./agent-model-server";
-import { chatGPTAccessToken, chatGPTModels, disconnectChatGPT, finishChatGPT, startChatGPT } from "./chatgpt-server";
+import { codexUsage, deviceSignIn } from "./chatgpt-device-server";
+import { chatGPTSession, chatGPTModels, disconnectChatGPT, finishChatGPT, startChatGPT } from "./chatgpt-server";
 import { activeChatGPT, harnessKeyHints, readHarnessKeys, removeHarnessKey, saveHarnessKey, selectOpenAISource } from "./harness-keys-server";
 import type { WorkOSAuth } from "./workos-session";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
@@ -87,7 +89,7 @@ describe("ChatGPT plan authorization", () => {
       expect((yield* chatGPTModels("owner", id)).models.map((model) => model.id)).toEqual(["gpt-test"]);
       expect(yield* disconnectChatGPT("owner")).toBe(true);
       expect(grants.at(-1)?.get("token")).toBe("refresh");
-      yield* Effect.flip(chatGPTAccessToken("owner", id));
+      yield* Effect.flip(chatGPTSession("owner", id));
       expect(yield* readHarnessKeys("owner")).toEqual({ openai: "sk-saved-1234" });
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
@@ -102,13 +104,13 @@ describe("ChatGPT plan authorization", () => {
       yield* selectOpenAISource("owner", "key");
       yield* saveHarnessKey("owner", "openai", "sk-replaced-4321");
       expect(activeChatGPT(yield* readHarnessKeys("owner"))).toBeUndefined();
-      expect(yield* chatGPTAccessToken("owner", plan!.id)).toBe("access");
+      expect((yield* chatGPTSession("owner", plan!.id)).accessToken).toBe("access");
       yield* removeHarnessKey("owner", "openai");
       expect(activeChatGPT(yield* readHarnessKeys("owner"))).toEqual(plan);
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
-  it.each(["HTTP", "stream"])("pauses on a %s plan limit until the user resumes, even with a saved key", async (kind) => {
+  it.each(["HTTP", "Codex", "stream"])("pauses on a %s plan limit until the user resumes, even with a saved key", async (kind) => {
     await Effect.runPromise(Effect.gen(function* () {
       yield* finishChatGPT(auth, (yield* start).params);
       yield* saveHarnessKey("owner", "openai", "sk-saved-1234");
@@ -116,9 +118,11 @@ describe("ChatGPT plan authorization", () => {
       const { model } = yield* userModel("owner", { provider: "openai", model: "gpt-test", chatGPTSessionId: id });
       const error = { code: "subscription_sharing_usage_limit_exceeded", message: "Usage limit reached", param: null };
       const frame = { type: "error", sequence_number: 1, ...error };
-      const limit = vi.fn(async () => kind === "HTTP"
-        ? Response.json({ error: { type: "usage_limit_error", ...error } }, { status: 429 })
-        : new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } }));
+      const limit = vi.fn(async () => {
+        if (kind === "Codex") return Response.json({ error: { type: "usage_limit_reached", message: "Usage limit reached" } }, { status: 429 });
+        if (kind === "HTTP") return Response.json({ error: { type: "usage_limit_error", ...error } }, { status: 429 });
+        return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+      });
       vi.stubGlobal("fetch", limit);
       const onError = vi.fn();
       yield* Effect.promise(() => streamText({ model, prompt: "test", onError }).consumeStream());
@@ -127,9 +131,9 @@ describe("ChatGPT plan authorization", () => {
         error: expect.objectContaining({ message: expect.stringContaining("ChatGPT usage limit") }),
       }));
       expect(activeChatGPT(yield* readHarnessKeys("owner"))?.limitReached).toBe(true);
-      yield* Effect.flip(chatGPTAccessToken("owner", id));
+      yield* Effect.flip(chatGPTSession("owner", id));
       yield* selectOpenAISource("owner", "chatgpt");
-      expect(yield* chatGPTAccessToken("owner", id)).toBe("access");
+      expect((yield* chatGPTSession("owner", id)).accessToken).toBe("access");
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
@@ -154,10 +158,94 @@ describe("ChatGPT plan authorization", () => {
     await Effect.runPromise(Effect.gen(function* () {
       yield* finishChatGPT(auth, (yield* start).params);
       const id = (yield* readHarnessKeys("owner")).chatgpt!.id;
-      const access = chatGPTAccessToken("owner", id);
+      const access = Effect.map(chatGPTSession("owner", id), (session) => session.accessToken);
       expect(yield* Effect.all([access, access], { concurrency: "unbounded" })).toEqual(["renewed", "renewed"]);
       expect(grants.map((grant) => grant.get("grant_type"))).toEqual(["authorization_code", "refresh_token"]);
       expect((yield* readHarnessKeys("owner")).chatgpt?.refreshToken).toBe("rotated");
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+});
+
+describe("ChatGPT device login", () => {
+  beforeEach(() => {
+    vi.stubEnv("CHATGPT_CLIENT_ID", undefined);
+    vi.stubEnv("CHATGPT_REDIRECT_URI", undefined);
+    vi.stubEnv("CHATGPT_DEVICE_LOGIN", undefined);
+    const fallback = globalThis.fetch;
+    let polls = 0;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/accounts/deviceauth/usercode") {
+        if (typeof init.body !== "string") throw new Error("Expected JSON");
+        expect(JSON.parse(init.body)).toEqual({ client_id: DEFAULT_CLIENT_ID });
+        return Response.json({ device_auth_id: "private", user_code: "TEST-CODE", interval: "5" });
+      }
+      if (url.pathname === "/api/accounts/deviceauth/token") {
+        if (typeof init.body !== "string") throw new Error("Expected JSON");
+        expect(JSON.parse(init.body)).toEqual({ device_auth_id: "private", user_code: "TEST-CODE" });
+        if (!polls++) return new Response(null, { status: 403 });
+        return Response.json({ authorization_code: "code", code_verifier: "verifier", code_challenge: "challenge" });
+      }
+      if (url.pathname === "/oauth/token") {
+        if (typeof init.body === "string") {
+          expect(JSON.parse(init.body)).toMatchObject({ grant_type: "refresh_token", refresh_token: "device-refresh", client_id: DEFAULT_CLIENT_ID });
+          return Response.json({ access_token: "fresh", refresh_token: "rotated", expires_in: 3600 });
+        }
+        if (!(init.body instanceof URLSearchParams)) throw new Error("Expected a form");
+        expect(Object.fromEntries(init.body)).toMatchObject({
+          code: "code", code_verifier: "verifier", client_id: DEFAULT_CLIENT_ID, redirect_uri: issuer + "/deviceauth/callback",
+        });
+        const idToken = await new SignJWT({ [AUTH_CLAIM]: { chatgpt_account_id: "account" } })
+          .setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer(issuer).setSubject("user")
+          .setAudience(DEFAULT_CLIENT_ID).setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
+        return Response.json({ access_token: "device-access", refresh_token: "device-refresh", expires_in: 30, id_token: idToken });
+      }
+      if (url.origin === "https://chatgpt.com") {
+        const headers = new Headers(init.headers);
+        expect(headers.get("authorization")).toBe("Bearer fresh");
+        expect(headers.get("chatgpt-account-id")).toBe("account");
+        if (url.pathname === "/backend-api/wham/usage") return Response.json({ rate_limit: {
+          primary_window: { used_percent: 26, limit_window_seconds: 604800, reset_at: 2000000000 },
+          secondary_window: { used_percent: 0, limit_window_seconds: 18000 },
+        } });
+        expect(url.pathname).toBe("/backend-api/codex/models");
+        expect(url.searchParams.get("client_version")).toBeTruthy();
+        return Response.json({ models: [{ slug: "gpt-test", display_name: "Test", visibility: "list" }] });
+      }
+      return fallback(input, init);
+    });
+  });
+
+  it("binds device approval to the initiating browser and rotates credentials for models and limits", async () => {
+    await Effect.runPromise(Effect.gen(function* () {
+      const challenge = yield* deviceSignIn(auth, { action: "start" });
+      if (!challenge.id) throw new Error("Missing challenge");
+      expect(challenge).toEqual({ id: expect.any(String), userCode: "TEST-CODE", verificationUrl: issuer + "/codex/device", interval: 5, expiresAt: expect.any(Number) });
+      const poll = { action: "poll", id: challenge.id } as const;
+      yield* Effect.flip(deviceSignIn({ ...auth, sessionId: "another" }, poll));
+      expect(yield* deviceSignIn(auth, poll)).toEqual({ connected: false });
+      expect(yield* readHarnessKeys("owner")).toEqual({});
+      expect(yield* deviceSignIn(auth, poll)).toEqual({ connected: true });
+      yield* Effect.flip(deviceSignIn(auth, poll));
+      const plan = (yield* readHarnessKeys("owner")).chatgpt!;
+      expect((yield* chatGPTModels("owner", plan.id)).defaultModel).toBe("gpt-test");
+      expect(yield* codexUsage("owner")).toEqual([
+        { label: "5h", remaining: 100, resetAt: null }, { label: "7d", remaining: 74, resetAt: 2000000000000 },
+      ]);
+      expect(yield* disconnectChatGPT("owner")).toBe(true);
+      expect(grants.at(-1)?.get("token")).toBe("rotated");
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
+  it("invalidates cancelled codes and respects the deployment opt-out", async () => {
+    await Effect.runPromise(Effect.gen(function* () {
+      const challenge = yield* deviceSignIn(auth, { action: "start" });
+      if (!challenge.id) throw new Error("Missing challenge");
+      yield* deviceSignIn(auth, { action: "cancel", id: challenge.id });
+      yield* Effect.flip(deviceSignIn(auth, { action: "poll", id: challenge.id }));
+      vi.stubEnv("CHATGPT_DEVICE_LOGIN", "false");
+      yield* Effect.flip(deviceSignIn(auth, { action: "start" }));
+      expect(yield* readHarnessKeys("owner")).toEqual({});
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 });
