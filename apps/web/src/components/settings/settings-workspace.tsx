@@ -26,6 +26,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { BoatLogo } from "#/components/icons/boat-logo";
+import { GitHubLogo } from "#/components/icons/github-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -54,7 +55,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo;
+  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
 }
 
 const SETTINGS_TABS = [
@@ -65,6 +66,14 @@ const SETTINGS_TABS = [
     description: "Appearance, interface, input, and your account.",
     keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
     icon: Settings2,
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    group: "Account",
+    description: "The GitHub account the agent works as, and the repositories it can reach.",
+    keywords: "github connect disconnect reconnect sign in account app install repositories repos access push pull requests",
+    icon: GitHubLogo,
   },
   {
     id: "models",
@@ -343,8 +352,6 @@ function GeneralSettings() {
 
       <InterfaceAndInputSettings />
 
-      <SettingsGithub />
-
       <SettingsSection title="Account">
         <SettingsRow label={displayName || "Signed in"} description={user?.email ?? "Your WorkOS account."} />
         <SettingsRow label="Sign out" description="End your session on this device.">
@@ -475,6 +482,7 @@ function InterfaceAndInputSettings() {
 
 function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
+  if (activeTab === "github") return <SettingsGithub />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "sandboxes") return <SandboxSettings />;
