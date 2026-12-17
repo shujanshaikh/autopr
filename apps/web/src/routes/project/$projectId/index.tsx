@@ -42,7 +42,6 @@ import { VideoAttachmentCard } from "#/components/thread/video-attachment";
 import { isPromptAttachment, isVideo, PROMPT_ATTACHMENT_ACCEPT } from "@autopr/shared/prompt-file-part";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
-import { SandboxEnvironmentDialog } from "#/components/thread/sandbox-environment-view";
 import { storedModelSelection, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import {
   agentModelKey,
@@ -54,7 +53,6 @@ import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
-import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { revokeObjectUrl } from "#/components/ai-elements/prompt-input";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
@@ -223,13 +221,6 @@ function ProjectOverviewPage() {
     <>
       <NewThreadCanvas
         heading={{ kicker: project.repoFullName, title: "What should we build next?" }}
-        actions={(
-          <>
-            <SandboxEnvironmentDialog projectId={projectId} repoFullName={project.repoFullName} />
-            <ProjectAgentSettings projectId={projectId} repoFullName={project.repoFullName}
-              settings={project.agentSettings} models={modelOptions} />
-          </>
-        )}
         toolbar={(
           <>
             <ProjectPicker projects={projects} activeProjectId={projectId} onAddRepository={addRepository} onDeleteProject={deleteProject} />
