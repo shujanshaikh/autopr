@@ -94,7 +94,7 @@ function mermaidConfig(dark: boolean): NonNullable<MermaidOptions["config"]> {
 
 export const DiagramStreamingContext = createContext(false);
 
-export const MERMAID_FENCE = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*mermaid(?=\s|$)/im;
+export const MERMAID_FENCE = /(?:`{3,}|~{3,})[ \t]*mermaid(?=\s|$)/im;
 
 function DiagramFallback({ chart }: MermaidErrorComponentProps) {
   if (use(DiagramStreamingContext)) {
