@@ -15,7 +15,6 @@ import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
-import { CHATGPT_LIMIT_MESSAGE } from "#/lib/chatgpt-usage";
 import { chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
@@ -161,9 +160,6 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     });
   }
   const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
-  if (plan?.limitReached) {
-    return yield* new ApiError({ status: 429, code: "CHATGPT_LIMIT", message: CHATGPT_LIMIT_MESSAGE });
-  }
   const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {}, auth.user.id, plan?.id);
 
   const parentThreadId = thread.parentThreadId;
@@ -251,7 +247,7 @@ const turnModel = Effect.fn("turnModel")(function* (
 ) {
   const catalog = chatGPTSessionId
     ? { openai: yield* chatGPTModels(userId, chatGPTSessionId).pipe(
-        Effect.mapError(() => new ApiError({ status: 409, code: "CHATGPT_UNAVAILABLE", message: "Could not load your ChatGPT models. Reconnect in Settings → Models." })),
+        Effect.catchTag("ChatGPTError", ({ message }) => Effect.fail(new ApiError({ status: 409, code: "CHATGPT_UNAVAILABLE", message }))),
       ) }
     : Option.getOrUndefined(yield* Effect.option(modelCatalog));
   const entry = catalogModel(catalog, provider, requested.model) ?? catalogModel(catalog, provider, undefined);

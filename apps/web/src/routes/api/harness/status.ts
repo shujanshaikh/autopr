@@ -15,9 +15,7 @@ const harnessStatus = Effect.gen(function* () {
   ], { concurrency: "unbounded" });
   const base = Option.getOrNull(catalog);
   const active = activeChatGPT(keys);
-  const plan = active && !active.limitReached
-    ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, active.id)))
-    : undefined;
+  const plan = active ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, active.id))) : undefined;
   const chatgpt = active
     ? active.limitReached ? "limited" : plan ? "connected" : "unavailable"
     : keys.chatgpt ? "standby" : chatGPTClient() ? "available" : undefined;

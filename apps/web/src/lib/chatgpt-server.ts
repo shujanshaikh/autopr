@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import type { ProviderModels } from "@autopr/backend/convex/lib/agentModels";
 import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { APICallError, type LanguageModelMiddleware } from "ai";
 import { Clock, Effect, Option, Schedule, Schema } from "effect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
@@ -19,8 +20,6 @@ const random = () => randomBytes(32).toString("base64url");
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
 
 const attempts = vaultStore("chatgpt-sign-in", Schema.Struct({
-  clientId: Schema.String,
-  redirectUri: Schema.String,
   state: Schema.String,
   nonce: Schema.String,
   verifier: Schema.String,
@@ -39,7 +38,6 @@ export function chatGPTClient() {
 }
 
 const Discovery = Schema.Struct({
-  issuer: Schema.Literal(issuer),
   authorization_endpoint: Schema.String,
   token_endpoint: Schema.String,
   jwks_uri: Schema.String,
@@ -50,11 +48,7 @@ const discover = Effect.tryPromise({
   try: async () => {
     const response = await fetch(`${issuer}/.well-known/openid-configuration`, { redirect: "error", signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error();
-    const config = Schema.decodeUnknownSync(Discovery)(await response.json());
-    for (const endpoint of [config.authorization_endpoint, config.token_endpoint, config.jwks_uri, config.revocation_endpoint]) {
-      if (endpoint && new URL(endpoint).origin !== issuer) throw new Error();
-    }
-    return config;
+    return Schema.decodeUnknownSync(Discovery)(await response.json());
   },
   catch: () => new ChatGPTError({ message: "Could not reach ChatGPT sign-in." }),
 });
@@ -66,7 +60,7 @@ export const startChatGPT = Effect.fn("startChatGPT")(function* (auth: WorkOSAut
   if (!client || !auth.sessionId) return yield* reconnect();
   const { authorization_endpoint } = yield* discover;
   const state = random();
-  const attempt = { ...client, state, nonce: random(), verifier: random() };
+  const attempt = { state, nonce: random(), verifier: random() };
   yield* attempts.set(transactionKey(auth), attempt, "15 minutes");
   const url = new URL(authorization_endpoint);
   url.search = new URLSearchParams({
@@ -96,7 +90,6 @@ function postForm(url: string, clientId: string, fields: Record<string, string>)
 
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
-  token_type: Schema.String,
   expires_in: Schema.Finite.check(Schema.isGreaterThan(0)),
   refresh_token: Schema.optionalKey(Schema.NonEmptyString),
   id_token: Schema.optionalKey(Schema.NonEmptyString),
@@ -108,38 +101,24 @@ function exchange(endpoint: string, clientId: string, grant: Record<string, stri
     try: async () => {
       const response = await postForm(endpoint, clientId, { ...grant, resource: CHATGPT_RESOURCE });
       if (!response.ok) throw new Error();
-      const tokens = Schema.decodeUnknownSync(TokenResponse)(await response.json());
-      if (tokens.token_type.toLowerCase() !== "bearer") throw new Error();
-      return tokens;
+      return Schema.decodeUnknownSync(TokenResponse)(await response.json());
     },
     catch: reconnect,
   });
 }
 
-function permitsInference(scope: string | undefined) {
-  const scopes = scope?.split(/\s+/);
-  return scopes?.includes(planScope) && scopes.includes("resource.invoke");
-}
-
 export const finishChatGPT = Effect.fn("finishChatGPT")(function* (auth: WorkOSAuth, params: URLSearchParams) {
   const client = chatGPTClient();
   if (!client || !auth.sessionId) return yield* reconnect();
-  const state = params.get("state");
-  if (!state || (params.has("iss") && params.get("iss") !== issuer)) return yield* reconnect();
-  const key = transactionKey(auth);
-  const attempt = Option.getOrUndefined(yield* attempts.get(key));
-  if (!attempt || attempt.state !== state || !(yield* attempts.removeIf(key, (pending) => pending.state === state))) {
-    return yield* reconnect();
-  }
+  const attempt = Option.getOrUndefined(yield* attempts.take(transactionKey(auth)));
   const code = params.get("code");
-  if (attempt.clientId !== client.clientId
-    || attempt.redirectUri !== client.redirectUri || params.has("error") || !code
-    || (params.has("client_id") && params.get("client_id") !== client.clientId)) return yield* reconnect();
+  if (!attempt || attempt.state !== params.get("state") || !code) return yield* reconnect();
   const config = yield* discover;
   const tokens = yield* exchange(config.token_endpoint, client.clientId, {
-    grant_type: "authorization_code", code, code_verifier: attempt.verifier, redirect_uri: attempt.redirectUri,
+    grant_type: "authorization_code", code, code_verifier: attempt.verifier, redirect_uri: client.redirectUri,
   });
-  if (!tokens.id_token || !tokens.refresh_token || !permitsInference(tokens.scope)) return yield* reconnect();
+  const scopes = tokens.scope?.split(/\s+/) ?? [];
+  if (!tokens.id_token || !tokens.refresh_token || !scopes.includes(planScope) || !scopes.includes("resource.invoke")) return yield* reconnect();
   const idToken = tokens.id_token;
   const { payload } = yield* Effect.tryPromise({
     try: () => jwtVerify(idToken, createRemoteJWKSet(new URL(config.jwks_uri)), {
@@ -147,8 +126,7 @@ export const finishChatGPT = Effect.fn("finishChatGPT")(function* (auth: WorkOSA
     }),
     catch: reconnect,
   });
-  if (typeof payload.sub !== "string" || !payload.sub || payload.nonce !== attempt.nonce || (payload.azp !== undefined && payload.azp !== client.clientId)
-    || (Array.isArray(payload.aud) && payload.aud.length > 1 && !payload.azp)) return yield* reconnect();
+  if (!payload.sub || payload.nonce !== attempt.nonce) return yield* reconnect();
   const session = {
     id: crypto.randomUUID(), clientId: client.clientId, subject: payload.sub,
     accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
@@ -179,16 +157,14 @@ export const chatGPTAccessToken = Effect.fn("chatGPTAccessToken")(function* (use
       Effect.succeed(stored?.id === id && stored.refreshingUntil === refreshingUntil
         ? { ...current, ...(stored.limitReached && { limitReached: true }) } : stored))),
   );
-  if (tokens.scope !== undefined && !permitsInference(tokens.scope)) return yield* reconnect();
   const next: ChatGPTSession = {
     id, clientId: current.clientId, subject: current.subject,
     accessToken: tokens.access_token, refreshToken: tokens.refresh_token ?? current.refreshToken,
     expiresAt: now + tokens.expires_in * 1000,
   };
-  const updated = yield* updateChatGPT(userId, (stored) =>
+  yield* updateChatGPT(userId, (stored) =>
     stored?.id === id && stored.refreshingUntil === refreshingUntil
       ? Effect.succeed(stored.limitReached ? { ...next, limitReached: true } : next) : Effect.fail(reconnect()));
-  if (updated.chatgpt?.limitReached) return yield* new ChatGPTError({ message: CHATGPT_LIMIT_MESSAGE });
   return next.accessToken;
 }, Effect.retry({ while: (error) => error instanceof RefreshBusy, schedule: Schedule.spaced("500 millis"), times: 35 }));
 
@@ -202,10 +178,8 @@ export const disconnectChatGPT = Effect.fn("disconnectChatGPT")(function* (userI
       const response = await postForm(config.revocation_endpoint, current.clientId, {
         token: current.refreshToken, token_type_hint: "refresh_token",
       });
-      if (response.status >= 500) throw new Error();
-      return response.status === 200;
+      return response.ok;
     })),
-    Effect.retry({ times: 1, schedule: Schedule.spaced("500 millis") }),
     Effect.catch(() => Effect.succeed(false)),
   );
 });
@@ -240,3 +214,31 @@ export const chatGPTModels = Effect.fn("chatGPTModels")(function* (userId: strin
   if (!models.length) return yield* reconnect();
   return { models, defaultModel: models[0]!.id } satisfies ProviderModels;
 });
+
+const limit = Schema.Struct({ code: Schema.Literal("subscription_sharing_usage_limit_exceeded") });
+const isLimit = Schema.is(Schema.Union([limit, Schema.Struct({ error: limit })]));
+
+export function handleChatGPTLimit(pause: () => Promise<void>): NonNullable<LanguageModelMiddleware["wrapStream"]> {
+  async function stop(cause: unknown): Promise<never> {
+    await pause();
+    throw new Error(CHATGPT_LIMIT_MESSAGE, { cause });
+  }
+
+  return async ({ doStream }) => {
+    try {
+      const result = await doStream();
+      return {
+        ...result,
+        stream: result.stream.pipeThrough(new TransformStream({
+          async transform(part, controller) {
+            if (part.type === "error" && isLimit(part.error)) return stop(part.error);
+            controller.enqueue(part);
+          },
+        })),
+      };
+    } catch (error) {
+      if (APICallError.isInstance(error) && isLimit(error.data)) return stop(error);
+      throw error;
+    }
+  };
+}

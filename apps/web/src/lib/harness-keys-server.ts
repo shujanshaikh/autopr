@@ -87,12 +87,8 @@ export function providersWithKeys(keys: HarnessKeys): AgentProvider[] {
 }
 
 export function harnessKeyHints(keys: HarnessKeys) {
-  const hints: Partial<Record<AgentProvider, { hint: string }>> = {};
-  for (const provider of AGENT_PROVIDERS) {
-    const key = keys[provider];
-    if (key) hints[provider] = { hint: key.slice(-4) };
-  }
-  return hints;
+  return Object.fromEntries(AGENT_PROVIDERS.flatMap((provider) => keys[provider] ? [[provider, { hint: keys[provider].slice(-4) }]] : [])) as
+    Partial<Record<AgentProvider, { hint: string }>>;
 }
 
 export class ProviderKeyMissing extends Schema.TaggedError<ProviderKeyMissing>()("ProviderKeyMissing", {

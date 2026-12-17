@@ -8,8 +8,7 @@ import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/
 import { wrapLanguageModel, type Tool } from "ai";
 import { Effect, Option } from "effect";
 
-import { CHATGPT_RESOURCE, chatGPTAccessToken, chatGPTModels } from "#/lib/chatgpt-server";
-import { handleChatGPTLimit } from "#/lib/chatgpt-usage-server";
+import { CHATGPT_RESOURCE, chatGPTAccessToken, chatGPTModels, handleChatGPTLimit } from "#/lib/chatgpt-server";
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT } from "#/lib/harness-keys-server";
