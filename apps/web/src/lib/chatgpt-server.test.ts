@@ -245,8 +245,9 @@ describe("ChatGPT device login", () => {
           secondary_window: { used_percent: 0, limit_window_seconds: 18000 },
         } });
         expect(url.pathname).toBe("/backend-api/codex/models");
-        expect(url.searchParams.get("client_version")).toBeTruthy();
-        return Response.json({ models: [{ slug: "gpt-test", display_name: "Test", visibility: "list" }] });
+        const review = { slug: "codex-auto-review", display_name: "Codex Auto Review", visibility: "hide" };
+        const model = { slug: "gpt-test", display_name: "Test", visibility: "list" };
+        return Response.json({ models: url.searchParams.get("client_version") === "0.177.4" ? [model, review] : [review] });
       }
       return fallback(input, init);
     });

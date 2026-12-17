@@ -50,6 +50,7 @@ export function deviceLoginEnabled() {
 
 export const codexConfig = (timeout = 10_000) => resolveConfig({
   originator: "autopr",
+  clientVersion: "0.177.4",
   fetch: (url, init) => fetch(url, { ...init, redirect: "error", signal: init?.signal ?? AbortSignal.timeout(timeout) }),
 });
 
