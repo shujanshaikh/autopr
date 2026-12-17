@@ -250,12 +250,6 @@
   min-height: 2.75rem;
 }
 
-.autopr-chat-composer:focus-within .autopr-composer-textarea,
-.autopr-chat-composer .autopr-composer-textarea:not(:placeholder-shown),
-.autopr-chat-composer:has(.autopr-composer-attachments > *) .autopr-composer-textarea {
-  min-height: 5.5rem;
-}
-
 .model-card-dots {
   background-image: radial-gradient(circle, color-mix(in srgb, var(--primary) 55%, transparent) 0.8px, transparent 1.2px);
   background-size: 6px 6px;
@@ -755,11 +749,5 @@
 
   .autopr-chat-composer .autopr-composer-textarea {
     max-height: min(12.5rem, 32dvh);
-  }
-
-  .autopr-chat-composer:focus-within .autopr-composer-textarea,
-  .autopr-chat-composer .autopr-composer-textarea:not(:placeholder-shown),
-  .autopr-chat-composer:has(.autopr-composer-attachments > *) .autopr-composer-textarea {
-    min-height: 4.5rem;
   }
 }

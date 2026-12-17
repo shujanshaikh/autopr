@@ -12,7 +12,7 @@ import {
   PopoverTrigger,
 } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronDown, Plus, Star } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Star } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
@@ -30,7 +30,7 @@ import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@auto
 
 const FAVORITE_PREFIX = "favorite:";
 const AIM_DELAY_MS = 250;
-const groupHeadingClassName = "p-0 pt-1 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground";
+const groupHeadingClassName = "border-t border-border/60 p-1.5 first:border-t-0 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground/80";
 
 type Reasoning = {
   efforts: readonly ReasoningEffort[];
@@ -65,14 +65,14 @@ export function AgentModelPicker({
     models.some((model) => model.provider === provider));
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(value);
-  const listRef = useRef<HTMLDivElement>(null);
   const highlightedKey = highlighted.startsWith(FAVORITE_PREFIX) ? highlighted.slice(FAVORITE_PREFIX.length) : highlighted;
   const activeModel = models.find((model) => model.key === highlightedKey) ?? selectedModel;
-  const activeSection = highlighted.startsWith(FAVORITE_PREFIX) ? "favorites" : activeModel?.provider;
   const selectedLabel = formatAgentModelLabel(selectedModel);
   const reasoningLabel = reasoning?.value && reasoning.efforts.length > 0
     ? formatReasoningEffort(reasoning.value)
     : undefined;
+
+  const Chevron = side === "top" ? ChevronUp : ChevronDown;
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
@@ -96,14 +96,6 @@ export function AgentModelPicker({
   const cardRef = useRef<HTMLElement>(null);
   const rowHover = useRowHoverIntent(setHighlighted, cardRef);
 
-  function jumpTo(section: AgentProvider | "favorites") {
-    const first = section === "favorites"
-      ? favoriteModels[0] && `${FAVORITE_PREFIX}${favoriteModels[0].key}`
-      : models.find((model) => model.provider === section)?.key;
-    if (first) setHighlighted(first);
-    listRef.current?.querySelector(`[data-model-section="${section}"]`)?.scrollIntoView({ block: "start" });
-  }
-
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
@@ -111,7 +103,7 @@ export function AgentModelPicker({
         disabled={disabled}
         aria-label={`Choose model, currently ${selectedLabel}${reasoningLabel ? ` with ${reasoningLabel} reasoning` : ""}`}
         className={cn(
-          "group/model-trigger inline-flex min-w-0 shrink items-center gap-1.5 rounded-[10px] text-muted-foreground transition-colors outline-none hover:bg-muted/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-45",
+          "group/model-trigger inline-flex min-w-0 shrink items-center gap-1.5 rounded-lg text-muted-foreground transition-colors outline-none hover:bg-muted/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-45",
           compact ? "h-7 max-w-52 px-1.5 text-xs font-medium" : "h-8 max-w-60 px-2 text-sm font-semibold",
           triggerClassName,
         )}
@@ -119,8 +111,8 @@ export function AgentModelPicker({
         {selectedModel ? <ProviderLogo provider={selectedModel.provider} className="size-4 shrink-0" /> : null}
         <span className="min-w-0 truncate text-foreground/90">{selectedLabel}</span>
         {reasoningLabel ? <span className="shrink-0 text-muted-foreground/70">{reasoningLabel}</span> : null}
-        <ChevronDown
-          className="size-3.5 shrink-0 opacity-60 transition-transform group-aria-expanded/model-trigger:rotate-180"
+        <Chevron
+          className="size-3 shrink-0 opacity-60 transition-transform group-aria-expanded/model-trigger:rotate-180"
           aria-hidden="true"
         />
       </PopoverTrigger>
@@ -131,77 +123,56 @@ export function AgentModelPicker({
         sideOffset={8}
         className="pointer-events-none flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 max-md:data-[side=bottom]:flex-col md:max-h-none md:flex-row md:items-start"
       >
-        <div className="pointer-events-auto flex h-[22rem] min-h-40 w-[min(24rem,calc(100vw-1.5rem))] shrink overflow-hidden md:shrink-0 rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl">
-          <div role="group" aria-label="Model providers" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border/70 bg-muted/35 py-2">
+        <Command
+          value={highlighted}
+          onValueChange={setHighlighted}
+          onKeyDown={rowHover.cancel}
+          disablePointerSelection
+          className="pointer-events-auto flex h-auto max-h-[22rem] min-h-40 w-[min(20rem,calc(100vw-1.5rem))] shrink overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover p-0 shadow-xl md:shrink-0 **:data-[slot=command-input-wrapper]:border-border/60 **:data-[slot=command-input-wrapper]:p-1 **:data-[slot=command-input-wrapper]:**:data-[slot=input-group]:bg-transparent"
+        >
+          <CommandInput placeholder="Search models" className="h-8 text-[13px]" />
+          <CommandList onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1">
+            <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
             {favoriteModels.length > 0 ? (
-              <RailButton label="Favorites" active={activeSection === "favorites"} onClick={() => jumpTo("favorites")}>
-                <Star className="size-4" aria-hidden="true" />
-              </RailButton>
+              <CommandGroup
+                heading={<><Star className="size-3" aria-hidden="true" />Favorites</>}
+                className={groupHeadingClassName}
+              >
+                {favoriteModels.map((model) => (
+                  <ModelRow
+                    key={model.key}
+                    model={model}
+                    itemValue={`${FAVORITE_PREFIX}${model.key}`}
+                    selected={model.key === value}
+                    onSelect={chooseModel}
+                  />
+                ))}
+              </CommandGroup>
             ) : null}
             {availableProviders.map((provider) => (
-              <RailButton
+              <CommandGroup
                 key={provider}
-                label={PROVIDER_LABELS[provider]}
-                active={activeSection === provider}
-                onClick={() => jumpTo(provider)}
+                heading={<><ProviderLogo provider={provider} className="size-3 opacity-70" />{PROVIDER_LABELS[provider]}</>}
+                className={groupHeadingClassName}
               >
-                <ProviderLogo provider={provider} className="size-4" />
-              </RailButton>
+                {models.filter((model) => model.provider === provider).map((model) => (
+                  <ModelRow
+                    key={model.key}
+                    model={model}
+                    itemValue={model.key}
+                    selected={model.key === value}
+                    onSelect={chooseModel}
+                  />
+                ))}
+              </CommandGroup>
             ))}
-          </div>
-
-          <Command value={highlighted} onValueChange={setHighlighted} onKeyDown={rowHover.cancel} disablePointerSelection className="min-w-0 flex-1 rounded-none bg-transparent">
-            <div className="border-b border-border/70 p-1.5">
-              <CommandInput placeholder="Search models" className="h-8 text-sm" />
-            </div>
-            <CommandList ref={listRef} onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1 px-1.5 pb-1.5">
-              <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
-              {favoriteModels.length > 0 ? (
-                <CommandGroup
-                  data-model-section="favorites"
-                  heading={<><Star className="size-3" aria-hidden="true" />Favorites</>}
-                  className={groupHeadingClassName}
-                >
-                  {favoriteModels.map((model) => (
-                    <ModelRow
-                      key={model.key}
-                      model={model}
-                      itemValue={`${FAVORITE_PREFIX}${model.key}`}
-                      selected={model.key === value}
-                      favorite
-                      onSelect={chooseModel}
-                    />
-                  ))}
-                </CommandGroup>
-              ) : null}
-              {availableProviders.map((provider) => (
-                <CommandGroup
-                  key={provider}
-                  data-model-section={provider}
-                  heading={<><ProviderLogo provider={provider} className="size-3" />{PROVIDER_LABELS[provider]}</>}
-                  className={groupHeadingClassName}
-                >
-                  {models.filter((model) => model.provider === provider).map((model) => (
-                    <ModelRow
-                      key={model.key}
-                      model={model}
-                      itemValue={model.key}
-                      selected={model.key === value}
-                      favorite={favoriteKeySet.has(model.key)}
-                      onSelect={chooseModel}
-                    />
-                  ))}
-                </CommandGroup>
-              ))}
-            </CommandList>
-          </Command>
-        </div>
+          </CommandList>
+        </Command>
 
         {activeModel ? (
           <ModelDetails
             ref={cardRef}
             model={activeModel}
-            selected={activeModel.key === value}
             favorite={favoriteKeySet.has(activeModel.key)}
             reasoning={reasoning && activeModel.reasoningEfforts.length > 0 ? {
               efforts: activeModel.reasoningEfforts,
@@ -259,35 +230,15 @@ function headsInto(from: { x: number; y: number }, to: { x: number; y: number },
   return far !== Infinity && near <= far;
 }
 
-function RailButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onClick={onClick}
-      className={cn(
-        "inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45",
-        active && "bg-background text-foreground shadow-sm",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 function ModelRow({
   model,
   itemValue,
   selected,
-  favorite,
   onSelect,
 }: {
   model: AgentModelOption;
   itemValue: string;
   selected: boolean;
-  favorite: boolean;
   onSelect: (model: AgentModelOption) => void;
 }) {
   return (
@@ -296,11 +247,10 @@ function ModelRow({
       keywords={[model.label, model.modelId, PROVIDER_LABELS[model.provider]]}
       data-checked={selected ? "true" : "false"}
       onSelect={() => onSelect(model)}
-      className="h-9 gap-2.5 rounded-lg px-2 text-[13px] data-selected:bg-muted/80"
+      className="h-8 gap-2.5 rounded-md px-2 text-[13px] data-selected:bg-muted/80"
     >
       <ProviderLogo provider={model.provider} className="size-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate text-foreground">{model.label}</span>
-      {favorite ? <Star className="size-3 fill-current text-muted-foreground/70" aria-label="Favorite" /> : null}
     </CommandItem>
   );
 }
@@ -308,14 +258,12 @@ function ModelRow({
 function ModelDetails({
   ref,
   model,
-  selected,
   favorite,
   reasoning,
   onToggleFavorite,
 }: {
   ref: Ref<HTMLElement>;
   model: AgentModelOption;
-  selected: boolean;
   favorite: boolean;
   reasoning?: Reasoning;
   onToggleFavorite: () => void;
@@ -333,11 +281,9 @@ function ModelDetails({
         <div className="flex items-center gap-2">
           <ProviderLogo provider={model.provider} className="size-4 shrink-0" />
           <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{model.label}</h3>
-          {selected ? <span className="shrink-0 text-[11px] text-muted-foreground">In use</span> : null}
         </div>
         <dl className="space-y-1.5 text-[13px]">
-          <DetailRow label="Provider" value={PROVIDER_LABELS[model.provider]} />
-          <DetailRow label="Model ID" value={model.modelId} />
+          <DetailRow label="Model" value={model.modelId} />
           {efforts.length > 0 && !(reasoning && reasoning.efforts.length > 0) ? (
             <DetailRow
               label="Reasoning"
@@ -378,7 +324,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-3">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-foreground tabular-nums">{value}</dd>
+      <dd className="min-w-0 truncate text-right text-foreground">{value}</dd>
     </div>
   );
 }
