@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { knownThreadTabs, MAX_THREAD_TABS, withThreadTab } from "#/lib/thread-tabs";
+import { knownThreadTabs, MAX_THREAD_TABS, recentThreadTabIds, withThreadTab } from "#/lib/thread-tabs";
 
 const tab = (threadId: string) => ({ projectId: "p1", threadId });
 
@@ -20,5 +20,12 @@ describe("thread tabs", () => {
     expect(knownThreadTabs(tabs, new Set(["kept", "deleted"]), new Set(["kept"])).map((open) => open.threadId))
       .toEqual(["kept", "just-opened"]);
     expect(knownThreadTabs(tabs, new Set(["kept"]), new Set(["kept"]))).toBe(tabs);
+  });
+
+  it("orders recent open tabs newest-first with the active tab prioritized", () => {
+    const tabs = ["t1", "t2", "t3", "t4", "t5", "t6"].map(tab);
+    expect(recentThreadTabIds(tabs, "t2")).toEqual(["t2", "t6", "t5", "t4", "t3", "t1"]);
+    expect(recentThreadTabIds(tabs)).toEqual(["t6", "t5", "t4", "t3", "t2", "t1"]);
+    expect(recentThreadTabIds(tabs, "missing")).toEqual(["t6", "t5", "t4", "t3", "t2", "t1"]);
   });
 });

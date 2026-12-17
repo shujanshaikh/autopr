@@ -31,7 +31,6 @@ import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useGithubRepositories } from "#/lib/github-repositories";
 import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
-import { useKeepThreadsWarm } from "#/lib/thread-messages-query";
 
 const SettingsDialog = lazy(() =>
   import("#/components/settings/settings-workspace").then((module) => ({ default: module.SettingsDialog })),
@@ -60,7 +59,6 @@ export function WorkspaceShell({
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useLiveSidebarThreads();
-  useKeepThreadsWarm(useMemo(() => threads?.map((thread) => thread.threadId), [threads]));
   const newThreadProject = projects?.find((project) => project.projectId === activeProjectId) ?? mostRecentProject(projects ?? []);
   useGithubBranches(newThreadProject && { owner: newThreadProject.repoOwner, name: newThreadProject.repoName }, isAuthenticated);
   useGithubRepositories();

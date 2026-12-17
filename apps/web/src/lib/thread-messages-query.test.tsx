@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   earlier: { results: [] as unknown[], status: "Exhausted", loadMore: vi.fn() },
   hydrate: vi.fn(async (_args: unknown) => [] as unknown[]),
   turns: new Map<string, unknown[]>(),
+  earlierByThread: new Map<string, unknown[]>(),
   watchers: new Map<string, () => void>(),
+  prewarmQuery: vi.fn(),
+  query: vi.fn(),
 }));
 
 const convex = vi.hoisted(() => ({
@@ -21,9 +24,16 @@ const convex = vi.hoisted(() => ({
       return () => mocks.watchers.delete(key);
     },
   }),
-  prewarmQuery: () => undefined,
-  query: async (query: FunctionReference<"query">, { threadId }: { threadId: string }) =>
-    getFunctionName(query) === "messages:listLatestTurn" ? mocks.turns.get(threadId) ?? [] : { page: [] },
+  prewarmQuery: (options: { query: FunctionReference<"query">; args: { threadId: string } }) => {
+    mocks.prewarmQuery(getFunctionName(options.query), options.args);
+  },
+  query: async (query: FunctionReference<"query">, args: { threadId: string }) => {
+    const name = getFunctionName(query);
+    mocks.query(name, args);
+    return name === "messages:listLatestTurn"
+      ? mocks.turns.get(args.threadId) ?? []
+      : { page: mocks.earlierByThread.get(args.threadId) ?? [] };
+  },
   action: (_action: unknown, args: unknown) => mocks.hydrate(args),
 }));
 
@@ -34,7 +44,7 @@ vi.mock("convex/react", () => ({
   useConvex: () => convex,
 }));
 
-const { joinMessageWindows, useKeepThreadsWarm, useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
+const { joinMessageWindows, prefetchThread, useKeepThreadsWarm, useStreamingReply, useThreadMessages } = await import("./thread-messages-query");
 const cached = { showCached: true };
 const uncached = { showCached: false };
 
@@ -46,7 +56,14 @@ const assistantParts = [{ type: "text", text: "hello from storage" }];
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   mocks.hydrate.mockClear();
+  mocks.hydrate.mockImplementation(async () => []);
+  mocks.query.mockClear();
+  mocks.prewarmQuery.mockClear();
+  mocks.turns.clear();
+  mocks.earlierByThread.clear();
+  mocks.watchers.clear();
   mocks.earlier = { results: [], status: "Exhausted", loadMore: vi.fn() };
 });
 
@@ -258,9 +275,11 @@ describe("useKeepThreadsWarm", () => {
   it("has a kept thread's latest turn ready on the first render, and lets go of the others", async () => {
     mocks.turns.set("w1", turn("w1", "one"));
     mocks.turns.set("w2", turn("w2", "two"));
+    mocks.earlierByThread.set("w1", turn("w1-old", "old-one").reverse());
     mocks.hydrate.mockImplementation(storedPiece);
     const kept = renderHook(({ ids }) => useKeepThreadsWarm(ids), { initialProps: { ids: ["w1", "w2"] } });
     await waitFor(() => expect(mocks.hydrate).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+    expect(mocks.query.mock.calls.filter(([name]) => name === "messages:pageEarlierTurns")).toHaveLength(0);
 
     const firstRender = (threadId: string) => {
       mocks.rows = mocks.turns.get(threadId);
@@ -278,6 +297,134 @@ describe("useKeepThreadsWarm", () => {
     await waitFor(() => expect([...mocks.watchers.keys()].sort()).toEqual(["messages:listLatestTurn w2", "threads:get w2"]), { timeout: 3_000 });
     kept.unmount();
     expect(mocks.watchers.size).toBe(0);
-    mocks.hydrate.mockImplementation(async () => []);
+  });
+
+  it("caps warming to 5 threads even when passed 30, and never hydrates earlier turns", async () => {
+    const ids = Array.from({ length: 30 }, (_, index) => `cap-${index + 1}`);
+    for (const id of ids) {
+      mocks.turns.set(id, turn(id, `latest-${id}`));
+      mocks.earlierByThread.set(id, turn(`${id}-earlier`, `earlier-${id}`).reverse());
+    }
+    mocks.hydrate.mockImplementation(storedPiece);
+    vi.useFakeTimers();
+    const kept = renderHook(() => useKeepThreadsWarm(ids));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+
+    expect([...mocks.watchers.keys()].sort()).toEqual([
+      "messages:listLatestTurn cap-1",
+      "messages:listLatestTurn cap-2",
+      "messages:listLatestTurn cap-3",
+      "messages:listLatestTurn cap-4",
+      "messages:listLatestTurn cap-5",
+      "threads:get cap-1",
+      "threads:get cap-2",
+      "threads:get cap-3",
+      "threads:get cap-4",
+      "threads:get cap-5",
+    ]);
+    expect(mocks.hydrate).toHaveBeenCalledTimes(5);
+    expect(mocks.query.mock.calls.filter(([name]) => name === "messages:pageEarlierTurns")).toHaveLength(0);
+    kept.unmount();
+  });
+
+  it("skips hydrating an actively streaming reply while SSE is active, then hydrates once the stream ends", async () => {
+    const streamingTurn = (pieces: string[]) => [
+      { messageId: "u-ws", role: "user", parts: [{ type: "text", text: "hi" }], updatedAt: 1 },
+      { messageId: "a-ws", role: "assistant", parts: [], partsPieces: pieces, updatedAt: 2 },
+    ];
+    mocks.turns.set("w-stream", streamingTurn(["p1"]));
+    mocks.hydrate.mockImplementation(storedPiece);
+    vi.useFakeTimers();
+
+    const stream = renderHook(
+      ({ messageId, delivered }: { messageId?: string; delivered: number }) =>
+        useStreamingReply("w-stream", messageId, delivered),
+      { initialProps: { messageId: "a-ws" as string | undefined, delivered: 1 } },
+    );
+    const kept = renderHook(() => useKeepThreadsWarm(["w-stream"]));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+    expect(mocks.watchers.has("messages:listLatestTurn w-stream")).toBe(true);
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+
+    mocks.turns.set("w-stream", streamingTurn(["p1", "p2"]));
+    stream.rerender({ messageId: "a-ws", delivered: 2 });
+    await act(async () => {
+      mocks.watchers.get("messages:listLatestTurn w-stream")?.();
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(mocks.hydrate).not.toHaveBeenCalled();
+
+    stream.rerender({ messageId: undefined, delivered: 2 });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.hydrate).toHaveBeenCalledExactlyOnceWith({
+      threadId: "w-stream",
+      pieces: [
+        { messageId: "a-ws", piece: "p1" },
+        { messageId: "a-ws", piece: "p2" },
+      ],
+      deferToolContent: true,
+    });
+    kept.unmount();
+    stream.unmount();
+  });
+});
+
+describe("prefetchThread", () => {
+  const turn = (id: string, piece: string) => [
+    { messageId: `u-${id}`, role: "user", parts: [{ type: "text", text: `prompt-${id}` }], updatedAt: 1 },
+    { messageId: `a-${id}`, role: "assistant", parts: [], partsPieces: [piece], updatedAt: 2 },
+  ];
+  const storedPiece = async (args: unknown) =>
+    (args as { pieces: Array<{ messageId: string; piece: string }> }).pieces.map((piece) => ({ ...piece, parts: assistantParts }));
+
+  it("prewarms and hydrates both the latest turn and earlier turns on demand", async () => {
+    mocks.turns.set("pf-1", turn("pf-1-latest", "pf-latest"));
+    mocks.earlierByThread.set("pf-1", turn("pf-1-old", "pf-old").reverse());
+    mocks.hydrate.mockImplementation(storedPiece);
+
+    await prefetchThread(convex as never, "pf-1");
+
+    expect(mocks.prewarmQuery.mock.calls).toEqual([
+      ["threads:get", { threadId: "pf-1" }],
+      ["messages:listLatestTurn", { threadId: "pf-1" }],
+    ]);
+    expect(mocks.query.mock.calls.map(([name]) => name)).toEqual([
+      "messages:listLatestTurn",
+      "messages:pageEarlierTurns",
+    ]);
+    expect(mocks.hydrate.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      { threadId: "pf-1", pieces: [{ messageId: "a-pf-1-latest", piece: "pf-latest" }], deferToolContent: true },
+      { threadId: "pf-1", pieces: [{ messageId: "a-pf-1-old", piece: "pf-old" }], deferToolContent: true },
+    ]);
+
+    mocks.rows = undefined;
+    const view = renderHook(() => useThreadMessages("pf-1", true, cached));
+    expect(view.result.current.initialMessages?.map((message) => message.id)).toEqual([
+      "u-pf-1-old",
+      "a-pf-1-old",
+      "u-pf-1-latest",
+      "a-pf-1-latest",
+    ]);
+    expect(mocks.hydrate).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips hydrating an actively streaming reply during hover prefetch", async () => {
+    mocks.turns.set("pf-stream", turn("pf-stream-live", "live-piece"));
+    mocks.earlierByThread.set("pf-stream", turn("pf-stream-old", "old-piece").reverse());
+    mocks.hydrate.mockImplementation(storedPiece);
+
+    const stream = renderHook(() => useStreamingReply("pf-stream", "a-pf-stream-live", "chunk"));
+    await prefetchThread(convex as never, "pf-stream");
+
+    expect(mocks.hydrate.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      { threadId: "pf-stream", pieces: [{ messageId: "a-pf-stream-old", piece: "old-piece" }], deferToolContent: true },
+    ]);
+    stream.unmount();
   });
 });

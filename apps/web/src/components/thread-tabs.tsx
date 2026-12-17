@@ -13,6 +13,7 @@ import type { WorkspaceProject, WorkspaceThread } from "#/components/workspace-s
 import {
   knownThreadTabs,
   parseThreadTabs,
+  recentThreadTabIds,
   THREAD_TABS_STORAGE_KEY,
   type ThreadTab,
   withoutThreadTab,
@@ -59,7 +60,8 @@ export function ThreadTabs({
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
   const tabThreadIds = useMemo(() => tabs.map((tab) => tab.threadId), [tabs]);
   const loadedTabThreads = useQuery(api.threads.listForTabs, isAuthenticated ? { threadIds: tabThreadIds } : "skip");
-  useKeepThreadsWarm(isAuthenticated ? tabThreadIds : undefined);
+  const warmTabThreadIds = useMemo(() => recentThreadTabIds(tabs, activeThreadId), [activeThreadId, tabs]);
+  useKeepThreadsWarm(isAuthenticated ? warmTabThreadIds : undefined);
 
   const [syncedFrom, setSyncedFrom] = useState<{ activeThreadId?: string; tabThreads?: WorkspaceThread[] }>({});
   const tabThreadsChanged = loadedTabThreads !== undefined && syncedFrom.tabThreads !== loadedTabThreads;
