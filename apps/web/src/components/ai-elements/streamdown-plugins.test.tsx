@@ -54,7 +54,7 @@ describe("MessageResponse", () => {
     );
   });
 
-  it("renders a mermaid fence as a diagram, not as code", async () => {
+  it("gives a mermaid fence a diagram block instead of a code block", async () => {
     vi.stubGlobal(
       "IntersectionObserver",
       class {

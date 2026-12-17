@@ -186,9 +186,13 @@ export const MessageResponse = memo(
   ({ className, children, ...props }: MessageResponseProps) => {
     const { key, plugins } = useStreamdownPlugins(children, { diagrams: true });
     const { themeKey, mermaid } = useMermaidOptions();
+    const diagramKey =
+      typeof children === "string" && /```mermaid/i.test(children)
+        ? `:${themeKey}:${props.isAnimating ? "streaming" : "done"}`
+        : "";
     return (
     <Streamdown
-      key={`${key}:${themeKey}`}
+      key={`${key}${diagramKey}`}
       className={cn(
         "sd-render w-full min-w-0 !text-foreground/85 !text-[14px] !leading-[1.7] [&>*+*]:!mt-5.5 [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!tracking-normal [&>*+:is(h1,h2,h3,h4,h5,h6)]:!mt-8 [&_[data-streamdown=strong]]:[color:oklch(from_currentColor_l_c_h_/_1)]",
         "[&_p]:!my-0 [&_p]:!text-[14px] [&_p]:!leading-[1.7] [&_p+p]:!mt-5.5 [&_:is(ul,ol)]:!list-outside [&_:is(ul,ol)]:!pl-5 [&_li]:!my-2 [&_li]:!py-0 [&_li]:!pl-1 [&_li_:is(ul,ol)]:!my-2",
@@ -203,7 +207,7 @@ export const MessageResponse = memo(
         "[&_[data-streamdown=code-block-body]_code]:!text-[inherit] [&_[data-streamdown=code-block-body]_code]:!leading-[1.55] [&_[data-streamdown=code-block-body]_code>span]:block",
         "[&_[data-streamdown=mermaid-block]]:!my-3 [&_[data-streamdown=mermaid-block]]:!gap-0 [&_[data-streamdown=mermaid-block]]:!rounded-[var(--radius-lg)] [&_[data-streamdown=mermaid-block]]:!border [&_[data-streamdown=mermaid-block]]:!border-border/50 [&_[data-streamdown=mermaid-block]]:!bg-muted/20 [&_[data-streamdown=mermaid-block]]:!p-0",
         "[&_[data-streamdown=mermaid-block]>div:first-child]:hidden [&_[data-streamdown=mermaid-block]>div:last-child]:!rounded-[var(--radius-lg)] [&_[data-streamdown=mermaid-block]>div:last-child]:!border-0 [&_[data-streamdown=mermaid-block]>div:last-child]:!bg-transparent",
-        "[&_[data-streamdown=mermaid]]:!p-5 [&_[data-streamdown=mermaid]_[role=img]]:w-full [&_[data-streamdown=mermaid]_p]:!m-0 [&_[data-streamdown=mermaid]_p]:![font-size:inherit] [&_[data-streamdown=mermaid]_p]:![line-height:inherit]",
+        "[&_[data-streamdown=mermaid]]:!p-5 [&_[data-streamdown=mermaid]>div]:pointer-events-none [&_[data-streamdown=mermaid]_[role=img]]:w-full [&_[data-streamdown=mermaid]_p]:!m-0 [&_[data-streamdown=mermaid]_p]:![font-size:inherit] [&_[data-streamdown=mermaid]_p]:![line-height:inherit]",
         "[&_[data-streamdown=mermaid]_:is(.node,.cluster,.note)_rect]:[rx:6px] [&_[data-streamdown=mermaid]_:is(.node,.cluster,.note)_rect]:[ry:6px] [&_[data-streamdown=mermaid]_:is(rect.actor,rect.note)]:[rx:6px] [&_[data-streamdown=mermaid]_:is(rect.actor,rect.note)]:[ry:6px]",
         className
       )}
