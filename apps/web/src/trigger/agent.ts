@@ -312,6 +312,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
     userModel(options.userId, {
       provider: options.model.provider,
+      chatGPTSessionId: options.model.chatGPTSessionId,
       model: options.model.modelId,
       reasoningEffort: options.model.reasoningEffort,
       cacheKey: options.threadId,
@@ -323,7 +324,8 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
-  const { price, inputLimit } = listing;
+  const { inputLimit } = listing;
+  const price = options.model.chatGPTSessionId ? undefined : listing.price;
   const storedUsage = getAssistantRunUsage(stored.metadata);
   const storedCost = storedUsage ? getAssistantRunCost(stored.metadata)?.total : 0;
   const spent = yield* Ref.make(price ? storedCost : undefined);

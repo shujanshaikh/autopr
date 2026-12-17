@@ -74,6 +74,7 @@ export function buildThreadRunContext(options: {
 }
 
 export interface TurnModel {
+  chatGPTSessionId?: string;
   provider: AgentProvider;
   modelId: string;
   reasoningEffort?: ReasoningEffort;

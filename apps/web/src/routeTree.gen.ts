@@ -24,6 +24,7 @@ import { Route as ApiGithubAccountRouteImport } from './routes/api/github/accoun
 import { Route as ApiGithubAuthorizeRouteImport } from './routes/api/github/authorize'
 import { Route as ApiGithubRepositoriesRouteImport } from './routes/api/github/repositories'
 import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhook'
+import { Route as ApiHarnessChatgptRouteImport } from './routes/api/harness/chatgpt'
 import { Route as ApiHarnessKeysRouteImport } from './routes/api/harness/keys'
 import { Route as ApiHarnessStatusRouteImport } from './routes/api/harness/status'
 import { Route as ApiMobileAuthRouteImport } from './routes/api/mobile/auth'
@@ -113,6 +114,11 @@ const ApiGithubRepositoriesRoute = ApiGithubRepositoriesRouteImport.update({
 const ApiGithubWebhookRoute = ApiGithubWebhookRouteImport.update({
   id: '/api/github/webhook',
   path: '/api/github/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHarnessChatgptRoute = ApiHarnessChatgptRouteImport.update({
+  id: '/api/harness/chatgpt',
+  path: '/api/harness/chatgpt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHarnessKeysRoute = ApiHarnessKeysRouteImport.update({
@@ -216,6 +222,7 @@ export interface FileRoutesByFullPath {
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
+  '/api/harness/chatgpt': typeof ApiHarnessChatgptRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -247,6 +254,7 @@ export interface FileRoutesByTo {
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
+  '/api/harness/chatgpt': typeof ApiHarnessChatgptRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -280,6 +288,7 @@ export interface FileRoutesById {
   '/api/github/authorize': typeof ApiGithubAuthorizeRouteWithChildren
   '/api/github/repositories': typeof ApiGithubRepositoriesRouteWithChildren
   '/api/github/webhook': typeof ApiGithubWebhookRoute
+  '/api/harness/chatgpt': typeof ApiHarnessChatgptRoute
   '/api/harness/keys': typeof ApiHarnessKeysRoute
   '/api/harness/status': typeof ApiHarnessStatusRoute
   '/api/mobile/auth': typeof ApiMobileAuthRoute
@@ -314,6 +323,7 @@ export interface FileRouteTypes {
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
+    | '/api/harness/chatgpt'
     | '/api/harness/keys'
     | '/api/harness/status'
     | '/api/mobile/auth'
@@ -345,6 +355,7 @@ export interface FileRouteTypes {
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
+    | '/api/harness/chatgpt'
     | '/api/harness/keys'
     | '/api/harness/status'
     | '/api/mobile/auth'
@@ -377,6 +388,7 @@ export interface FileRouteTypes {
     | '/api/github/authorize'
     | '/api/github/repositories'
     | '/api/github/webhook'
+    | '/api/harness/chatgpt'
     | '/api/harness/keys'
     | '/api/harness/status'
     | '/api/mobile/auth'
@@ -409,6 +421,7 @@ export interface RootRouteChildren {
   ApiGithubAuthorizeRoute: typeof ApiGithubAuthorizeRouteWithChildren
   ApiGithubRepositoriesRoute: typeof ApiGithubRepositoriesRouteWithChildren
   ApiGithubWebhookRoute: typeof ApiGithubWebhookRoute
+  ApiHarnessChatgptRoute: typeof ApiHarnessChatgptRoute
   ApiHarnessKeysRoute: typeof ApiHarnessKeysRoute
   ApiHarnessStatusRoute: typeof ApiHarnessStatusRoute
   ApiMobileAuthRoute: typeof ApiMobileAuthRoute
@@ -522,6 +535,13 @@ declare module '@tanstack/react-router' {
       path: '/api/github/webhook'
       fullPath: '/api/github/webhook'
       preLoaderRoute: typeof ApiGithubWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/harness/chatgpt': {
+      id: '/api/harness/chatgpt'
+      path: '/api/harness/chatgpt'
+      fullPath: '/api/harness/chatgpt'
+      preLoaderRoute: typeof ApiHarnessChatgptRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/harness/keys': {
@@ -749,6 +769,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGithubAuthorizeRoute: ApiGithubAuthorizeRouteWithChildren,
   ApiGithubRepositoriesRoute: ApiGithubRepositoriesRouteWithChildren,
   ApiGithubWebhookRoute: ApiGithubWebhookRoute,
+  ApiHarnessChatgptRoute: ApiHarnessChatgptRoute,
   ApiHarnessKeysRoute: ApiHarnessKeysRoute,
   ApiHarnessStatusRoute: ApiHarnessStatusRoute,
   ApiMobileAuthRoute: ApiMobileAuthRoute,

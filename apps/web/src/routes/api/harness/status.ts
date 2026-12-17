@@ -2,8 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Effect, Option } from "effect";
 
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
+import { chatGPTClient, chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
 const harnessStatus = Effect.gen(function* () {
@@ -12,7 +13,17 @@ const harnessStatus = Effect.gen(function* () {
     readHarnessKeys(auth.user.id),
     Effect.option(modelCatalog.pipe(Effect.tapError((error) => Effect.logWarning("Could not load the model catalog", error)))),
   ], { concurrency: "unbounded" });
-  return Response.json({ keys: harnessKeyHints(keys), catalog: Option.getOrNull(catalog) }, { headers: NO_STORE_HEADERS });
+  const base = Option.getOrNull(catalog);
+  const active = activeChatGPT(keys);
+  const plan = active ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, active.id))) : undefined;
+  const chatgpt = active
+    ? active.limitReached ? "limited" : plan ? "connected" : "unavailable"
+    : keys.chatgpt ? "standby" : chatGPTClient() ? "available" : undefined;
+  return Response.json({
+    keys: harnessKeyHints(keys),
+    chatgpt,
+    catalog: active ? { anthropic: base?.anthropic ?? { models: [] }, openai: plan ?? { models: [] } } : base,
+  }, { headers: NO_STORE_HEADERS });
 });
 
 export const Route = createFileRoute("/api/harness/status")({
@@ -21,7 +32,7 @@ export const Route = createFileRoute("/api/harness/status")({
       GET: ({ request }) => runRoute(request, harnessStatus, {
         status: 500,
         code: "HARNESS_STATUS_FAILED",
-        message: "Could not load your agent keys.",
+        message: "Could not load your model providers.",
       }),
     },
   },

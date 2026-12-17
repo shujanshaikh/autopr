@@ -5,16 +5,19 @@ import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/
 import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
-import type { Tool } from "ai";
+import { wrapLanguageModel, type Tool } from "ai";
 import { Effect, Option } from "effect";
 
+import { CHATGPT_RESOURCE, chatGPTAccessToken, chatGPTModels, handleChatGPTLimit } from "#/lib/chatgpt-server";
+import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { providersWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT } from "#/lib/harness-keys-server";
 
 export interface ModelSelection {
   readonly provider: AgentProvider;
   readonly model: string;
   readonly reasoningEffort?: ReasoningEffort | undefined;
+  readonly chatGPTSessionId?: string | undefined;
   readonly cacheKey?: string | undefined;
 }
 
@@ -89,18 +92,68 @@ export function providerModel(selection: ModelSelection, apiKey: string, use: Mo
   return selection.provider === "anthropic" ? anthropicModel(selection, apiKey, use) : openaiModel(selection, apiKey, use);
 }
 
+const planModel = Effect.fnUntraced(function* (userId: string, sessionId: string, selection: ModelSelection) {
+  const run = Effect.runPromiseWith(yield* Effect.context<WorkOSClient>());
+  const provider = createOpenAI({
+    baseURL: CHATGPT_RESOURCE,
+    apiKey: () => run(chatGPTAccessToken(userId, sessionId)),
+  });
+  const namespace = { name: "autopr", description: "Autopr coding tools" };
+  const model = wrapLanguageModel({
+    model: provider.responses(selection.model),
+    middleware: {
+      specificationVersion: "v4",
+      wrapStream: handleChatGPTLimit(
+        () => run(updateChatGPT(userId, (session) => Effect.succeed(
+          session?.id === sessionId ? { ...session, limitReached: true } : session,
+        )).pipe(Effect.ignore)),
+      ),
+      transformParams: async ({ params }) => ({
+        ...params,
+        prompt: params.prompt.map((message) => message.role === "assistant" ? {
+          ...message,
+          content: message.content.map((part) => part.type === "tool-call"
+            ? { ...part, providerOptions: { openai: { namespace: namespace.name } } }
+            : part),
+        } : message),
+        tools: params.tools?.map((tool) => tool.type === "function"
+          ? { ...tool, providerOptions: { openai: { namespace } } }
+          : tool),
+      }),
+    },
+  });
+  return {
+    model,
+    family: "gpt",
+    reasoning: selection.reasoningEffort,
+    providerOptions: { openai: {
+      store: false, systemMessageMode: "developer",
+      ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}),
+    } },
+  } satisfies HarnessModel;
+});
+
 export const userModel = Effect.fn("userModel")(function* (userId: string, selection: ModelSelection) {
+  if (selection.chatGPTSessionId) return yield* planModel(userId, selection.chatGPTSessionId, selection);
   const key = yield* requireHarnessKey(yield* readHarnessKeys(userId), selection.provider);
   return providerModel(selection, key);
 });
+
+type UtilityModel = HarnessModel & { stream?: boolean };
 
 export const utilityModel = Effect.fn("utilityModel")(function* (userId: string, preferred: AgentProvider | undefined) {
   const keys = yield* readHarnessKeys(userId);
   const available = providersWithKeys(keys);
   const provider = preferred && available.includes(preferred) ? preferred : available[0];
-  if (!provider) return Option.none<HarnessModel>();
+  if (!provider) return Option.none<UtilityModel>();
+  const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
+  if (plan) {
+    const { defaultModel } = yield* chatGPTModels(userId, plan.id);
+    const model = yield* planModel(userId, plan.id, { provider, model: defaultModel });
+    return Option.some<UtilityModel>({ ...model, stream: true });
+  }
   const catalog = yield* modelCatalog;
   const model = catalogModel(catalog, provider, catalog[provider].utilityModel);
   const key = keys[provider];
-  return model && key ? Option.some(providerModel({ provider, model: model.id }, key, "utility")) : Option.none<HarnessModel>();
+  return model && key ? Option.some<UtilityModel>(providerModel({ provider, model: model.id }, key, "utility")) : Option.none<UtilityModel>();
 });

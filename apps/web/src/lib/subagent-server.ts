@@ -94,7 +94,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
         yield* convex.mutation(api.subagents.revise, { threadId: draft.threadId, title, prompt });
         return `Revised the draft of ${subagentLabel(draft.path)} "${title}". Start it with subagent_start when it is ready.`;
       }
-      const choice = yield* resolveModelChoice(model);
+      const choice = yield* resolveModelChoice(owner.authorId, model);
       if (choice === null) {
         return yield* new ApiError({ status: 400, code: "UNKNOWN_MODEL", message: `"${model}" is not a model this workspace can run.` });
       }

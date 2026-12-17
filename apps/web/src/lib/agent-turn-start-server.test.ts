@@ -43,7 +43,7 @@ import { beforeEach } from "vite-plus/test";
 
 import { startThreadAgentTurn } from "./agent-turn-start-server";
 import { ConvexServer } from "./convex-server";
-import { saveHarnessKey } from "./harness-keys-server";
+import { saveHarnessKey, updateChatGPT } from "./harness-keys-server";
 import { WorkOSSession } from "./workos-session";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 
@@ -136,6 +136,28 @@ describe("startThreadAgentTurn", () => {
       prompt: { text: "Fix it", files: [{ url: "https://r2.test/bug.png", mediaType: "image/png", filename: "bug.png" }] },
     })]);
     expect(JSON.stringify(fakes.triggered)).not.toContain("sk-ant-test-1234");
+  }));
+
+  it.effect("starts a plan-only turn with the account catalog and keeps credentials out of the payload", () => Effect.gen(function* () {
+    fakes.machine = Effect.succeed(machine);
+    yield* updateChatGPT("user-1", () => Effect.succeed({
+      id: "plan", clientId: "oaiapp_test", subject: "subject", accessToken: "secret-access", refreshToken: "secret-refresh",
+      expiresAt: Date.now() + 3600000,
+    })).pipe(Effect.provide(fakeWorkOSLayer));
+    vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
+    vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
+    vi.stubGlobal("fetch", async () => Response.json({ models: [{ slug: "gpt-test", display_name: "Test", visibility: "list" }] }));
+    try {
+      yield* startThreadAgentTurn({ projectId: "project-1", threadId: "thread-1" }, { message, provider: "openai" }).pipe(
+        Effect.provideService(ConvexServer, convex),
+        Effect.provide(services),
+      ) as Effect.Effect<unknown, unknown>;
+      expect(fakes.triggered[0]).toMatchObject({ options: { model: { provider: "openai", modelId: "gpt-test", chatGPTSessionId: "plan" } } });
+      expect(JSON.stringify(fakes.triggered)).not.toContain("secret-");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   }));
 
   it.effect("runs the provider's default model when the saved one is not in the model list", () => Effect.gen(function* () {

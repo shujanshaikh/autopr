@@ -60,7 +60,7 @@ import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { hostSession } from "@autopr/agent/testing";
 
 import { ConvexServer } from "#/lib/convex-server";
-import { saveHarnessKey } from "#/lib/harness-keys-server";
+import { saveHarnessKey, updateChatGPT } from "#/lib/harness-keys-server";
 import { generateHarnessText } from "#/lib/harness-text-server";
 import type { AgentTaskPayload } from "#/lib/trigger-agent-contract";
 import { fakeWorkOSLayer, resetFakeVault } from "#/lib/workos-vault-store.fake";
@@ -333,6 +333,42 @@ describe("a turn against each provider's API", () => {
     expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 1_500, outputTokens: 60, cachedInputTokens: 300 } });
     expect(run.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
 
+  }), 60_000);
+
+  it.live("streams tools on the selected ChatGPT plan even with a saved OpenAI key", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-saved-0002").pipe(Effect.provide(fakeWorkOSLayer));
+    yield* updateChatGPT("owner", () => Effect.succeed({
+      id: "plan", subject: "subject", clientId: "oaiapp_test",
+      accessToken: "plan-token", refreshToken: "refresh-token", expiresAt: Date.now() + 3600000,
+    })).pipe(Effect.provide(fakeWorkOSLayer));
+    const request = globalThis.fetch;
+    vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
+    vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      expect(String(url)).toBe("https://api.openai.com/v1/responses");
+      return request(baseUrl + "/responses", init);
+    });
+    try {
+      scripts.openai = [openaiTool("call_1", "bash", { command: "echo plan-run" }), openaiText("Done.")];
+      const run = services(session, rows);
+      const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", chatGPTSessionId: "plan" });
+      yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(run.layer));
+      expect(seen).toHaveLength(2);
+      for (const { headers, body } of seen) {
+        expect(headers.authorization).toBe("Bearer plan-token");
+        expect(body).toMatchObject({ stream: true, store: false, tools: [{ type: "namespace", name: "autopr" }] });
+        expect(body.input).toContainEqual(expect.objectContaining({ role: "developer" }));
+      }
+      expect(seen[1]!.body.input).toContainEqual(expect.objectContaining({ type: "function_call", namespace: "autopr", name: "bash" }));
+      expect(JSON.stringify(seen[1]!.body.input)).toContain("plan-run");
+      expect(JSON.stringify([run.sent, run.convexCalls])).not.toContain("plan-token");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   }), 60_000);
 
   it.live("starts the next turn from everything the last one did, up to a cache breakpoint", () => Effect.gen(function* () {

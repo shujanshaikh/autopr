@@ -15,8 +15,9 @@ import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
+import { chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -146,18 +147,20 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const requestedModel = resolveThreadModelRequest(thread, input);
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
-  const withKeys = providersWithKeys(yield* readHarnessKeys(auth.user.id));
+  const keys = yield* readHarnessKeys(auth.user.id);
+  const withKeys = providersWithKeys(keys);
   const provider = requestedModel.provider ?? withKeys[0];
   if (!provider || !withKeys.includes(provider)) {
     return yield* new ApiError({
       status: 409,
       code: "HARNESS_KEY_MISSING",
       message: provider
-        ? `Add an ${PROVIDER_LABELS[provider]} API key in Settings → Models to run this model.`
-        : "Add an Anthropic or OpenAI API key in Settings → Models before sending a prompt.",
+        ? `Connect ${PROVIDER_LABELS[provider]} in Settings → Models to run this model.`
+        : "Connect a model provider in Settings → Models before sending a prompt.",
     });
   }
-  const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {});
+  const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
+  const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {}, auth.user.id, plan?.id);
 
   const parentThreadId = thread.parentThreadId;
   const machineThreadId = machineOwnerId(thread);
@@ -239,15 +242,21 @@ const MAX_MAIN_THREAD_NOTE_CHARS = 2_000;
 const turnModel = Effect.fn("turnModel")(function* (
   provider: AgentProvider,
   requested: { readonly model?: string | undefined; readonly reasoningEffort?: string | undefined },
+  userId: string,
+  chatGPTSessionId: string | undefined,
 ) {
-  const catalog = Option.getOrUndefined(yield* Effect.option(modelCatalog));
+  const catalog = chatGPTSessionId
+    ? { openai: yield* chatGPTModels(userId, chatGPTSessionId).pipe(
+        Effect.catchTag("ChatGPTError", ({ message }) => Effect.fail(new ApiError({ status: 409, code: "CHATGPT_UNAVAILABLE", message }))),
+      ) }
+    : Option.getOrUndefined(yield* Effect.option(modelCatalog));
   const entry = catalogModel(catalog, provider, requested.model) ?? catalogModel(catalog, provider, undefined);
   const modelId = catalog ? entry?.id : requested.model;
   if (!modelId) {
     return yield* new ApiError({ status: 503, code: "MODEL_CATALOG_UNAVAILABLE", message: "Could not load the model list. Try again in a moment." });
   }
   const reasoningEffort = selectAgentReasoningEffort(entry, requested.reasoningEffort);
-  return { provider, modelId, ...(reasoningEffort ? { reasoningEffort } : {}) } satisfies TurnModel;
+  return { provider, modelId, ...(chatGPTSessionId ? { chatGPTSessionId } : {}), ...(reasoningEffort ? { reasoningEffort } : {}) } satisfies TurnModel;
 });
 
 const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) {

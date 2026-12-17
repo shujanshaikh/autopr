@@ -132,7 +132,7 @@ function BuildingModelRows({ model, models, disabled, scorecard, onChange }: {
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium text-foreground">Building model</p>
         {!available
-          ? <p role="status" className="mt-0.5 text-xs leading-5 text-[color:var(--cohere-coral)]">{model?.modelId} is unavailable. Add its provider's API key or choose another model. New threads will use an available model.</p>
+          ? <p role="status" className="mt-0.5 text-xs leading-5 text-[color:var(--cohere-coral)]">{model?.modelId} is unavailable. Connect its provider or choose another model. New threads will use an available model.</p>
           : !model && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Uses the default model of a provider you have a key for.</p>}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2">

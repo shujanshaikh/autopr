@@ -30,6 +30,19 @@ afterEach(() => {
 });
 
 describe("useModelProviders", () => {
+  it("keeps a limited plan paused even when a key is saved, until the user chooses the key", async () => {
+    const keys = { openai: { hint: "1234" } };
+    server.status = Promise.resolve({ keys, chatgpt: "limited", catalog });
+    const paused = renderHook(() => useModelProviders(true), { wrapper });
+    await waitFor(() => expect(paused.result.current.issue).toBe("plan-limit"));
+    expect(paused.result.current.modelOptions).toEqual([]);
+    paused.unmount();
+    server.status = Promise.resolve({ keys, chatgpt: "standby", catalog });
+    const switched = renderHook(() => useModelProviders(true), { wrapper });
+    await waitFor(() => expect(switched.result.current.connected).toBe(true));
+    expect(switched.result.current.modelOptions.map((model) => model.provider)).toEqual(["openai"]);
+  });
+
   it("uses the user's last known status while the status loads", async () => {
     server.status = Promise.resolve({ keys: { openai: { hint: "9999" } }, catalog });
     const first = renderHook(() => useModelProviders(true), { wrapper });

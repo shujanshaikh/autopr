@@ -68,8 +68,8 @@ const SETTINGS_TABS = [
     id: "models",
     label: "Models",
     group: "Agents",
-    description: "Add the API keys the agent calls models with.",
-    keywords: "claude gpt anthropic openai api key model provider",
+    description: "Choose how the agent accesses models.",
+    keywords: "claude gpt chatgpt plan subscription anthropic openai api key model provider",
     icon: OpenAILogo,
   },
   {

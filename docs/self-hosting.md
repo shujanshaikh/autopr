@@ -47,6 +47,20 @@ Set `AUTOPR_ENV_SECRET` to a long random string before anyone saves an environme
 
 `WORKOS_CLIENT_ID` must be the same everywhere. If it differs, Convex logs `No auth provider found matching the given token`.
 
+### ChatGPT plan usage (optional)
+
+WorkOS signs users into Autopr. To let them connect a ChatGPT plan under **Settings → Models**, [request hosted app access from OpenAI](https://openai.com/form/sign-in-with-chatgpt-interest/). Confirm that your registered website client supports direct Responses API access with `resource.invoke` and `chatgpt.tokens.use.direct` for `https://api.openai.com/v1`. Identity-only clients cannot run agents. The [open-source registration flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) requires a loopback callback and does not cover a hosted website.
+
+Register `https://<your-app>/api/harness/chatgpt` as the exact callback. Set the following server variables in both Web and Trigger.dev.
+
+- `CHATGPT_CLIENT_ID` is the approved website client ID.
+- `CHATGPT_REDIRECT_URI` is the registered callback for this environment.
+- `CHATGPT_CLIENT_SECRET` is required for confidential clients using `client_secret_basic`. Omit it for public clients.
+
+Leave these unset to hide the connection option. Connected users run GPT agents, reviews and related text generation on their plan or credits. Users can keep an OpenAI key alongside ChatGPT and select which one to use for new runs. Disconnecting ChatGPT restores a saved key. A ChatGPT usage limit pauses plan runs until the user resumes in Settings or chooses another source. Tokens stay in WorkOS Vault. No ChatGPT credentials go to Convex or a thread machine.
+
+**Manage usage** opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). [Website sign-in](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#tracking-usage) does not provide remaining percentages or reset times. A [usage limit](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) can apply to Autopr alone or the whole plan. Autopr waits for an explicit resume and never estimates a reset time from the error.
+
 ### GitHub App
 
 Create a GitHub App that any account can install.

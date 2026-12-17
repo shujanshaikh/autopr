@@ -16,8 +16,9 @@ import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
 import { userModel } from "#/lib/agent-model-server";
+import { chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import {
   buildPullRequestDiff,
   parsePullRequestReview,
@@ -35,14 +36,18 @@ export class ReviewUnavailable extends Schema.TaggedError<ReviewUnavailable>()("
 const REVIEW_TIMEOUT = Duration.minutes(15);
 
 const reviewModel = Effect.fn("pullRequestReview.model")(function* (thread: Doc<"threads">) {
-  const withKeys = providersWithKeys(yield* readHarnessKeys(thread.authorId));
+  const keys = yield* readHarnessKeys(thread.authorId);
+  const withKeys = providersWithKeys(keys);
   const saved = storedAgentProvider(thread.agentProvider);
   const provider = saved && withKeys.includes(saved) ? saved : withKeys[0];
-  if (!provider) return yield* new ReviewUnavailable({ message: "The thread's owner has no model API key." });
-  const catalog = yield* modelCatalog;
+  if (!provider) return yield* new ReviewUnavailable({ message: "The thread's owner has no connected model provider." });
+  const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
+  const catalog = plan
+    ? { openai: yield* chatGPTModels(thread.authorId, plan.id) }
+    : yield* modelCatalog;
   const model = catalogModel(catalog, provider, provider === saved ? thread.agentModel : undefined) ?? catalogModel(catalog, provider, undefined);
   if (!model) return yield* new ReviewUnavailable({ message: "The model list has no model for the thread's provider." });
-  return yield* userModel(thread.authorId, { provider, model: model.id });
+  return yield* userModel(thread.authorId, { provider, model: model.id, chatGPTSessionId: plan?.id });
 });
 
 export const reviewOnFork = Effect.fn("pullRequestReview.onFork")(function* (
