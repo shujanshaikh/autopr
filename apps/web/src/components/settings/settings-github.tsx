@@ -54,7 +54,7 @@ export function SettingsGithub() {
   }
 
   return (
-    <SettingsSection title="GitHub">
+    <SettingsSection title="Connection">
       <SettingsRow
         label="Your GitHub account"
         description={
