@@ -104,7 +104,7 @@ export function PilotDialog({
 
   return (
     <Dialog open={Boolean(requestedTarget)} onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[680px] gap-0 overflow-y-auto p-0 sm:max-w-[680px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[640px] gap-0 overflow-y-auto p-0 sm:max-w-[640px]">
         <form className="grid sm:grid-cols-[230px_minmax(0,1fr)]" onSubmit={(event) => void submit(event)}>
           <div
             style={{ background: `linear-gradient(170deg, ${art.tile}, color-mix(in oklab, ${art.tile} 82%, ${art.body[1]}))` }}
@@ -145,6 +145,44 @@ export function PilotDialog({
                 />
               </div>
 
+              {target?.kind === "create" ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label className="text-[12px] text-muted-foreground">Project</Label>
+                    <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Choose a project">
+                          {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((project) => (
+                          <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[12px] leading-relaxed text-muted-foreground">
+                      The Pilot takes crew threads only from this project.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-[12px] text-muted-foreground">Model</Label>
+                    <AgentModelPicker
+                      models={modelOptions}
+                      value={selectedModel?.key ?? ""}
+                      onValueChange={setModelChoice}
+                      disabled={modelOptions.length === 0}
+                      side="bottom"
+                      triggerClassName="h-9 w-full max-w-none rounded-[var(--radius-md)] border border-border bg-background pl-3 pr-2 text-sm font-normal [&>svg:last-child]:ml-auto"
+                      reasoning={{ efforts: selectedModel?.reasoningEfforts ?? [], value: reasoningEffort, onValueChange: setReasoningChoice }}
+                    />
+                    <p className="text-[12px] leading-relaxed text-muted-foreground">
+                      Change it any time from the Pilot's composer.
+                    </p>
+                  </div>
+                </>
+              ) : null}
+
               <fieldset className="space-y-1.5">
                 <legend className="mb-1.5 text-[12px] text-muted-foreground">Face</legend>
                 <div className="grid grid-cols-4 gap-2.5">
@@ -167,46 +205,16 @@ export function PilotDialog({
                 </div>
               </fieldset>
 
-              {target?.kind === "create" ? (
-                <div className="space-y-1.5">
-                  <Label className="text-[12px] text-muted-foreground">Project</Label>
-                  <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Choose a project">
-                        {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {projects.map((project) => (
-                        <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[12px] leading-relaxed text-muted-foreground">
-                    The Pilot takes crew threads only from this project.
-                  </p>
-                </div>
-              ) : (
+              {target?.kind === "promote" ? (
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
                   The thread keeps its history, machine, and pull request, and takes the Pilot's name.
                 </p>
-              )}
+              ) : null}
 
               {error ? <p className="text-[12px] text-destructive" role="alert">{error}</p> : null}
             </div>
 
-            <DialogFooter className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
-              {target?.kind === "create" ? (
-                <AgentModelPicker
-                  models={modelOptions}
-                  value={selectedModel?.key ?? ""}
-                  onValueChange={setModelChoice}
-                  compact
-                  disabled={modelOptions.length === 0}
-                  triggerClassName="mr-auto max-w-none max-sm:basis-full sm:-ml-1.5"
-                  reasoning={{ efforts: selectedModel?.reasoningEfforts ?? [], value: reasoningEffort, onValueChange: setReasoningChoice }}
-                />
-              ) : null}
+            <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-5 py-3">
               <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>Cancel</Button>
               <Button type="submit" size="sm" disabled={!canSubmit}>
                 {target?.kind === "promote" ? (saving ? "Promoting…" : "Promote") : saving ? "Creating…" : "Create Pilot"}

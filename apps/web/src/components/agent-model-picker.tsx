@@ -45,6 +45,7 @@ export function AgentModelPicker({
   disabled = false,
   compact = false,
   triggerClassName,
+  side = "top",
   reasoning,
 }: {
   models: readonly AgentModelOption[];
@@ -53,6 +54,7 @@ export function AgentModelPicker({
   disabled?: boolean;
   compact?: boolean;
   triggerClassName?: string;
+  side?: "top" | "bottom";
   reasoning?: Reasoning;
 }) {
   const { favoriteKeys, toggleFavorite } = useFavoriteModels();
@@ -125,9 +127,9 @@ export function AgentModelPicker({
 
       <PopoverContent
         align="start"
-        side="top"
+        side={side}
         sideOffset={8}
-        className="pointer-events-none flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 md:max-h-none md:flex-row md:items-start"
+        className="pointer-events-none flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 max-md:data-[side=bottom]:flex-col md:max-h-none md:flex-row md:items-start"
       >
         <div className="pointer-events-auto flex h-[22rem] min-h-40 w-[min(24rem,calc(100vw-1.5rem))] shrink overflow-hidden md:shrink-0 rounded-[var(--radius-xl)] border border-border/70 bg-popover shadow-xl">
           <div role="group" aria-label="Model providers" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border/70 bg-muted/35 py-2">
