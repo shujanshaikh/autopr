@@ -17,6 +17,7 @@ const CATALOG_SOURCES: Record<AgentProvider, { key: string; credential: string; 
 };
 
 export type CatalogModel = {
+  chatgpt?: boolean;
   id: string;
   label: string;
   reasoningEfforts: readonly ReasoningEffort[];
@@ -93,7 +94,7 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
   return { anthropic: parse("anthropic"), openai: withTerra(parse("openai")) };
 }
 
-export function catalogModel(catalog: ModelCatalog | undefined, provider: AgentProvider, modelId: string | undefined) {
+export function catalogModel(catalog: Partial<ModelCatalog> | undefined, provider: AgentProvider, modelId: string | undefined) {
   const models = catalog?.[provider];
   return models?.models.find((model) => model.id === (modelId ?? models.defaultModel));
 }

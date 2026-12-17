@@ -10,6 +10,7 @@ export type HarnessKeyHints = Partial<Record<AgentProvider, { hint: string }>>;
 
 export type HarnessStatus = {
   keys: HarnessKeyHints;
+  chatgpt?: "available" | "connected" | "unavailable";
   catalog: ModelCatalog | null;
 };
 
@@ -34,7 +35,7 @@ export function useHarnessStatus(enabled: boolean) {
     retry: false,
     staleTime: 60_000,
     placeholderData: () => readLastStatus(cacheKey),
-    queryFn: () => fetchJson<HarnessStatus>("/api/harness/status", { errorMessage: "Could not load your agent keys." }),
+    queryFn: () => fetchJson<HarnessStatus>("/api/harness/status", { errorMessage: "Could not load your model providers." }),
   });
   useEffect(() => {
     if (!cacheKey || !query.data || query.isPlaceholderData) return;
@@ -53,9 +54,11 @@ export function useModelProviders(enabled: boolean) {
   const status = useHarnessStatus(enabled);
   const keys = status.data?.keys;
   const catalog = status.data?.catalog ?? undefined;
-  const providers = useMemo(() => AGENT_PROVIDERS.filter((provider) => keys?.[provider]), [keys]);
+  const plan = status.data?.chatgpt;
+  const providers = useMemo(() => AGENT_PROVIDERS.filter((provider) =>
+    provider === "openai" && plan && plan !== "available" ? plan === "connected" : keys?.[provider]), [keys, plan]);
   const modelOptions = useMemo(() => getAgentModelOptions(catalog, providers), [catalog, providers]);
-  const issue: ModelConnectionIssue | undefined = status.isError || (status.data && !catalog)
+  const issue: ModelConnectionIssue | undefined = status.isError || (status.data && !catalog) || (plan === "unavailable" && !modelOptions.length)
     ? "unavailable"
     : status.data && providers.length === 0
       ? "missing-key"

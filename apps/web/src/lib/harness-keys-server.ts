@@ -7,13 +7,31 @@ import { Effect, Option, Schema } from "effect";
 import { ApiError } from "#/lib/api-route-server";
 import { vaultStore } from "#/lib/workos-vault-store";
 
+const ChatGPTSession = Schema.Struct({
+  id: Schema.String,
+  clientId: Schema.String,
+  subject: Schema.String,
+  accessToken: Schema.String,
+  refreshToken: Schema.String,
+  expiresAt: Schema.Number,
+  refreshingUntil: Schema.optionalKey(Schema.Number),
+});
+export type ChatGPTSession = typeof ChatGPTSession.Type;
+
 const HarnessKeys = Schema.Struct({
+  chatgpt: Schema.optionalKey(ChatGPTSession),
   anthropic: Schema.optionalKey(Schema.String),
   openai: Schema.optionalKey(Schema.String),
 });
 export type HarnessKeys = typeof HarnessKeys.Type;
 
 const store = vaultStore("harness-keys", HarnessKeys);
+
+export const updateChatGPT = <E>(userId: string, change: (session: ChatGPTSession | undefined) => Effect.Effect<ChatGPTSession | undefined, E>) =>
+  store.update(userId, (current) => {
+    const { chatgpt, ...keys } = Option.getOrElse(current, (): HarnessKeys => ({}));
+    return Effect.map(change(chatgpt), (session) => ({ value: session ? { ...keys, chatgpt: session } : keys }));
+  });
 
 const KEY_PREFIXES: Record<AgentProvider, string> = { anthropic: "sk-ant-", openai: "sk-" };
 const MAX_KEY_LENGTH = 512;
@@ -45,12 +63,16 @@ export const removeHarnessKey = (userId: string, provider: AgentProvider) =>
   });
 
 export function providersWithKeys(keys: HarnessKeys): AgentProvider[] {
-  return AGENT_PROVIDERS.filter((provider) => Boolean(keys[provider]));
+  return AGENT_PROVIDERS.filter((provider) => Boolean(keys[provider] || (provider === "openai" && keys.chatgpt)));
 }
 
 export function harnessKeyHints(keys: HarnessKeys) {
-  return Object.fromEntries(Object.entries(keys).flatMap(([provider, key]) => key ? [[provider, { hint: key.slice(-4) }]] : [])) as
-    Partial<Record<AgentProvider, { hint: string }>>;
+  const hints: Partial<Record<AgentProvider, { hint: string }>> = {};
+  for (const provider of AGENT_PROVIDERS) {
+    const key = keys[provider];
+    if (key) hints[provider] = { hint: key.slice(-4) };
+  }
+  return hints;
 }
 
 export class ProviderKeyMissing extends Schema.TaggedError<ProviderKeyMissing>()("ProviderKeyMissing", {

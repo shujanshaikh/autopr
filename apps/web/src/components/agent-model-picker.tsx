@@ -344,6 +344,12 @@ function ModelDetails({
             />
           ) : null}
         </dl>
+        {model.chatgpt ? (
+          <div className="flex justify-between text-xs">
+            Using ChatGPT plan
+            <a className="underline underline-offset-2" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Manage usage</a>
+          </div>
+        ) : null}
       </div>
       {reasoning && reasoning.efforts.length > 0 ? (
         <div className="relative border-t border-border/70 px-3.5 py-3">
