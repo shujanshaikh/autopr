@@ -9,9 +9,10 @@ import { wrapLanguageModel, type Tool } from "ai";
 import { Effect, Option } from "effect";
 
 import { CHATGPT_RESOURCE, chatGPTAccessToken, chatGPTModels } from "#/lib/chatgpt-server";
+import { handleChatGPTLimit } from "#/lib/chatgpt-usage-server";
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { providersWithKeys, readHarnessKeys, requireHarnessKey } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT } from "#/lib/harness-keys-server";
 
 export interface ModelSelection {
   readonly provider: AgentProvider;
@@ -103,6 +104,11 @@ const planModel = Effect.fnUntraced(function* (userId: string, sessionId: string
     model: provider.responses(selection.model),
     middleware: {
       specificationVersion: "v4",
+      wrapStream: handleChatGPTLimit(
+        () => run(updateChatGPT(userId, (session) => Effect.succeed(
+          session?.id === sessionId ? { ...session, limitReached: true } : session,
+        )).pipe(Effect.ignore)),
+      ),
       transformParams: async ({ params }) => ({
         ...params,
         prompt: params.prompt.map((message) => message.role === "assistant" ? {
@@ -141,9 +147,10 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
   const available = providersWithKeys(keys);
   const provider = preferred && available.includes(preferred) ? preferred : available[0];
   if (!provider) return Option.none<UtilityModel>();
-  if (provider === "openai" && keys.chatgpt) {
-    const { defaultModel } = yield* chatGPTModels(userId, keys.chatgpt.id);
-    const model = yield* planModel(userId, keys.chatgpt.id, { provider, model: defaultModel });
+  const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
+  if (plan) {
+    const { defaultModel } = yield* chatGPTModels(userId, plan.id);
+    const model = yield* planModel(userId, plan.id, { provider, model: defaultModel });
     return Option.some<UtilityModel>({ ...model, stream: true });
   }
   const catalog = yield* modelCatalog;

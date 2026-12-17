@@ -1,8 +1,10 @@
 import { cn } from "@autopr/ui/lib/utils";
 
+import { CHATGPT_LIMIT_MESSAGE, CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
 import type { ModelConnectionIssue } from "#/lib/model-providers";
 
 const labels: Record<ModelConnectionIssue, string> = {
+  "plan-limit": CHATGPT_LIMIT_MESSAGE,
   "missing-key": "Connect a model provider in Settings → Models before sending a prompt.",
   unavailable: "Could not load models. Check your connections in Settings → Models.",
 };
@@ -37,6 +39,9 @@ export function ModelConnectionNotice({
         )}
       />
       <span className="min-w-0 leading-tight">{labels[issue]}</span>
+      {issue === "plan-limit" ? (
+        <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer" className="shrink-0 underline">Manage usage</a>
+      ) : null}
     </div>
   );
 }

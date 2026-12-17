@@ -4,7 +4,7 @@ import { Effect, Option } from "effect";
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
 import { chatGPTClient, chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
 const harnessStatus = Effect.gen(function* () {
@@ -14,13 +14,17 @@ const harnessStatus = Effect.gen(function* () {
     Effect.option(modelCatalog.pipe(Effect.tapError((error) => Effect.logWarning("Could not load the model catalog", error)))),
   ], { concurrency: "unbounded" });
   const base = Option.getOrNull(catalog);
-  const plan = keys.chatgpt
-    ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, keys.chatgpt.id)))
+  const active = activeChatGPT(keys);
+  const plan = active && !active.limitReached
+    ? Option.getOrUndefined(yield* Effect.option(chatGPTModels(auth.user.id, active.id)))
     : undefined;
+  const chatgpt = active
+    ? active.limitReached ? "limited" : plan ? "connected" : "unavailable"
+    : keys.chatgpt ? "standby" : chatGPTClient() ? "available" : undefined;
   return Response.json({
     keys: harnessKeyHints(keys),
-    chatgpt: keys.chatgpt ? (plan ? "connected" : "unavailable") : chatGPTClient() ? "available" : undefined,
-    catalog: keys.chatgpt ? { anthropic: base?.anthropic ?? { models: [] }, openai: plan ?? { models: [] } } : base,
+    chatgpt,
+    catalog: active ? { anthropic: base?.anthropic ?? { models: [] }, openai: plan ?? { models: [] } } : base,
   }, { headers: NO_STORE_HEADERS });
 });
 

@@ -7,6 +7,7 @@ import { isReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { Clock, Effect, Option, Schedule, Schema } from "effect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
+import { CHATGPT_LIMIT_MESSAGE } from "#/lib/chatgpt-usage";
 import { readHarnessKeys, updateChatGPT, type ChatGPTSession } from "#/lib/harness-keys-server";
 import type { WorkOSAuth } from "#/lib/workos-session";
 import { vaultStore } from "#/lib/workos-vault-store";
@@ -164,6 +165,7 @@ export const chatGPTAccessToken = Effect.fn("chatGPTAccessToken")(function* (use
   const now = yield* Clock.currentTimeMillis;
   const current = (yield* readHarnessKeys(userId)).chatgpt;
   if (!current || current.id !== id || current.clientId !== chatGPTClient()?.clientId) return yield* reconnect();
+  if (current.limitReached) return yield* new ChatGPTError({ message: CHATGPT_LIMIT_MESSAGE });
   if (current.expiresAt > now + 60_000) return current.accessToken;
   const refreshingUntil = now + 30_000;
   yield* updateChatGPT(userId, (stored) =>
@@ -174,7 +176,8 @@ export const chatGPTAccessToken = Effect.fn("chatGPTAccessToken")(function* (use
       grant_type: "refresh_token", refresh_token: current.refreshToken,
     })),
     Effect.tapError(() => updateChatGPT(userId, (stored) =>
-      Effect.succeed(stored?.id === id && stored.refreshingUntil === refreshingUntil ? current : stored))),
+      Effect.succeed(stored?.id === id && stored.refreshingUntil === refreshingUntil
+        ? { ...current, ...(stored.limitReached && { limitReached: true }) } : stored))),
   );
   if (tokens.scope !== undefined && !permitsInference(tokens.scope)) return yield* reconnect();
   const next: ChatGPTSession = {
@@ -182,8 +185,10 @@ export const chatGPTAccessToken = Effect.fn("chatGPTAccessToken")(function* (use
     accessToken: tokens.access_token, refreshToken: tokens.refresh_token ?? current.refreshToken,
     expiresAt: now + tokens.expires_in * 1000,
   };
-  yield* updateChatGPT(userId, (stored) =>
-    stored?.id === id && stored.refreshingUntil === refreshingUntil ? Effect.succeed(next) : Effect.fail(reconnect()));
+  const updated = yield* updateChatGPT(userId, (stored) =>
+    stored?.id === id && stored.refreshingUntil === refreshingUntil
+      ? Effect.succeed(stored.limitReached ? { ...next, limitReached: true } : next) : Effect.fail(reconnect()));
+  if (updated.chatgpt?.limitReached) return yield* new ChatGPTError({ message: CHATGPT_LIMIT_MESSAGE });
   return next.accessToken;
 }, Effect.retry({ while: (error) => error instanceof RefreshBusy, schedule: Schedule.spaced("500 millis"), times: 35 }));
 

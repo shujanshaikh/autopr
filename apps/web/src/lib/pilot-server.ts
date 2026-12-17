@@ -12,7 +12,7 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { chatGPTModels } from "#/lib/chatgpt-server";
-import { readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, readHarnessKeys } from "#/lib/harness-keys-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
@@ -47,7 +47,7 @@ export function failureMessage(error: unknown, fallback: string): string {
 export const resolveModelChoice = Effect.fnUntraced(function* (userId: string, model: string | undefined) {
   const modelId = model?.trim();
   if (!modelId) return undefined;
-  const { chatgpt } = yield* readHarnessKeys(userId);
+  const chatgpt = activeChatGPT(yield* readHarnessKeys(userId));
   const catalog = yield* modelCatalog;
   const agentProvider = AGENT_PROVIDERS.find((provider) => catalog[provider].models.some((candidate) => candidate.id === modelId));
   if (chatgpt && agentProvider !== "anthropic") {

@@ -10,7 +10,7 @@ export type HarnessKeyHints = Partial<Record<AgentProvider, { hint: string }>>;
 
 export type HarnessStatus = {
   keys: HarnessKeyHints;
-  chatgpt?: "available" | "connected" | "unavailable";
+  chatgpt?: "available" | "connected" | "standby" | "unavailable" | "limited";
   catalog: ModelCatalog | null;
 };
 
@@ -26,14 +26,14 @@ function readLastStatus(key: string | undefined): HarnessStatus | undefined {
   }
 }
 
-export function useHarnessStatus(enabled: boolean) {
+export function useHarnessStatus(enabled: boolean, staleTime = 60_000) {
   const userId = useAuth().user?.id;
   const cacheKey = userId ? `autopr:model-status:${userId}` : undefined;
   const query = useQuery({
     queryKey: [...HARNESS_STATUS_QUERY_KEY, userId],
     enabled,
     retry: false,
-    staleTime: 60_000,
+    staleTime,
     placeholderData: () => readLastStatus(cacheKey),
     queryFn: () => fetchJson<HarnessStatus>("/api/harness/status", { errorMessage: "Could not load your model providers." }),
   });
@@ -48,20 +48,22 @@ export function useHarnessStatus(enabled: boolean) {
   return query;
 }
 
-export type ModelConnectionIssue = "missing-key" | "unavailable";
+export type ModelConnectionIssue = "missing-key" | "unavailable" | "plan-limit";
 
 export function useModelProviders(enabled: boolean) {
   const status = useHarnessStatus(enabled);
   const keys = status.data?.keys;
   const catalog = status.data?.catalog ?? undefined;
   const plan = status.data?.chatgpt;
-  const providers = useMemo(() => AGENT_PROVIDERS.filter((provider) =>
-    provider === "openai" && plan && plan !== "available" ? plan === "connected" : keys?.[provider]), [keys, plan]);
+  const providers = useMemo(() => AGENT_PROVIDERS.filter((provider) => {
+    if (provider !== "openai" || !plan || plan === "available" || plan === "standby") return keys?.[provider];
+    return plan === "connected";
+  }), [keys, plan]);
   const modelOptions = useMemo(() => getAgentModelOptions(catalog, providers), [catalog, providers]);
   const issue: ModelConnectionIssue | undefined = status.isError || (status.data && !catalog) || (plan === "unavailable" && !modelOptions.length)
     ? "unavailable"
     : status.data && providers.length === 0
-      ? "missing-key"
+      ? plan === "limited" ? "plan-limit" : "missing-key"
       : undefined;
 
   return {

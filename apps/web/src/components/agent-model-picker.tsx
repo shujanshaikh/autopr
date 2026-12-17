@@ -17,6 +17,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
+import { CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
 import { useFavoriteModels } from "#/lib/favorite-models";
 import {
   formatAgentModelLabel,
@@ -347,7 +348,7 @@ function ModelDetails({
         {model.chatgpt ? (
           <div className="flex justify-between text-xs">
             Using ChatGPT plan
-            <a className="underline underline-offset-2" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Manage usage</a>
+            <a className="underline underline-offset-2" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Manage usage</a>
           </div>
         ) : null}
       </div>

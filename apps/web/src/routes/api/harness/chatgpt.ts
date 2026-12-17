@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
-import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
+import { ApiError, decodeBody, NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
 import { disconnectChatGPT, finishChatGPT, startChatGPT } from "#/lib/chatgpt-server";
+import { selectOpenAISource } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
 const redirect = (location: string) => new Response(null, {
@@ -26,6 +27,13 @@ export const Route = createFileRoute("/api/harness/chatgpt")({
         Effect.as(redirect(settings)),
         Effect.catch(() => Effect.succeed(redirect(`${settings}&chatgpt=failed`))),
       )),
+      PATCH: ({ request }) => runRoute(request, Effect.gen(function* () {
+        const { user } = yield* auth;
+        const { source } = yield* decodeBody(Schema.Struct({ source: Schema.Literals(["key", "chatgpt"]) }),
+          new ApiError({ status: 400, code: "INVALID_SOURCE", message: "Choose an OpenAI billing source." }));
+        yield* selectOpenAISource(user.id, source);
+        return Response.json({ source }, { headers: NO_STORE_HEADERS });
+      })),
       DELETE: ({ request }) => runRoute(request, auth.pipe(
         Effect.flatMap((user) => disconnectChatGPT(user.user.id)),
         Effect.map((revoked) => Response.json({ revoked }, { headers: NO_STORE_HEADERS })),

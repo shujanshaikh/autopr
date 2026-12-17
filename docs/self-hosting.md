@@ -57,7 +57,9 @@ Register `https://<your-app>/api/harness/chatgpt` as the exact callback. Set the
 - `CHATGPT_REDIRECT_URI` is the registered callback for this environment.
 - `CHATGPT_CLIENT_SECRET` is required for confidential clients using `client_secret_basic`. Omit it for public clients.
 
-Leave these unset to hide the connection option. Connected users run GPT agents, reviews and related text generation on their plan or credits. An existing OpenAI key stays saved and resumes use for new runs after disconnect. Tokens stay in WorkOS Vault. No ChatGPT credentials go to Convex or a thread machine.
+Leave these unset to hide the connection option. Connected users run GPT agents, reviews and related text generation on their plan or credits. Users can keep an OpenAI key alongside ChatGPT and select which one to use for new runs. Disconnecting ChatGPT restores a saved key. A ChatGPT usage limit pauses plan runs until the user resumes in Settings or chooses another source. Tokens stay in WorkOS Vault. No ChatGPT credentials go to Convex or a thread machine.
+
+**Manage usage** opens [ChatGPT usage settings](https://chatgpt.com/settings/usage). [Website sign-in](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#tracking-usage) does not provide remaining percentages or reset times. A [usage limit](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) can apply to Autopr alone or the whole plan. Autopr waits for an explicit resume and never estimates a reset time from the error.
 
 ### GitHub App
 

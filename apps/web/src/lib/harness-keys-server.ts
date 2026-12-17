@@ -14,12 +14,14 @@ const ChatGPTSession = Schema.Struct({
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAt: Schema.Number,
+  limitReached: Schema.optionalKey(Schema.Boolean),
   refreshingUntil: Schema.optionalKey(Schema.Number),
 });
 export type ChatGPTSession = typeof ChatGPTSession.Type;
 
 const HarnessKeys = Schema.Struct({
   chatgpt: Schema.optionalKey(ChatGPTSession),
+  useOpenAIKey: Schema.optionalKey(Schema.Boolean),
   anthropic: Schema.optionalKey(Schema.String),
   openai: Schema.optionalKey(Schema.String),
 });
@@ -29,8 +31,26 @@ const store = vaultStore("harness-keys", HarnessKeys);
 
 export const updateChatGPT = <E>(userId: string, change: (session: ChatGPTSession | undefined) => Effect.Effect<ChatGPTSession | undefined, E>) =>
   store.update(userId, (current) => {
-    const { chatgpt, ...keys } = Option.getOrElse(current, (): HarnessKeys => ({}));
-    return Effect.map(change(chatgpt), (session) => ({ value: session ? { ...keys, chatgpt: session } : keys }));
+    const { chatgpt, useOpenAIKey, ...keys } = Option.getOrElse(current, (): HarnessKeys => ({}));
+    return Effect.map(change(chatgpt), (session) => ({
+      value: session ? { ...keys, chatgpt: session, ...(useOpenAIKey && session.id === chatgpt?.id ? { useOpenAIKey } : {}) } : keys,
+    }));
+  });
+
+export function activeChatGPT(keys: HarnessKeys) {
+  return keys.useOpenAIKey && keys.openai ? undefined : keys.chatgpt;
+}
+
+export const selectOpenAISource = (userId: string, source: "key" | "chatgpt") =>
+  store.update(userId, (current) => {
+    const keys = Option.getOrUndefined(current);
+    if (!keys?.chatgpt || (source === "key" && !keys.openai)) {
+      return Effect.fail(new ApiError({ status: 409, code: "SOURCE_MISSING", message: "Connect this option before using it." }));
+    }
+    const { useOpenAIKey: _previous, ...rest } = keys;
+    return Effect.succeed({ value: source === "key"
+      ? { ...rest, useOpenAIKey: true }
+      : { ...rest, chatgpt: { ...keys.chatgpt, limitReached: false } } });
   });
 
 const KEY_PREFIXES: Record<AgentProvider, string> = { anthropic: "sk-ant-", openai: "sk-" };
@@ -58,8 +78,8 @@ export const saveHarnessKey = Effect.fnUntraced(function* (userId: string, provi
 
 export const removeHarnessKey = (userId: string, provider: AgentProvider) =>
   store.update(userId, (current) => {
-    const { [provider]: _removed, ...rest } = Option.getOrElse(current, (): HarnessKeys => ({}));
-    return Effect.succeed({ value: rest });
+    const { [provider]: _removed, useOpenAIKey, ...rest } = Option.getOrElse(current, (): HarnessKeys => ({}));
+    return Effect.succeed({ value: useOpenAIKey && provider !== "openai" ? { ...rest, useOpenAIKey } : rest });
   });
 
 export function providersWithKeys(keys: HarnessKeys): AgentProvider[] {

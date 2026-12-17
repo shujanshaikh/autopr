@@ -15,9 +15,10 @@ import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
+import { CHATGPT_LIMIT_MESSAGE } from "#/lib/chatgpt-usage";
 import { chatGPTModels } from "#/lib/chatgpt-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -159,7 +160,10 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         : "Connect a model provider in Settings → Models before sending a prompt.",
     });
   }
-  const plan = provider === "openai" ? keys.chatgpt : undefined;
+  const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
+  if (plan?.limitReached) {
+    return yield* new ApiError({ status: 429, code: "CHATGPT_LIMIT", message: CHATGPT_LIMIT_MESSAGE });
+  }
   const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {}, auth.user.id, plan?.id);
 
   const parentThreadId = thread.parentThreadId;

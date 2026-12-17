@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 
+import { streamText } from "ai";
 import { Effect, Redacted } from "effect";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { userModel } from "./agent-model-server";
 import { chatGPTAccessToken, chatGPTModels, disconnectChatGPT, finishChatGPT, startChatGPT } from "./chatgpt-server";
-import { harnessKeyHints, readHarnessKeys, saveHarnessKey } from "./harness-keys-server";
+import { activeChatGPT, harnessKeyHints, readHarnessKeys, removeHarnessKey, saveHarnessKey, selectOpenAISource } from "./harness-keys-server";
 import type { WorkOSAuth } from "./workos-session";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 
@@ -87,6 +89,47 @@ describe("ChatGPT plan authorization", () => {
       expect(grants.at(-1)?.get("token")).toBe("refresh");
       yield* Effect.flip(chatGPTAccessToken("owner", id));
       expect(yield* readHarnessKeys("owner")).toEqual({ openai: "sk-saved-1234" });
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
+  it("keeps a saved key and the plan independent when changing the billing source", async () => {
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* finishChatGPT(auth, (yield* start).params);
+      yield* Effect.flip(selectOpenAISource("owner", "key"));
+      yield* saveHarnessKey("owner", "openai", "sk-new-1234");
+      const plan = activeChatGPT(yield* readHarnessKeys("owner"));
+      expect(plan).toBeDefined();
+      yield* selectOpenAISource("owner", "key");
+      yield* saveHarnessKey("owner", "openai", "sk-replaced-4321");
+      expect(activeChatGPT(yield* readHarnessKeys("owner"))).toBeUndefined();
+      expect(yield* chatGPTAccessToken("owner", plan!.id)).toBe("access");
+      yield* removeHarnessKey("owner", "openai");
+      expect(activeChatGPT(yield* readHarnessKeys("owner"))).toEqual(plan);
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
+  it.each(["HTTP", "stream"])("pauses on a %s plan limit until the user resumes, even with a saved key", async (kind) => {
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* finishChatGPT(auth, (yield* start).params);
+      yield* saveHarnessKey("owner", "openai", "sk-saved-1234");
+      const id = (yield* readHarnessKeys("owner")).chatgpt!.id;
+      const { model } = yield* userModel("owner", { provider: "openai", model: "gpt-test", chatGPTSessionId: id });
+      const error = { code: "subscription_sharing_usage_limit_exceeded", message: "Usage limit reached", param: null };
+      const frame = { type: "error", sequence_number: 1, ...error };
+      const limit = vi.fn(async () => kind === "HTTP"
+        ? Response.json({ error: { type: "usage_limit_error", ...error } }, { status: 429 })
+        : new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } }));
+      vi.stubGlobal("fetch", limit);
+      const onError = vi.fn();
+      yield* Effect.promise(() => streamText({ model, prompt: "test", onError }).consumeStream());
+      expect(limit).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+        error: expect.objectContaining({ message: expect.stringContaining("ChatGPT usage limit") }),
+      }));
+      expect(activeChatGPT(yield* readHarnessKeys("owner"))?.limitReached).toBe(true);
+      yield* Effect.flip(chatGPTAccessToken("owner", id));
+      yield* selectOpenAISource("owner", "chatgpt");
+      expect(yield* chatGPTAccessToken("owner", id)).toBe("access");
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 

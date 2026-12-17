@@ -86,6 +86,7 @@ import {
   type ThreadDiffDeepLink,
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
+import { CHATGPT_LIMIT_MESSAGE, CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
 import { displayAgentError } from "#/lib/agent-run-issue";
 import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
 import { useLatestRef } from "#/lib/use-latest-ref";
@@ -308,6 +309,9 @@ function AgentRunIssuePanel({ issue }: { issue: { message: string } | undefined 
   return (
     <div className="mb-4 min-w-0 max-w-full border border-destructive/35 bg-destructive/5 px-3.5 py-3 text-sm text-muted-foreground">
       <p className="break-words [overflow-wrap:anywhere]">{message}</p>
+      {message.includes(CHATGPT_LIMIT_MESSAGE) ? (
+        <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer" className="text-foreground underline">Manage usage</a>
+      ) : null}
     </div>
   );
 }
