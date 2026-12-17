@@ -1,7 +1,13 @@
+import { isPromptAttachment } from "@autopr/shared/prompt-file-part";
 import { cn } from "@autopr/ui/lib/utils";
 import { GitBranch, GitCompareArrows, MessageSquare } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import {
+  Message,
+  MessageContent,
+  MessageGroup,
+} from "#/components/ai-elements/message-primitives";
 import {
   PromptInput,
   PromptInputBody,
@@ -10,9 +16,14 @@ import {
   PromptInputTextarea,
 } from "#/components/ai-elements/prompt-input";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
-import { ThreadMessages } from "#/components/thread/thread-messages";
+import {
+  AwaitingAgentIndicator,
+  type PromptAttachmentPreview,
+  USER_MESSAGE_BUBBLE_CLASS,
+  UserMessageCopyButton,
+  UserPromptAttachments,
+} from "#/components/thread/thread-message-primitives";
 
-const NO_MESSAGES: never[] = [];
 const ignore = () => undefined;
 
 export function ThreadHeaderTitle({ title, subtitle, icon }: { title: string; subtitle?: string; icon?: ReactNode }) {
@@ -100,7 +111,15 @@ export function ThreadViewTabs({
 const threadViewTabClassName =
   "relative inline-flex min-w-0 items-center justify-center gap-1.5 rounded-[8px] text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-60";
 
-export function ThreadStartPreview({ prompt, header }: { prompt?: string; header?: string }) {
+export function ThreadStartPreview({
+  prompt,
+  attachments,
+  header,
+}: {
+  prompt?: string;
+  attachments?: readonly PromptAttachmentPreview[];
+  header?: string;
+}) {
   const [startedAt] = useState(() => Date.now());
   const dockRef = useRef<HTMLDivElement>(null);
 
@@ -116,6 +135,12 @@ export function ThreadStartPreview({ prompt, header }: { prompt?: string; header
     return () => observer.disconnect();
   }, []);
 
+  const promptAttachments = attachments?.filter((item) => isPromptAttachment(item.mediaType)) ?? [];
+  const otherAttachments = attachments?.filter((item) => !isPromptAttachment(item.mediaType)) ?? [];
+  const trimmedPrompt = prompt?.trim() ?? "";
+  const hasPrompt = Boolean(prompt || promptAttachments.length > 0 || otherAttachments.length > 0);
+  const paragraphs = prompt ? prompt.split(/\n{2,}/) : [];
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {header ? (
@@ -128,27 +153,68 @@ export function ThreadStartPreview({ prompt, header }: { prompt?: string; header
       {header ? <ThreadViewTabs changesOpen={false} disabled onChangesOpenChange={ignore} /> : null}
       <section aria-busy="true" className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden [--chat-gutter:0.75rem] sm:[--chat-gutter:2rem]">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          <ThreadMessages
-            messages={NO_MESSAGES}
-            ready={false}
-            initialPrompt={prompt}
-            awaitingAgentResponse={Boolean(prompt)}
-            emptyState={prompt ? undefined : <></>}
-            activeRunStartedAt={startedAt}
-            onSubmitMessage={ignore}
-            diffEntries={NO_MESSAGES}
-            workspaceChangedFiles={NO_MESSAGES}
-            onSelectChangedFile={ignore}
-          />
+          <div className="minimal-scrollbar relative flex h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden">
+            <div
+              data-slot="conversation-viewport"
+              className="h-full w-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+            >
+              <div className="relative flex min-h-full w-full min-w-0 max-w-full flex-col gap-0 px-(--chat-gutter) pb-[var(--composer-dock-height,10.5rem)]">
+                {hasPrompt ? (
+                  <>
+                    <div aria-hidden="true" className="h-16 shrink-0" />
+                    <div data-message-id="thread-start-prompt" className="w-full min-w-0 max-w-full">
+                      <MessageGroup className="gap-0">
+                        <Message
+                          from="user"
+                          className="mx-auto w-full min-w-0 max-w-4xl px-4 py-2.5 animate-none!"
+                        >
+                          <MessageContent className="gap-1.5 overflow-visible group/user-message relative">
+                            <UserPromptAttachments attachments={promptAttachments} />
+                            {prompt || otherAttachments.length > 0 ? (
+                              <div className={cn("min-w-0 max-w-full", USER_MESSAGE_BUBBLE_CLASS)}>
+                                {prompt ? (
+                                  <div className="w-full min-w-0 text-[14px] leading-[1.7] text-foreground/85 [&>*+*]:mt-5.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+                                    {paragraphs.map((paragraph, index) => (
+                                      <p key={index} className="my-0 whitespace-pre-wrap text-[14px] leading-[1.7]">
+                                        {paragraph}
+                                      </p>
+                                    ))}
+                                  </div>
+                                ) : null}
+                                {otherAttachments.map((file, index) => (
+                                  <a
+                                    key={file.id ?? `${file.url}-${index}`}
+                                    className="w-fit max-w-full truncate border border-border bg-muted px-2.5 py-1.5 font-mono text-xs text-muted-foreground hover:text-foreground"
+                                    href={file.url}
+                                    rel="noreferrer"
+                                    target="_blank"
+                                  >
+                                    {file.filename ?? file.mediaType}
+                                  </a>
+                                ))}
+                              </div>
+                            ) : null}
+                            <UserMessageCopyButton text={trimmedPrompt} />
+                          </MessageContent>
+                        </Message>
+                      </MessageGroup>
+                    </div>
+                    <AwaitingAgentIndicator startedAt={startedAt} />
+                  </>
+                ) : null}
+                <div className="h-8 shrink-0" />
+              </div>
+            </div>
+          </div>
         </div>
-        <div ref={dockRef} inert={!prompt} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div ref={dockRef} inert={!hasPrompt} className="autopr-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 px-(--chat-gutter) pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-10 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto w-full min-w-0 max-w-4xl">
             <PromptInputProvider>
               <PromptInput className="autopr-chat-composer relative z-10 min-w-0 max-w-full" onSubmit={ignore}>
                 <PromptInputBody className="flex w-full min-w-0 items-end">
                   <div className="relative min-w-0 flex-1">
                     <PromptInputTextarea
-                      disabled={Boolean(prompt)}
+                      disabled={hasPrompt}
                       placeholder="Ask anything, or describe the next change"
                       rows={1}
                       aria-label="Follow-up prompt"
@@ -157,7 +223,7 @@ export function ThreadStartPreview({ prompt, header }: { prompt?: string; header
                   </div>
                   <div className="flex shrink-0 items-center gap-1 py-1.5 pr-1.5">
                     <span aria-hidden="true" className="size-8" />
-                    <PromptInputSubmit className="size-8 shrink-0 rounded-lg" status={prompt ? "submitted" : "ready"} disabled={Boolean(prompt)} />
+                    <PromptInputSubmit className="size-8 shrink-0 rounded-lg" status={hasPrompt ? "submitted" : "ready"} disabled={hasPrompt} />
                   </div>
                 </PromptInputBody>
               </PromptInput>
