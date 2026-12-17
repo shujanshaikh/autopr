@@ -16,7 +16,7 @@ import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 const issuer = "https://auth.openai.com";
 const clientId = "oaiapp_test";
 const redirectUri = "https://app.test/api/harness/chatgpt";
-const auth = { user: { id: "owner" }, sessionId: "session", accessToken: Redacted.make("workos") } as WorkOSAuth;
+const auth = { user: { id: "owner", email: "owner@example.com", emailVerified: true }, sessionId: "session", accessToken: Redacted.make("workos") } as WorkOSAuth;
 const key = await generateKeyPair("RS256");
 const publicKey = await exportJWK(key.publicKey);
 const grants: URLSearchParams[] = [];
@@ -59,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -78,6 +79,7 @@ describe("ChatGPT plan authorization", () => {
       yield* saveHarnessKey("owner", "openai", "sk-saved-1234");
       const { params, challenge } = yield* start;
       yield* Effect.flip(finishChatGPT({ ...auth, sessionId: "other" }, params));
+      yield* Effect.flip(finishChatGPT(auth, new URLSearchParams({ code: "other", state: "other" })));
       yield* finishChatGPT(auth, params);
       yield* Effect.flip(finishChatGPT(auth, params));
       expect(grants).toHaveLength(1);
@@ -153,6 +155,37 @@ describe("ChatGPT plan authorization", () => {
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
+  it("rejects discovery metadata that would send the grant outside OpenAI", async () => {
+    const discovery = vi.fn(async () => Response.json({
+      issuer, authorization_endpoint: issuer + "/authorize", jwks_uri: issuer + "/keys", token_endpoint: issuer + ".example.org/token",
+    }));
+    vi.stubGlobal("fetch", discovery);
+    await Effect.runPromise(Effect.flip(startChatGPT(auth)).pipe(Effect.provide(fakeWorkOSLayer)));
+    expect(discovery).toHaveBeenCalledOnce();
+  });
+
+  it("keeps credentials after transient errors and clears a rejected grant without switching to the saved key", async () => {
+    lifetime = 20;
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* saveHarnessKey("owner", "openai", "sk-saved-1234");
+      yield* finishChatGPT(auth, (yield* start).params);
+      const id = (yield* readHarnessKeys("owner")).chatgpt!.id;
+      const fallback = globalThis.fetch;
+      const refresh = vi.fn()
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "invalid_grant" } }, { status: 400 }));
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) => url.endsWith("/token") ? refresh() : fallback(url, init));
+      yield* Effect.flip(chatGPTSession("owner", id));
+      expect((yield* readHarnessKeys("owner")).chatgpt?.refreshToken).toBe("refresh");
+      yield* Effect.flip(chatGPTSession("owner", id));
+      yield* Effect.flip(chatGPTSession("owner", id));
+      expect(refresh).toHaveBeenCalledTimes(2);
+      const keys = yield* readHarnessKeys("owner");
+      expect(keys.openai).toBe("sk-saved-1234");
+      expect(activeChatGPT(keys)).toMatchObject({ id, accessToken: "", refreshToken: "" });
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
   it("rotates an expiring token once across concurrent workers", async () => {
     lifetime = 20;
     await Effect.runPromise(Effect.gen(function* () {
@@ -168,9 +201,11 @@ describe("ChatGPT plan authorization", () => {
 
 describe("ChatGPT device login", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     vi.stubEnv("CHATGPT_CLIENT_ID", undefined);
     vi.stubEnv("CHATGPT_REDIRECT_URI", undefined);
     vi.stubEnv("CHATGPT_DEVICE_LOGIN", undefined);
+    vi.stubEnv("CHATGPT_CLIENT_SECRET", undefined);
     const fallback = globalThis.fetch;
     let polls = 0;
     vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
@@ -195,7 +230,7 @@ describe("ChatGPT device login", () => {
         expect(Object.fromEntries(init.body)).toMatchObject({
           code: "code", code_verifier: "verifier", client_id: DEFAULT_CLIENT_ID, redirect_uri: issuer + "/deviceauth/callback",
         });
-        const idToken = await new SignJWT({ [AUTH_CLAIM]: { chatgpt_account_id: "account" } })
+        const idToken = await new SignJWT({ email: "Owner@example.com", email_verified: true, [AUTH_CLAIM]: { chatgpt_account_id: "account" } })
           .setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer(issuer).setSubject("user")
           .setAudience(DEFAULT_CLIENT_ID).setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
         return Response.json({ access_token: "device-access", refresh_token: "device-refresh", expires_in: 30, id_token: idToken });
@@ -223,8 +258,12 @@ describe("ChatGPT device login", () => {
       expect(challenge).toEqual({ id: expect.any(String), userCode: "TEST-CODE", verificationUrl: issuer + "/codex/device", interval: 5, expiresAt: expect.any(Number) });
       const poll = { action: "poll", id: challenge.id } as const;
       yield* Effect.flip(deviceSignIn({ ...auth, sessionId: "another" }, poll));
+      yield* Effect.flip(deviceSignIn(auth, { action: "start" }));
+      expect(yield* deviceSignIn(auth, poll)).toEqual({ connected: false });
+      vi.advanceTimersByTime(5000);
       expect(yield* deviceSignIn(auth, poll)).toEqual({ connected: false });
       expect(yield* readHarnessKeys("owner")).toEqual({});
+      vi.advanceTimersByTime(5000);
       expect(yield* deviceSignIn(auth, poll)).toEqual({ connected: true });
       yield* Effect.flip(deviceSignIn(auth, poll));
       const plan = (yield* readHarnessKeys("owner")).chatgpt!;
@@ -237,11 +276,27 @@ describe("ChatGPT device login", () => {
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
+  it("rejects and revokes approval from another email without linking the subscription", async () => {
+    const other = { ...auth, user: { ...auth.user, email: "other@example.com" } };
+    await Effect.runPromise(Effect.gen(function* () {
+      const challenge = yield* deviceSignIn(other, { action: "start" });
+      if (!challenge.id) throw new Error("Missing challenge");
+      const poll = { action: "poll", id: challenge.id } as const;
+      vi.advanceTimersByTime(5000);
+      yield* deviceSignIn(other, poll);
+      vi.advanceTimersByTime(5000);
+      expect(yield* Effect.flip(deviceSignIn(other, poll))).toMatchObject({ code: "ACCOUNT_MISMATCH" });
+      expect(grants.at(-1)?.get("token")).toBe("device-refresh");
+      expect(yield* readHarnessKeys("owner")).toEqual({});
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
   it("invalidates cancelled codes and respects the deployment opt-out", async () => {
     await Effect.runPromise(Effect.gen(function* () {
       const challenge = yield* deviceSignIn(auth, { action: "start" });
       if (!challenge.id) throw new Error("Missing challenge");
       yield* deviceSignIn(auth, { action: "cancel", id: challenge.id });
+      vi.advanceTimersByTime(10_000);
       yield* Effect.flip(deviceSignIn(auth, { action: "poll", id: challenge.id }));
       vi.stubEnv("CHATGPT_DEVICE_LOGIN", "false");
       yield* Effect.flip(deviceSignIn(auth, { action: "start" }));

@@ -104,7 +104,11 @@ const planModel = Effect.fnUntraced(function* (userId: string, session: ChatGPTS
       config: codexConfig(120_000),
       getAuth: async () => ({ accountId: codexAccountId, accessToken: await accessToken() }),
     }),
-  } : { baseURL: CHATGPT_RESOURCE, apiKey: accessToken });
+  } : {
+    baseURL: CHATGPT_RESOURCE,
+    apiKey: accessToken,
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+  });
   const namespace = { name: "autopr", description: "Autopr coding tools" };
   const model = wrapLanguageModel({
     model: provider.responses(selection.model),

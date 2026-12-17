@@ -22,7 +22,6 @@ const retryConflicts = { times: VAULT_CONFLICT_ATTEMPTS - 1, while: isConflict }
 const Envelope = Schema.fromJsonString(Schema.Struct({
   value: Schema.optionalKey(Schema.Unknown),
   expiresAt: Schema.optionalKey(Schema.Number),
-  consumedAt: Schema.optionalKey(Schema.Number),
 }));
 const decodeEnvelope = Schema.decodeUnknownEffect(Envelope);
 const encodeEnvelope = Schema.encodeEffect(Envelope);
@@ -50,15 +49,14 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
   const isLive = (envelope: { readonly expiresAt?: number | undefined }, now: number) =>
     envelope.expiresAt === undefined || envelope.expiresAt > now;
 
-  const encode = (envelope: { value?: A; expiresAt?: number; consumedAt?: number }) =>
+  const encode = (envelope: { value?: A; expiresAt?: number }) =>
     Effect.gen(function* () {
       const value = envelope.value === undefined ? undefined : yield* encodeValue(envelope.value);
       return yield* encodeEnvelope({
         ...(value !== undefined && { value }),
         ...(envelope.expiresAt !== undefined && { expiresAt: envelope.expiresAt }),
-        ...(envelope.consumedAt !== undefined && { consumedAt: envelope.consumedAt }),
       });
-    }).pipe(Effect.orDie);
+    }).pipe(Effect.mapError(() => new WorkOSError({ message: "Could not encode Vault data." })));
 
   const get = Effect.fnUntraced(function* (key: string) {
     const name = vaultObjectName(scope, key);
@@ -104,41 +102,22 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
 
   const set = (key: string, value: A, ttl?: Duration.Input) => Effect.asVoid(update(key, () => Effect.succeed({ value, ttl })));
 
-  const removeIf = Effect.fnUntraced(function* (key: string, matches: (value: A) => boolean) {
+  const take = Effect.fnUntraced(function* (key: string, matches: (value: A) => boolean = () => true) {
     const attempt = Effect.gen(function* () {
       const object = yield* readObject(vaultObjectName(scope, key));
-      if (Option.isNone(object)) return false;
-      const envelope = yield* readEnvelope(object.value);
-      const value = Option.flatMap(envelope, (stored) => stored.value);
-      if (Option.isNone(value) || !matches(value.value)) return false;
-      yield* WorkOSClient.use((client) => client.vault((vault) =>
-        vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
-      return true;
-    }).pipe(Effect.catchIf(isMissing, () => Effect.succeed(false)));
-    return yield* Effect.retry(attempt, retryConflicts);
-  });
-
-  const take = Effect.fnUntraced(function* (key: string) {
-    const name = vaultObjectName(scope, key);
-    const deleteQuietly = (id: string) =>
-      WorkOSClient.use((client) => client.vault((vault) => vault.deleteObject({ id }))).pipe(Effect.ignore);
-    const attempt = Effect.gen(function* () {
-      const object = yield* readObject(name);
       if (Option.isNone(object)) return Option.none<A>();
       const envelope = yield* readEnvelope(object.value);
-      const now = yield* Clock.currentTimeMillis;
-      if (Option.isNone(envelope) || Option.isNone(envelope.value.value) || !isLive(envelope.value, now)) {
-        yield* deleteQuietly(object.value.id);
-        return Option.none<A>();
-      }
-      const tombstone = yield* encode({ consumedAt: now });
+      if (Option.isNone(envelope)) return Option.none<A>();
+      const value = isLive(envelope.value, yield* Clock.currentTimeMillis) ? envelope.value.value : Option.none<A>();
+      if (Option.isSome(value) && !matches(value.value)) return Option.none<A>();
       yield* WorkOSClient.use((client) => client.vault((vault) =>
-        vault.updateObject({ id: object.value.id, value: tombstone, versionCheck: object.value.metadata?.versionId })));
-      yield* deleteQuietly(object.value.id);
-      return envelope.value.value;
+        vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
+      return value;
     }).pipe(Effect.catchIf(isMissing, () => Effect.succeedNone));
     return yield* Effect.retry(attempt, retryConflicts);
   });
+
+  const removeIf = (key: string, matches: (value: A) => boolean) => Effect.map(take(key, matches), Option.isSome);
 
   return { get, set, update, removeIf, take };
 }

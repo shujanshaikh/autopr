@@ -221,10 +221,17 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/v1`;
+  const request = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== new URL(baseUrl).origin) throw new Error("Expected the local provider server");
+    return request(input, init);
+  });
   vi.stubEnv("ANTHROPIC_BASE_URL", baseUrl);
   vi.stubEnv("OPENAI_BASE_URL", baseUrl);
 });
 afterAll(() => {
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   server.close();
 });
@@ -352,6 +359,7 @@ describe("a turn against each provider's API", () => {
       vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
       vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
       vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+        expect(init.redirect).toBe("error");
         if (mode === "device") {
           const target = new URL(url);
           expect(target.origin + target.pathname).toBe("https://chatgpt.com/backend-api/codex/responses");
@@ -377,7 +385,7 @@ describe("a turn against each provider's API", () => {
         expect(JSON.stringify(seen[1]!.body.input)).toContain("plan-run");
         expect(JSON.stringify([run.sent, run.convexCalls])).not.toContain("plan-token");
       } finally {
-        vi.unstubAllGlobals();
+        vi.stubGlobal("fetch", request);
       }
     }), 60_000);
   }

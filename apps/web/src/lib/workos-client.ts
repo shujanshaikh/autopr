@@ -56,7 +56,9 @@ export class WorkOSClient extends Context.Service<WorkOSClient, {
         onSome: Effect.succeed,
       }),
       use,
-      vault: (f) => use((client) => f(client.vault as unknown as WorkOSVault)),
+      vault: (f) => use((client) => f(client.vault as unknown as WorkOSVault)).pipe(
+        Effect.mapError(({ status }) => new WorkOSError({ message: "Vault request failed.", status })),
+      ),
     });
   };
 
