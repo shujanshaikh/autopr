@@ -34,7 +34,8 @@ export class ChatGPTError extends Schema.TaggedError<ChatGPTError>()("ChatGPTErr
   invalidRefresh: Schema.optionalKey(Schema.Boolean),
 }) {}
 
-const reconnect = () => new ChatGPTError({ message: "Reconnect ChatGPT in Settings → Models to use your plan." });
+const reconnectMessage = "Reconnect ChatGPT in Settings → Models to use your plan.";
+const reconnect = () => new ChatGPTError({ message: reconnectMessage });
 
 export function chatGPTClient() {
   const clientId = process.env.CHATGPT_CLIENT_ID?.trim();
@@ -123,7 +124,7 @@ const invalidRefresh = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.S
 
 function refreshError(body?: string) {
   return body && Option.isSome(invalidRefresh(body))
-    ? new ChatGPTError({ message: reconnect().message, invalidRefresh: true }) : reconnect();
+    ? new ChatGPTError({ message: reconnectMessage, invalidRefresh: true }) : reconnect();
 }
 
 function exchange(endpoint: string, clientId: string, grant: Record<string, string>) {
@@ -227,17 +228,13 @@ export const chatGPTSession = Effect.fn("chatGPTSession")(function* (userId: str
 }, Effect.retry({ while: (error) => error instanceof RefreshBusy, schedule: Schedule.spaced("500 millis"), times: 35 }));
 
 export const revokeChatGPT = Effect.fnUntraced(function* (clientId: string, refreshToken: string) {
-  return yield* discover.pipe(
-    Effect.flatMap((config) => Effect.tryPromise(async () => {
-      if (!config.revocation_endpoint) return false;
-      const response = await postForm(config.revocation_endpoint, clientId, {
-        token: refreshToken, token_type_hint: "refresh_token",
-      });
-      return response.ok;
-    })),
-    Effect.catch(() => Effect.succeed(false)),
-  );
-});
+  const { revocation_endpoint } = yield* discover;
+  if (!revocation_endpoint) return false;
+  const response = yield* Effect.tryPromise(() => postForm(revocation_endpoint, clientId, {
+    token: refreshToken, token_type_hint: "refresh_token",
+  }));
+  return response.ok;
+}, Effect.catch(() => Effect.succeed(false)));
 
 export const disconnectChatGPT = Effect.fn("disconnectChatGPT")(function* (userId: string) {
   const current = (yield* readHarnessKeys(userId)).chatgpt;

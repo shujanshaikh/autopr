@@ -49,7 +49,7 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
     yield* challenges.set(key, {
       id, deviceAuthId, userCode, interval, expiresAt, nextPollAt: now + interval * 1000, ...(previous ? { previous } : {}),
     }, Duration.millis(expiresAt - now));
-    return { id, userCode, verificationUrl, interval, expiresAt } satisfies DeviceChallenge;
+    return { id, userCode, verificationUrl, interval } satisfies DeviceChallenge;
   }
   if (input.action === "cancel") {
     yield* challenges.removeIf(key, (attempt) => attempt.id === input.id);
@@ -72,16 +72,17 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
   const { refreshToken } = tokens;
   if (!refreshToken) return yield* expired();
   yield* Effect.gen(function* () {
-    if (!tokens.idToken || !tokens.accountId || !tokens.expiresAt) return yield* expired();
+    if (!tokens.idToken || !tokens.expiresAt) return yield* expired();
     const { jwks_uri } = yield* discover;
     const { sub: subject, email, emailVerified } = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
-    if (deriveAccountId(tokens.idToken) !== tokens.accountId) return yield* expired();
+    const codexAccountId = deriveAccountId(tokens.idToken);
+    if (!codexAccountId) return yield* expired();
     if (!(yield* challenges.removeIf(key, (entry) => entry.id === attempt.id))) return yield* expired();
     if (emailVerified !== true || typeof email !== "string" || email.trim().toLowerCase() !== auth.user.email.trim().toLowerCase()) {
       return yield* new ApiError({ status: 403, code: "ACCOUNT_MISMATCH", message: "Use the same verified email for ChatGPT and Autopr." });
     }
     const session = {
-      id: crypto.randomUUID(), subject, clientId: config.clientId, codexAccountId: tokens.accountId,
+      id: crypto.randomUUID(), subject, clientId: config.clientId, codexAccountId,
       accessToken: tokens.accessToken, refreshToken, expiresAt: tokens.expiresAt,
     };
     yield* updateChatGPT(auth.user.id, (current) => {
@@ -95,16 +96,13 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
   return { connected: true };
 });
 
-const Window = Schema.NullOr(Schema.Struct({
+const Window = Schema.optionalKey(Schema.NullOr(Schema.Struct({
   used_percent: Schema.Finite,
   limit_window_seconds: Schema.Finite,
   reset_at: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
-}));
+})));
 const Usage = Schema.Struct({
-  rate_limit: Schema.Struct({
-    primary_window: Schema.optionalKey(Window),
-    secondary_window: Schema.optionalKey(Window),
-  }),
+  rate_limit: Schema.Struct({ primary_window: Window, secondary_window: Window }),
 });
 
 export const codexUsage = Effect.fn("codexUsage")(function* (userId: string) {
@@ -122,15 +120,12 @@ export const codexUsage = Effect.fn("codexUsage")(function* (userId: string) {
   });
   const { primary_window, secondary_window } = response.rate_limit;
   const windows: PlanWindow[] = [];
-  for (const window of [primary_window, secondary_window]) {
-    if (!window) continue;
-    const seconds = window.limit_window_seconds;
-    if (seconds !== 18000 && seconds !== 604800) continue;
-    windows.push({
-      label: seconds === 18000 ? "5h" : "7d",
-      remaining: Math.max(0, Math.min(100, 100 - window.used_percent)),
+  for (const [label, seconds] of [["5h", 18000], ["7d", 604800]] as const) {
+    const window = [primary_window, secondary_window].find((entry) => entry?.limit_window_seconds === seconds);
+    if (window) windows.push({
+      label, remaining: Math.max(0, Math.min(100, 100 - window.used_percent)),
       resetAt: window.reset_at ? window.reset_at * 1000 : null,
     });
   }
-  return windows.sort((a, b) => a.label.localeCompare(b.label));
+  return windows;
 });

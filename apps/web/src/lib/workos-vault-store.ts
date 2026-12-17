@@ -1,7 +1,7 @@
 import { Clock, Duration, Effect, Option, Schema } from "effect";
 import { Base64Url } from "effect/encoding";
 
-import { WorkOSClient, WorkOSError, type WorkOSVaultObject } from "#/lib/workos-client";
+import { WorkOSClient, WorkOSError } from "#/lib/workos-client";
 
 const VAULT_CONFLICT_ATTEMPTS = 4;
 
@@ -17,61 +17,35 @@ export interface VaultUpdate<A> {
 const isStatus = (status: number) => (error: WorkOSError) => error.status === status;
 const isMissing = isStatus(404);
 const isConflict = isStatus(409);
-const retryConflicts = { times: VAULT_CONFLICT_ATTEMPTS - 1, while: isConflict } as const;
 
-const Envelope = Schema.fromJsonString(Schema.Struct({
-  value: Schema.optionalKey(Schema.Unknown),
-  expiresAt: Schema.optionalKey(Schema.Number),
-}));
-const decodeEnvelope = Schema.decodeUnknownEffect(Envelope);
-const encodeEnvelope = Schema.encodeEffect(Envelope);
-
-export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: string, schema: S) {
-  type A = S["Type"];
-  const decodeValue = Schema.decodeUnknownEffect(schema);
-  const encodeValue = Schema.encodeEffect(schema);
+export function vaultStore<A, I>(scope: string, schema: Schema.Codec<A, I>) {
+  const Envelope = Schema.fromJsonString(Schema.Struct({ value: schema, expiresAt: Schema.optionalKey(Schema.Number) }));
+  const decode = Schema.decodeUnknownOption(Envelope);
+  const encode = Schema.encodeEffect(Envelope);
   const purpose = { app: "autopr", purpose: "login-with-chatgpt", scope };
 
   const readObject = (name: string) =>
     WorkOSClient.use((client) => client.vault((vault) => vault.readObjectByName(name))).pipe(
-      Effect.map(Option.some<WorkOSVaultObject>),
-      Effect.catchIf(isMissing, () => Effect.succeedNone),
+      Effect.map(({ id, metadata, value }) => ({
+        id, versionCheck: metadata.versionId ?? undefined, stored: Option.getOrUndefined(decode(value)),
+      })),
+      Effect.catchIf(isMissing, () => Effect.succeed(undefined)),
     );
 
-  const readEnvelope = (object: WorkOSVaultObject) =>
-    Effect.gen(function* () {
-      if (!object.value) return Option.none();
-      const envelope = yield* decodeEnvelope(object.value);
-      const value = envelope.value === undefined ? undefined : yield* decodeValue(envelope.value);
-      return Option.some({ value: Option.fromUndefinedOr(value), expiresAt: envelope.expiresAt });
-    }).pipe(Effect.catchTag("SchemaError", () => Effect.succeedNone));
+  const isLive = (stored: typeof Envelope.Type, now: number) => stored.expiresAt === undefined || stored.expiresAt > now;
 
-  const isLive = (envelope: { readonly expiresAt?: number | undefined }, now: number) =>
-    envelope.expiresAt === undefined || envelope.expiresAt > now;
-
-  const encode = (envelope: { value?: A; expiresAt?: number }) =>
-    Effect.gen(function* () {
-      const value = envelope.value === undefined ? undefined : yield* encodeValue(envelope.value);
-      return yield* encodeEnvelope({
-        ...(value !== undefined && { value }),
-        ...(envelope.expiresAt !== undefined && { expiresAt: envelope.expiresAt }),
-      });
-    }).pipe(Effect.mapError(() => new WorkOSError({ message: "Could not encode Vault data." })));
-
-  const get = Effect.fnUntraced(function* (key: string) {
-    const name = vaultObjectName(scope, key);
-    const attempt = Effect.gen(function* () {
-      const object = yield* readObject(name);
-      if (Option.isNone(object)) return Option.none<A>();
-      const envelope = yield* readEnvelope(object.value);
-      if (Option.isNone(envelope)) return Option.none<A>();
-      if (isLive(envelope.value, yield* Clock.currentTimeMillis)) return envelope.value.value;
-      yield* WorkOSClient.use((client) => client.vault((vault) =>
-        vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
-      return Option.none<A>();
-    }).pipe(Effect.catchIf(isMissing, () => Effect.succeedNone));
-    return yield* Effect.retry(attempt, retryConflicts);
-  });
+  const read = Effect.fnUntraced(function* (key: string, takeIf?: (value: A) => boolean) {
+    const object = yield* readObject(vaultObjectName(scope, key));
+    if (!object?.stored) return Option.none<A>();
+    const { id, versionCheck, stored } = object;
+    const live = isLive(stored, yield* Clock.currentTimeMillis);
+    if (live) {
+      if (!takeIf) return Option.some(stored.value);
+      if (!takeIf(stored.value)) return Option.none<A>();
+    }
+    yield* WorkOSClient.use((client) => client.vault((vault) => vault.deleteObject({ id, versionCheck })));
+    return live ? Option.some(stored.value) : Option.none<A>();
+  }, Effect.catchIf(isMissing, () => Effect.succeedNone), Effect.retry({ times: VAULT_CONFLICT_ATTEMPTS - 1, while: isConflict }));
 
   const update = Effect.fnUntraced(function* <E, R>(
     key: string,
@@ -81,17 +55,16 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
     const attempt = Effect.gen(function* () {
       const existing = yield* readObject(name);
       const now = yield* Clock.currentTimeMillis;
-      const envelope = Option.isSome(existing) ? yield* readEnvelope(existing.value) : Option.none();
-      const current = Option.flatMap(envelope, (stored) => isLive(stored, now) ? stored.value : Option.none<A>());
+      const current = existing?.stored && isLive(existing.stored, now) ? Option.some(existing.stored.value) : Option.none<A>();
       const next = yield* f(current);
       const value = yield* encode({
         value: next.value,
         ...(next.ttl !== undefined && { expiresAt: now + Duration.toMillis(Duration.fromInputUnsafe(next.ttl)) }),
-      });
-      yield* WorkOSClient.use((client) => client.vault((vault) =>
-        Option.isSome(existing)
-          ? vault.updateObject({ id: existing.value.id, value, versionCheck: existing.value.metadata?.versionId })
-          : vault.createObject({ name, value, context: purpose })));
+      }).pipe(Effect.mapError(() => new WorkOSError({ message: "Could not encode Vault data." })));
+      yield* WorkOSClient.use((client) => client.vault(async (vault) => {
+        if (existing) await vault.updateObject({ id: existing.id, value, versionCheck: existing.versionCheck });
+        else await vault.createObject({ name, value, context: purpose });
+      }));
       return next.value;
     });
     return yield* Effect.retry(attempt, {
@@ -102,22 +75,9 @@ export function vaultStore<S extends Schema.Codec<unknown, unknown>>(scope: stri
 
   const set = (key: string, value: A, ttl?: Duration.Input) => Effect.asVoid(update(key, () => Effect.succeed({ value, ttl })));
 
-  const take = Effect.fnUntraced(function* (key: string, matches: (value: A) => boolean = () => true) {
-    const attempt = Effect.gen(function* () {
-      const object = yield* readObject(vaultObjectName(scope, key));
-      if (Option.isNone(object)) return Option.none<A>();
-      const envelope = yield* readEnvelope(object.value);
-      if (Option.isNone(envelope)) return Option.none<A>();
-      const value = isLive(envelope.value, yield* Clock.currentTimeMillis) ? envelope.value.value : Option.none<A>();
-      if (Option.isSome(value) && !matches(value.value)) return Option.none<A>();
-      yield* WorkOSClient.use((client) => client.vault((vault) =>
-        vault.deleteObject({ id: object.value.id, versionCheck: object.value.metadata?.versionId })));
-      return value;
-    }).pipe(Effect.catchIf(isMissing, () => Effect.succeedNone));
-    return yield* Effect.retry(attempt, retryConflicts);
-  });
-
-  const removeIf = (key: string, matches: (value: A) => boolean) => Effect.map(take(key, matches), Option.isSome);
+  const get = (key: string) => read(key);
+  const take = (key: string, matches: (value: A) => boolean = () => true) => read(key, matches);
+  const removeIf = (key: string, matches: (value: A) => boolean) => Effect.map(read(key, matches), Option.isSome);
 
   return { get, set, update, removeIf, take };
 }

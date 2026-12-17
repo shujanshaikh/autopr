@@ -6,7 +6,6 @@ export type DeviceChallenge = {
   userCode: string;
   verificationUrl: string;
   interval: number;
-  expiresAt: number;
 };
 
 export type PlanWindow = {

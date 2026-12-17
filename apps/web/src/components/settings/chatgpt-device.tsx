@@ -12,7 +12,7 @@ import { HARNESS_STATUS_QUERY_KEY } from "#/lib/model-providers";
 function deviceRequest<T>(action: "start" | "poll" | "cancel", id?: string, signal?: AbortSignal) {
   return fetchJson<T>("/api/harness/chatgpt", {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, id }), ...(signal ? { signal } : {}),
+    body: JSON.stringify({ action, id }), signal,
     errorMessage: "Could not connect to ChatGPT. Try again.",
   });
 }
@@ -25,14 +25,13 @@ export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disa
 
   useEffect(() => {
     if (typeof step === "string") return;
-    const { interval, id, expiresAt } = step;
+    const { interval, id } = step;
     const controller = new AbortController();
     const { signal } = controller;
-    const delay = Math.max(2, interval) * 1000;
+    const delay = interval * 1000;
     let timer = window.setTimeout(poll, delay);
     async function poll() {
       try {
-        if (Date.now() >= expiresAt) throw new Error("The code expired. Request a new code.");
         const result = await deviceRequest<{ connected: boolean }>("poll", id, signal);
         if (signal.aborted) return;
         if (!result.connected) {
