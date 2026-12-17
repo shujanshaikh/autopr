@@ -63,7 +63,7 @@ describe("ThreadMessages progress notes", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Toggle run details/ }));
     expect(document.body.textContent).toMatch(
-      /read the diff first\..*Run tests.*The checks pass\..*Run tests.*I removed 51 lines/s,
+      /read the diff first\..*Ran.*pnpm test.*The checks pass\..*Ran.*pnpm test.*I removed 51 lines/s,
     );
   });
 
