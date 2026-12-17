@@ -308,7 +308,7 @@ export function PilotOverview({
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[720px] space-y-7 px-6 py-7 sm:px-8">
         <header className="flex items-center gap-3">
-          <PilotFace face={state?.face} name={pilot.title} className="size-10 rounded-[11px]" />
+          <PilotFace face={state?.face} className="size-10 rounded-[11px]" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em] text-foreground">{pilot.title}</h1>
             <p className="text-[12.5px] text-muted-foreground">

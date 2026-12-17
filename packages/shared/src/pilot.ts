@@ -1,7 +1,7 @@
-export const PILOT_FACES = ["plane", "compass", "navigation", "radar", "rocket", "globe", "flag", "map"] as const;
+export const PILOT_FACES = ["aviator", "builder", "cool", "scholar", "on-call", "cozy", "royal", "explorer"] as const;
 export type PilotFace = (typeof PILOT_FACES)[number];
 
-export const DEFAULT_PILOT_FACE: PilotFace = "plane";
+export const DEFAULT_PILOT_FACE: PilotFace = "aviator";
 export const MAX_PILOT_NAME_LENGTH = 60;
 export const MAX_PILOT_AUTOMATIC_TURNS = 30;
 

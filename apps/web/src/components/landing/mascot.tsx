@@ -1,7 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useId, useState } from "react";
 
-const BODY = "M500 200C600 200 668 268 712 370 752 462 800 600 812 690 822 775 780 806 700 806H290C215 806 175 775 188 690 205 600 255 470 300 370 345 268 405 200 500 200Z";
-const PAW = "M8 78C-4 22 40 0 72 2 112 4 140 32 132 80 128 104 102 106 96 88 92 108 56 108 52 88 46 106 12 102 8 78Z";
+import { MASCOT_BODY_PATH, MASCOT_PAW_PATH } from "#/lib/mascot-paths";
+
 
 const ACCESSORIES = {
   glasses: (
@@ -73,7 +73,7 @@ export function Mascot({ accessory, paws = true }: { accessory?: keyof typeof AC
       </linearGradient>
       <path d="M500 118V214" stroke="#0d1524" strokeWidth={22} strokeLinecap="round" />
       <circle cx={500} cy={66} r={43} fill="none" stroke="#6a3fe9" strokeWidth={25} />
-      <path d={BODY} fill={`url(#${gradientId})`} />
+      <path d={MASCOT_BODY_PATH} fill={`url(#${gradientId})`} />
       <path d="M344 350C364 300 392 268 428 250" stroke="#fff" strokeOpacity={0.35} strokeWidth={26} strokeLinecap="round" fill="none" />
       <Eye cx={408} />
       <Eye cx={600} />
@@ -81,8 +81,8 @@ export function Mascot({ accessory, paws = true }: { accessory?: keyof typeof AC
       {accessory ? ACCESSORIES[accessory] : null}
       {paws ? (
         <g fill="#6a3fe9" stroke="#00000022" strokeWidth={5}>
-          <path transform="translate(212 764)" d={PAW} />
-          <path transform="translate(652 764)" d={PAW} />
+          <path transform="translate(212 764)" d={MASCOT_PAW_PATH} />
+          <path transform="translate(652 764)" d={MASCOT_PAW_PATH} />
         </g>
       ) : null}
     </svg>

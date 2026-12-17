@@ -64,7 +64,7 @@ function context(seed: Parameters<typeof fakeDb>[0] = {}) {
 async function pilotWithCrew() {
   const setup = context();
   const pilotId = await createPilot(setup.ctx, {
-    projectId: "p1", name: " Mobile ", face: "compass", agentProvider: "openai", agentModel: "gpt-6.2-sol",
+    projectId: "p1", name: " Mobile ", face: "scholar", agentProvider: "openai", agentModel: "gpt-6.2-sol",
   });
   const crewId = await startCrew(setup.ctx, { pilotThreadId: pilotId, title: "Fix login" });
   return { ...setup, pilotId, crewId };
