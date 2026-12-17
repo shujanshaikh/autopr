@@ -2,16 +2,16 @@ import { createHash } from "node:crypto";
 
 import { AUTH_CLAIM, DEFAULT_CLIENT_ID } from "@opencoredev/loginwithchatgpt-core";
 import { streamText } from "ai";
-import { Effect, Redacted } from "effect";
+import { Effect, Fiber, Redacted } from "effect";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { userModel } from "./agent-model-server";
 import { codexUsage, deviceSignIn } from "./chatgpt-device-server";
 import { chatGPTSession, chatGPTModels, disconnectChatGPT, finishChatGPT, startChatGPT } from "./chatgpt-server";
-import { activeChatGPT, harnessKeyHints, readHarnessKeys, removeHarnessKey, saveHarnessKey, selectOpenAISource } from "./harness-keys-server";
+import { activeChatGPT, harnessKeyHints, readHarnessKeys, removeHarnessKey, saveHarnessKey, selectOpenAISource, updateChatGPT } from "./harness-keys-server";
 import type { WorkOSAuth } from "./workos-session";
-import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
+import { fakeVault, fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
 
 const issuer = "https://auth.openai.com";
 const clientId = "oaiapp_test";
@@ -180,6 +180,21 @@ describe("ChatGPT plan authorization", () => {
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
+  it("preserves Resume when a usage refresh finishes", async () => {
+    lifetime = 20;
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* finishChatGPT(auth, (yield* start).params);
+      const { chatgpt } = yield* updateChatGPT("owner", (session) => Effect.succeed({ ...session!, limitReached: true }));
+      const fallback = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (url.endsWith("/token")) await Effect.runPromise(selectOpenAISource("owner", "chatgpt").pipe(Effect.provide(fakeWorkOSLayer)));
+        return fallback(url, init);
+      });
+      yield* chatGPTSession("owner", chatgpt!.id, "usage");
+      expect((yield* chatGPTSession("owner", chatgpt!.id)).accessToken).toBe("renewed");
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
   it("rotates an expiring token once across concurrent workers", async () => {
     lifetime = 20;
     await Effect.runPromise(Effect.gen(function* () {
@@ -274,6 +289,32 @@ describe("ChatGPT device login", () => {
       expect(yield* Effect.flip(deviceSignIn(other, poll))).toMatchObject({ code: "ACCOUNT_MISMATCH" });
       expect(grants.at(-1)?.get("token")).toBe("device-refresh");
       expect(yield* readHarnessKeys("owner")).toEqual({});
+    }).pipe(Effect.provide(fakeWorkOSLayer)));
+  });
+
+  it("reports the connection when Cancel overlaps the final Vault write", async () => {
+    await Effect.runPromise(Effect.gen(function* () {
+      const { id } = yield* deviceSignIn(auth, { action: "start" });
+      if (!id) throw new Error("Missing challenge");
+      const poll = deviceSignIn(auth, { action: "poll", id });
+      vi.advanceTimersByTime(5000);
+      yield* poll;
+      vi.advanceTimersByTime(5000);
+      const writing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const create = fakeVault.createObject.getMockImplementation()!;
+      fakeVault.createObject.mockImplementationOnce(async (input) => {
+        writing.resolve();
+        await release.promise;
+        return create(input);
+      });
+      const approval = yield* Effect.forkChild(poll);
+      yield* Effect.promise(() => writing.promise);
+      const cancel = yield* Effect.forkChild(deviceSignIn(auth, { action: "cancel", id }));
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      release.resolve();
+      expect(yield* Fiber.join(cancel)).toEqual({ connected: true });
+      yield* Fiber.join(approval);
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 

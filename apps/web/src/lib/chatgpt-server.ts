@@ -219,9 +219,11 @@ export const chatGPTSession = Effect.fn("chatGPTSession")(function* (userId: str
       return Effect.succeed(error.invalidRefresh ? { ...session, accessToken: "", refreshToken: "", expiresAt: 0, limitReached: false } : session);
     })),
   );
-  const updated = yield* updateChatGPT(userId, (stored) =>
-    stored?.id === id && stored.refreshingUntil === refreshingUntil
-      ? Effect.succeed({ ...current, ...tokens, ...(stored.limitReached && { limitReached: true }) }) : Effect.fail(reconnect()));
+  const updated = yield* updateChatGPT(userId, (stored) => {
+    if (stored?.id !== id || stored.refreshingUntil !== refreshingUntil) return Effect.fail(reconnect());
+    const { refreshingUntil: _lease, ...session } = stored;
+    return Effect.succeed({ ...session, ...tokens });
+  });
   if (!updated.chatgpt) return yield* reconnect();
   if (updated.chatgpt.limitReached && purpose === "inference") return yield* new ChatGPTError({ message: CHATGPT_LIMIT_MESSAGE });
   return updated.chatgpt;

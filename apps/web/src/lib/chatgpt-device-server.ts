@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { deriveAccountId, exchangeDeviceAuthorization, pollDeviceCode, requestDeviceCode } from "@opencoredev/loginwithchatgpt-core";
-import { Clock, Duration, Effect, Option, Schema } from "effect";
+import { Clock, Duration, Effect, Option, Schedule, Schema } from "effect";
 
 import { ApiError } from "#/lib/api-route-server";
 import { chatGPTSession, codexConfig, deviceLoginEnabled, discover, revokeChatGPT, transactionKey, verifyChatGPTIdentity } from "#/lib/chatgpt-server";
@@ -19,6 +19,7 @@ const challenges = vaultStore("chatgpt-device", Schema.Struct({
   nextPollAt: Schema.Number,
   expiresAt: Schema.Number,
   previous: Schema.optionalKey(Schema.String),
+  committing: Schema.optionalKey(Schema.Boolean),
 }));
 
 export const DeviceAction = Schema.Union([
@@ -28,6 +29,7 @@ export const DeviceAction = Schema.Union([
 
 class PollPending extends Schema.TaggedError<PollPending>()("PollPending", {}) {}
 
+const committing = () => new ApiError({ status: 409, code: "SIGN_IN_PENDING", message: "ChatGPT sign-in is finishing. Check your connection in Settings." });
 const expired = () => new ApiError({ status: 410, code: "CODE_EXPIRED", message: "This sign-in expired. Request a new code." });
 
 export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAuth, input: typeof DeviceAction.Type) {
@@ -46,20 +48,28 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
       catch: () => new ApiError({ status: 502, code: "DEVICE_UNAVAILABLE", message: "Could not get a sign-in code from OpenAI. Try again." }),
     });
     const id = crypto.randomUUID();
-    yield* challenges.set(key, {
-      id, deviceAuthId, userCode, interval, expiresAt, nextPollAt: now + interval * 1000, ...(previous ? { previous } : {}),
-    }, Duration.millis(expiresAt - now));
+    yield* challenges.update(key, (current) => Option.getOrUndefined(current)?.committing
+      ? Effect.fail(committing())
+      : Effect.succeed({
+          value: { id, deviceAuthId, userCode, interval, expiresAt, nextPollAt: now + interval * 1000, ...(previous ? { previous } : {}) },
+          ttl: Duration.millis(expiresAt - now),
+        }));
     return { id, userCode, verificationUrl, interval } satisfies DeviceChallenge;
   }
   if (input.action === "cancel") {
-    yield* challenges.removeIf(key, (attempt) => attempt.id === input.id);
-    return { connected: false };
+    const cancelled = yield* challenges.removeIf(key, (attempt) => attempt.id === input.id && !attempt.committing);
+    if (cancelled) return { connected: false };
+    yield* challenges.get(key).pipe(
+      Effect.flatMap((current) => Option.getOrUndefined(current)?.id === input.id ? Effect.fail(committing()) : Effect.void),
+      Effect.retry({ while: (error) => error instanceof ApiError, schedule: Schedule.spaced("250 millis"), times: 20 }),
+    );
+    return { connected: Boolean((yield* readHarnessKeys(auth.user.id)).chatgpt) };
   }
   const attempt = yield* challenges.update(key, (current) => Effect.gen(function* () {
     const entry = Option.getOrUndefined(current);
     const now = yield* Clock.currentTimeMillis;
     if (entry?.id !== input.id || now >= entry.expiresAt) return yield* expired();
-    if (now < entry.nextPollAt) return yield* new PollPending();
+    if (entry.committing || now < entry.nextPollAt) return yield* new PollPending();
     return { value: { ...entry, nextPollAt: now + entry.interval * 1000 }, ttl: Duration.millis(entry.expiresAt - now) };
   })).pipe(Effect.catchTag("PollPending", () => Effect.succeed(undefined)));
   if (!attempt) return { connected: false };
@@ -77,10 +87,15 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
     const { sub: subject, email, emailVerified } = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
     const codexAccountId = deriveAccountId(tokens.idToken);
     if (!codexAccountId) return yield* expired();
-    if (!(yield* challenges.removeIf(key, (entry) => entry.id === attempt.id))) return yield* expired();
     if (emailVerified !== true || typeof email !== "string" || email.trim().toLowerCase() !== auth.user.email.trim().toLowerCase()) {
+      yield* challenges.removeIf(key, (entry) => entry.id === attempt.id && !entry.committing);
       return yield* new ApiError({ status: 403, code: "ACCOUNT_MISMATCH", message: "Use the same verified email for ChatGPT and Autopr." });
     }
+    yield* challenges.update(key, (current) => {
+      const entry = Option.getOrUndefined(current);
+      if (entry?.id !== attempt.id || entry.committing) return Effect.fail(expired());
+      return Effect.succeed({ value: { ...entry, committing: true }, ttl: "1 minute" });
+    });
     const session = {
       id: crypto.randomUUID(), subject, clientId: config.clientId, codexAccountId,
       accessToken: tokens.accessToken, refreshToken, expiresAt: tokens.expiresAt,
@@ -91,7 +106,7 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
         return Effect.fail(new ApiError({ status: 409, code: "ACCOUNT_CHANGED", message: "Disconnect ChatGPT before linking another account." }));
       }
       return Effect.succeed(session);
-    });
+    }).pipe(Effect.ensuring(challenges.removeIf(key, (entry) => entry.id === attempt.id).pipe(Effect.ignore)));
   }).pipe(Effect.tapError(() => revokeChatGPT(config.clientId, refreshToken)));
   return { connected: true };
 });

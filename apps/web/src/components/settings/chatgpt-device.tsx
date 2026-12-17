@@ -9,45 +9,41 @@ import type { DeviceChallenge, PlanWindow } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
 import { HARNESS_STATUS_QUERY_KEY } from "#/lib/model-providers";
 
-function deviceRequest<T>(action: "start" | "poll" | "cancel", id?: string, signal?: AbortSignal) {
+function deviceRequest<T>(action: "start" | "poll" | "cancel", id?: string) {
   return fetchJson<T>("/api/harness/chatgpt", {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action, id }), signal,
+    body: JSON.stringify({ action, id }),
     errorMessage: "Could not connect to ChatGPT. Try again.",
   });
 }
 
 export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disabled: boolean; hint: string }) {
   const client = useQueryClient();
-  const [step, setStep] = useState<"idle" | "consent" | "starting" | DeviceChallenge>("idle");
+  const [step, setStep] = useState<"idle" | "consent" | "starting" | "cancelling" | DeviceChallenge>("idle");
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (typeof step === "string") return;
     const { interval, id } = step;
-    const controller = new AbortController();
-    const { signal } = controller;
+    let stopped = false;
     const delay = interval * 1000;
     let timer = window.setTimeout(poll, delay);
     async function poll() {
       try {
-        const result = await deviceRequest<{ connected: boolean }>("poll", id, signal);
-        if (signal.aborted) return;
-        if (!result.connected) {
-          timer = window.setTimeout(poll, delay);
-          return;
-        }
-        await client.invalidateQueries({ queryKey: HARNESS_STATUS_QUERY_KEY });
-        setStep("idle");
+        const { connected } = await deviceRequest<{ connected: boolean }>("poll", id);
+        if (connected) await client.invalidateQueries({ queryKey: HARNESS_STATUS_QUERY_KEY });
+        if (stopped) return;
+        if (connected) setStep("idle");
+        else timer = window.setTimeout(poll, delay);
       } catch (cause) {
-        if (signal.aborted) return;
+        if (stopped) return;
         setError(cause instanceof Error ? cause.message : "Sign-in failed. Request a new code.");
         setStep("consent");
       }
     }
     return () => {
-      controller.abort();
+      stopped = true;
       window.clearTimeout(timer);
     };
   }, [client, step]);
@@ -65,13 +61,18 @@ export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disa
   }
 
   function cancel() {
-    setStep("idle");
     setError(undefined);
-    if (typeof step === "object") {
-      void deviceRequest("cancel", step.id).finally(() => client.invalidateQueries({ queryKey: HARNESS_STATUS_QUERY_KEY }))
-        .catch(() => setError("Could not confirm cancellation. Check your connection before retrying."));
-    }
+    if (typeof step === "string") return setStep("idle");
+    setStep("cancelling");
+    void deviceRequest("cancel", step.id)
+      .catch(() => setError("Could not confirm cancellation. Check your connection before retrying."))
+      .finally(async () => {
+        await client.invalidateQueries({ queryKey: HARNESS_STATUS_QUERY_KEY });
+        setStep("idle");
+      });
   }
+
+  if (step === "cancelling") return <p role="status" className="text-sm">Checking connection…</p>;
 
   if (step === "idle") {
     return (
