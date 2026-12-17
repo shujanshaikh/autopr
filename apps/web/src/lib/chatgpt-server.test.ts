@@ -277,8 +277,8 @@ describe("ChatGPT device login", () => {
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 
-  it("rejects and revokes approval from another email without linking the subscription", async () => {
-    const other = { ...auth, user: { ...auth.user, email: "other@example.com" } };
+  it("links a ChatGPT account whose email differs from the Autopr email", async () => {
+    const other = { ...auth, user: { ...auth.user, email: "other@example.com", emailVerified: false } };
     await Effect.runPromise(Effect.gen(function* () {
       const challenge = yield* deviceSignIn(other, { action: "start" });
       if (!challenge.id) throw new Error("Missing challenge");
@@ -286,9 +286,8 @@ describe("ChatGPT device login", () => {
       vi.advanceTimersByTime(5000);
       yield* deviceSignIn(other, poll);
       vi.advanceTimersByTime(5000);
-      expect(yield* Effect.flip(deviceSignIn(other, poll))).toMatchObject({ code: "ACCOUNT_MISMATCH" });
-      expect(grants.at(-1)?.get("token")).toBe("device-refresh");
-      expect(yield* readHarnessKeys("owner")).toEqual({});
+      expect(yield* deviceSignIn(other, poll)).toEqual({ connected: true });
+      expect((yield* readHarnessKeys("owner")).chatgpt).toMatchObject({ subject: "user", codexAccountId: "account" });
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 

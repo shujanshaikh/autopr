@@ -97,7 +97,7 @@ export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disa
         <>
           <h3 className="text-sm font-medium">Connect ChatGPT through Codex</h3>
           <p>Autopr encrypts and stores your Codex credentials. Cloud agents send prompts and files to OpenAI and can use your plan or credits until you disconnect.</p>
-          <p className="text-muted-foreground">Use the same verified email for ChatGPT and Autopr. Enable device code login in ChatGPT security settings.</p>
+          <p className="text-muted-foreground">Enable device code login in ChatGPT security settings.</p>
           <div className="flex items-center gap-2">
             <Button type="button" size="sm" disabled={step === "starting"} onClick={() => void start()}>
               {step === "starting" ? "Requesting code…" : "Get sign-in code"}

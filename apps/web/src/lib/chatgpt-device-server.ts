@@ -34,7 +34,6 @@ const expired = () => new ApiError({ status: 410, code: "CODE_EXPIRED", message:
 
 export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAuth, input: typeof DeviceAction.Type) {
   if (!auth.sessionId || !deviceLoginEnabled()) return yield* expired();
-  if (!auth.user.emailVerified) return yield* new ApiError({ status: 403, code: "VERIFY_EMAIL", message: "Verify your Autopr email before connecting ChatGPT." });
   const key = transactionKey(auth);
   const config = codexConfig();
   if (input.action === "start") {
@@ -84,13 +83,9 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
   yield* Effect.gen(function* () {
     if (!tokens.idToken || !tokens.expiresAt) return yield* expired();
     const { jwks_uri } = yield* discover;
-    const { sub: subject, email, emailVerified } = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
+    const { sub: subject } = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
     const codexAccountId = deriveAccountId(tokens.idToken);
     if (!codexAccountId) return yield* expired();
-    if (emailVerified !== true || typeof email !== "string" || email.trim().toLowerCase() !== auth.user.email.trim().toLowerCase()) {
-      yield* challenges.removeIf(key, (entry) => entry.id === attempt.id && !entry.committing);
-      return yield* new ApiError({ status: 403, code: "ACCOUNT_MISMATCH", message: "Use the same verified email for ChatGPT and Autopr." });
-    }
     yield* challenges.update(key, (current) => {
       const entry = Option.getOrUndefined(current);
       if (entry?.id !== attempt.id || entry.committing) return Effect.fail(expired());

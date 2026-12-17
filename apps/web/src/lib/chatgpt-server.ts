@@ -152,7 +152,7 @@ export const verifyChatGPTIdentity = Effect.fnUntraced(function* (idToken: strin
   });
   if (typeof payload.sub !== "string" || !payload.sub || (nonce !== undefined && payload.nonce !== nonce)) return yield* reconnect();
   if ((payload.azp !== undefined || (Array.isArray(payload.aud) && payload.aud.length > 1)) && payload.azp !== audience) return yield* reconnect();
-  return { sub: payload.sub, email: payload.email, emailVerified: payload.email_verified };
+  return { sub: payload.sub };
 });
 
 export const finishChatGPT = Effect.fn("finishChatGPT")(function* (auth: WorkOSAuth, params: URLSearchParams) {
