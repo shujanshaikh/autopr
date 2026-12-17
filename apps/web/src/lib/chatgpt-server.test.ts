@@ -231,7 +231,7 @@ describe("ChatGPT device login", () => {
           expect(JSON.parse(init.body)).toMatchObject({ grant_type: "refresh_token", refresh_token: "device-refresh", client_id: DEFAULT_CLIENT_ID });
           return Response.json({ access_token: "fresh", refresh_token: "rotated", expires_in: 3600 });
         }
-        const idToken = await new SignJWT({ email: "Owner@example.com", email_verified: true, [AUTH_CLAIM]: { chatgpt_account_id: "account" } })
+        const idToken = await new SignJWT({ [AUTH_CLAIM]: { chatgpt_account_id: "account" } })
           .setProtectedHeader({ alg: "RS256", kid: "test" }).setIssuer(issuer).setSubject("user")
           .setAudience(DEFAULT_CLIENT_ID).setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
         return Response.json({ access_token: "device-access", refresh_token: "device-refresh", expires_in: 30, id_token: idToken });
@@ -274,21 +274,6 @@ describe("ChatGPT device login", () => {
       ]);
       expect(yield* disconnectChatGPT("owner")).toBe(true);
       expect(grants.at(-1)?.get("token")).toBe("rotated");
-    }).pipe(Effect.provide(fakeWorkOSLayer)));
-  });
-
-  it("rejects and revokes approval from another email without linking the subscription", async () => {
-    const other = { ...auth, user: { ...auth.user, email: "other@example.com" } };
-    await Effect.runPromise(Effect.gen(function* () {
-      const challenge = yield* deviceSignIn(other, { action: "start" });
-      if (!challenge.id) throw new Error("Missing challenge");
-      const poll = { action: "poll", id: challenge.id } as const;
-      vi.advanceTimersByTime(5000);
-      yield* deviceSignIn(other, poll);
-      vi.advanceTimersByTime(5000);
-      expect(yield* Effect.flip(deviceSignIn(other, poll))).toMatchObject({ code: "ACCOUNT_MISMATCH" });
-      expect(grants.at(-1)?.get("token")).toBe("device-refresh");
-      expect(yield* readHarnessKeys("owner")).toEqual({});
     }).pipe(Effect.provide(fakeWorkOSLayer)));
   });
 

@@ -152,7 +152,7 @@ export const verifyChatGPTIdentity = Effect.fnUntraced(function* (idToken: strin
   });
   if (typeof payload.sub !== "string" || !payload.sub || (nonce !== undefined && payload.nonce !== nonce)) return yield* reconnect();
   if ((payload.azp !== undefined || (Array.isArray(payload.aud) && payload.aud.length > 1)) && payload.azp !== audience) return yield* reconnect();
-  return { sub: payload.sub, email: payload.email, emailVerified: payload.email_verified };
+  return payload.sub;
 });
 
 export const finishChatGPT = Effect.fn("finishChatGPT")(function* (auth: WorkOSAuth, params: URLSearchParams) {
@@ -168,7 +168,7 @@ export const finishChatGPT = Effect.fn("finishChatGPT")(function* (auth: WorkOSA
     grant_type: "authorization_code", code, code_verifier: attempt.verifier, redirect_uri: client.redirectUri,
   });
   if (!tokens.id_token || !tokens.refresh_token) return yield* reconnect();
-  const { sub: subject } = yield* verifyChatGPTIdentity(tokens.id_token, config.jwks_uri, client.clientId, attempt.nonce);
+  const subject = yield* verifyChatGPTIdentity(tokens.id_token, config.jwks_uri, client.clientId, attempt.nonce);
   const session = {
     id: crypto.randomUUID(), clientId: client.clientId, subject,
     accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
