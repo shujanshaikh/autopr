@@ -83,7 +83,7 @@ export const deviceSignIn = Effect.fn("deviceSignIn")(function* (auth: WorkOSAut
   yield* Effect.gen(function* () {
     if (!tokens.idToken || !tokens.expiresAt) return yield* expired();
     const { jwks_uri } = yield* discover;
-    const { sub: subject } = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
+    const subject = yield* verifyChatGPTIdentity(tokens.idToken, jwks_uri, config.clientId);
     const codexAccountId = deriveAccountId(tokens.idToken);
     if (!codexAccountId) return yield* expired();
     yield* challenges.update(key, (current) => {
