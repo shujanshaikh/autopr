@@ -1,4 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { agentModelKey, selectAgentModel, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
+import { type ProjectSettings, type ReasoningEffort, storedModelSelection } from "@autopr/backend/convex/lib/projectSettings";
 import { PILOT_FACES, type PilotFace as Face, DEFAULT_PILOT_FACE, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { Button } from "@autopr/ui/components/button";
 import {
@@ -16,7 +18,9 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useMutation } from "convex/react";
 import { type FormEvent, useState } from "react";
 
+import { AgentModelPicker } from "#/components/agent-model-picker";
 import { PILOT_FACE_ART, PilotFace, PilotMascot } from "#/components/pilot/pilot-face";
+import { useModelProviders } from "#/lib/model-providers";
 
 export type PilotDialogTarget =
   | { kind: "create"; projectId: string | undefined }
@@ -33,7 +37,7 @@ export function PilotDialog({
   onDone,
 }: {
   target: PilotDialogTarget | null;
-  projects: ReadonlyArray<{ projectId: string; repoFullName: string }>;
+  projects: ReadonlyArray<{ projectId: string; repoFullName: string; agentSettings?: ProjectSettings }>;
   onClose: () => void;
   onDone: (pilot: { projectId: string; threadId: string }) => void;
 }) {
@@ -43,6 +47,9 @@ export function PilotDialog({
   const [name, setName] = useState(() => initialPilotName(requestedTarget));
   const [face, setFace] = useState<Face>(DEFAULT_PILOT_FACE);
   const [projectId, setProjectId] = useState(requestedTarget?.projectId);
+  const [modelChoice, setModelChoice] = useState<string>();
+  const [reasoningChoice, setReasoningChoice] = useState<ReasoningEffort>();
+  const { modelOptions } = useModelProviders(requestedTarget?.kind === "create");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (requestedTarget && requestedTarget !== target) {
@@ -50,12 +57,17 @@ export function PilotDialog({
     setName(initialPilotName(requestedTarget));
     setFace(DEFAULT_PILOT_FACE);
     setProjectId(requestedTarget.projectId);
+    setModelChoice(undefined);
+    setReasoningChoice(undefined);
     setError(null);
   }
 
   const selectedProjectId = projects.some((project) => project.projectId === projectId)
     ? projectId
     : projects[0]?.projectId;
+  const projectModel = storedModelSelection(projects.find((project) => project.projectId === selectedProjectId)?.agentSettings?.model);
+  const selectedModel = selectAgentModel(modelOptions, modelOptions.find((option) => option.key === modelChoice) ?? projectModel);
+  const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice ?? (modelChoice ? undefined : projectModel?.reasoningEffort));
   const trimmedName = name.trim();
   const canSubmit = Boolean(trimmedName) && !saving && (target?.kind === "promote" || Boolean(selectedProjectId));
 
@@ -69,7 +81,14 @@ export function PilotDialog({
         await promoteThread({ threadId: target.threadId, name: trimmedName, face });
         onDone({ projectId: target.projectId, threadId: target.threadId });
       } else if (selectedProjectId) {
-        const threadId = await createPilot({ projectId: selectedProjectId, name: trimmedName, face });
+        const threadId = await createPilot({
+          projectId: selectedProjectId,
+          name: trimmedName,
+          face,
+          agentProvider: selectedModel?.provider,
+          agentModel: selectedModel?.modelId,
+          agentReasoningEffort: reasoningEffort,
+        });
         onDone({ projectId: selectedProjectId, threadId });
       }
     } catch (cause) {
@@ -149,24 +168,40 @@ export function PilotDialog({
               </fieldset>
 
               {target?.kind === "create" ? (
-                <div className="space-y-1.5">
-                  <Label className="text-[12px] text-muted-foreground">Project</Label>
-                  <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Choose a project">
-                        {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {projects.map((project) => (
-                        <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[12px] leading-relaxed text-muted-foreground">
-                    The Pilot takes crew threads only from this project.
-                  </p>
-                </div>
+                <>
+                  <div className="space-y-1.5">
+                    <Label className="text-[12px] text-muted-foreground">Project</Label>
+                    <Select value={selectedProjectId ?? ""} onValueChange={(value) => setProjectId(value ?? undefined)}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Choose a project">
+                          {projects.find((project) => project.projectId === selectedProjectId)?.repoFullName}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {projects.map((project) => (
+                          <SelectItem key={project.projectId} value={project.projectId}>{project.repoFullName}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[12px] leading-relaxed text-muted-foreground">
+                      The Pilot takes crew threads only from this project.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-[12px] text-muted-foreground">Model</Label>
+                    <AgentModelPicker
+                      models={modelOptions}
+                      value={selectedModel ? agentModelKey(selectedModel) : ""}
+                      onValueChange={setModelChoice}
+                      disabled={modelOptions.length === 0}
+                      triggerClassName="h-9 w-full max-w-none rounded-[var(--radius-md)] border border-border bg-background pl-3 pr-2 text-sm font-normal [&>svg:last-child]:ml-auto"
+                      reasoning={{ efforts: selectedModel?.reasoningEfforts ?? [], value: reasoningEffort, onValueChange: setReasoningChoice }}
+                    />
+                    <p className="text-[12px] leading-relaxed text-muted-foreground">
+                      Change it any time from the Pilot's composer.
+                    </p>
+                  </div>
+                </>
               ) : (
                 <p className="text-[12px] leading-relaxed text-muted-foreground">
                   The thread keeps its history, machine, and pull request, and takes the Pilot's name.
