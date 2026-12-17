@@ -101,3 +101,13 @@ export function consumeThreadPromptHandoff(
   }
   return true;
 }
+
+export function releaseThreadPromptHandoff(
+  threadId: string,
+  handoff: ThreadPromptHandoff | null,
+  fallbackPrompt: string,
+) {
+  const key = threadPromptHandoffKey(threadId);
+  window.sessionStorage.removeItem(handoff ? `${key}:submitted` : `${key}:${fallbackPrompt}`);
+  if (handoff) writeThreadPromptHandoff(threadId, handoff);
+}

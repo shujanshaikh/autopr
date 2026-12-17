@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
+  staleChunkReloadPending: false,
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
   composerText: "Follow up",
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("#/components/thread/use-deferred-chat", () => ({ useDeferredChat: () => mocks.chat }));
+vi.mock("#/lib/stale-chunk-reload", () => ({ staleChunkReloadPending: () => mocks.staleChunkReloadPending }));
 vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
   useAccessToken: () => ({ getAccessToken: mocks.getAccessToken }),
 }));
@@ -123,6 +125,8 @@ const props = {
 } satisfies ComponentProps<typeof ThreadChat>;
 
 beforeEach(() => {
+  mocks.staleChunkReloadPending = false;
+  window.sessionStorage.clear();
   mocks.chat.status = "ready";
   mocks.chat.messages = [];
   mocks.composerText = "Follow up";
@@ -197,6 +201,21 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Build the thing" });
     expect(queuedText()).toContain("Build the thing");
     expect(queuedText()).toContain("Couldn't send");
+  });
+
+  it("hands a new thread's first prompt to the reloaded page when the app reloads for a new deploy", async () => {
+    window.sessionStorage.setItem("thread-prompt-handoff:thread-reload", JSON.stringify({ text: "Build the thing", files: [] }));
+    mocks.chat.sendMessage = vi.fn(async () => {
+      mocks.staleChunkReloadPending = true;
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    await act(async () => render(<ThreadChat {...props} threadId="thread-reload" />));
+
+    expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Build the thing" });
+    expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+    expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-reload:submitted")).toBeNull();
+    expect(JSON.parse(window.sessionStorage.getItem("thread-prompt-handoff:thread-reload") ?? "null"))
+      .toEqual({ text: "Build the thing", files: [] });
   });
 
   it("keeps a queued message when another client starts a run while its images upload", async () => {

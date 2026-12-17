@@ -5,7 +5,10 @@ import { useEffect } from 'react'
 
 import appCss from '../styles.css?url'
 import { paletteScript } from '../lib/palette'
+import { reloadOnStaleChunks } from '../lib/stale-chunk-reload'
 import { Providers } from '../providers'
+
+if (typeof window !== 'undefined') reloadOnStaleChunks()
 
 export const Route = createRootRoute({
   head: () => ({
