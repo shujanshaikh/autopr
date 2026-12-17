@@ -9,6 +9,7 @@ import {
   claimFeatureBranchBeforeCheckout,
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
+  create,
   createFromGithubPullRequest,
   createSideThread,
   handOverRunFromAgentInternal,
@@ -120,6 +121,30 @@ describe("generated feature branches", () => {
   it("never renames a branch in Convex alone once a machine has checked it out", async () => {
     const { ctx } = await context({ worktreeStatus: "pending", headSha: "abc", featureBranch: temporary });
     expect(await claim(ctx)).toBeNull();
+  });
+});
+
+describe("starting a thread on a branch", () => {
+  const start = async (args: { baseBranch: string; continueOnBranch?: boolean }) => {
+    const { ctx, rows } = await context();
+    const threadId = await handlerOf(create)(ctx, { projectId: "project-1", title: DEFAULT_THREAD_TITLE, ...args }) as string;
+    return { threadId, thread: rows("threads").find((row) => row.threadId === threadId) };
+  };
+
+  it("cuts a new branch off the chosen one by default", async () => {
+    const { threadId, thread } = await start({ baseBranch: "feat/login" });
+    expect(thread).toMatchObject({ baseBranch: "feat/login", featureBranch: createThreadFeatureBranch(DEFAULT_THREAD_TITLE, threadId) });
+    expect(thread).not.toHaveProperty("upstreamBranch");
+  });
+
+  it("keeps working on the chosen branch and targets the default branch for its pull request", async () => {
+    expect((await start({ baseBranch: "feat/login", continueOnBranch: true })).thread)
+      .toMatchObject({ baseBranch: "main", featureBranch: "feat/login", upstreamBranch: "origin/feat/login" });
+  });
+
+  it("works directly on the default branch when that is the one chosen", async () => {
+    expect((await start({ baseBranch: "main", continueOnBranch: true })).thread)
+      .toMatchObject({ baseBranch: "main", featureBranch: "main", upstreamBranch: "origin/main" });
   });
 });
 

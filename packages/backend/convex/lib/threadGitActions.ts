@@ -173,6 +173,15 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
               ? disabled(remoteReason)
               : enabled();
 
+  const onBaseBranch = status.currentBranch === status.baseBranch;
+  if (onBaseBranch) {
+    const reason = `This thread works directly on ${status.baseBranch}, so there is no other branch to open a pull request into.`;
+    actions.create_pr = disabled(reason);
+    actions.push_create_pr = disabled(reason);
+    actions.commit_push_create_pr = disabled(reason);
+  }
+  const pushesWithoutNewPullRequest = hasPullRequest || onBaseBranch;
+
   if (behind > 0) {
     return {
       primaryAction: "pull",
@@ -183,20 +192,20 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
   }
 
   if (status.hasWorkingTreeChanges) {
-    const primaryAction = hasPullRequest ? "commit_push" : "commit_push_create_pr";
+    const primaryAction = pushesWithoutNewPullRequest ? "commit_push" : "commit_push_create_pr";
     return {
       primaryAction,
-      primaryLabel: hasPullRequest ? "Commit & push" : "Commit, push & create PR",
+      primaryLabel: threadGitActionLabels[primaryAction],
       primaryReason: actions[primaryAction].reason,
       actions,
     };
   }
 
   if (hasLocalCommits) {
-    const primaryAction = hasPullRequest ? "push" : "push_create_pr";
+    const primaryAction = pushesWithoutNewPullRequest ? "push" : "push_create_pr";
     return {
       primaryAction,
-      primaryLabel: hasPullRequest ? "Push" : "Push & create PR",
+      primaryLabel: threadGitActionLabels[primaryAction],
       primaryReason: actions[primaryAction].reason,
       actions,
     };
@@ -210,7 +219,7 @@ export function resolveThreadGitActions(status?: ThreadGitStatus | null): Thread
     };
   }
 
-  if (aheadOfBase > 0) {
+  if (aheadOfBase > 0 && !onBaseBranch) {
     return {
       primaryAction: "create_pr",
       primaryLabel: "Create PR",
