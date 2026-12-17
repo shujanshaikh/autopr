@@ -54,6 +54,8 @@ class DeferredChatSession<UI_MESSAGE extends UIMessage> {
     if (this.chat) return Promise.resolve(this.chat);
     this.loading ??= loadChatRuntime().then(
       (runtime) => {
+        this.loadError = undefined;
+        this.loading = undefined;
         const chat = (this.chat ??= this.create(runtime));
         for (const listener of this.chatListeners) listener(chat);
         this.chatListeners.clear();
@@ -65,6 +67,10 @@ class DeferredChatSession<UI_MESSAGE extends UIMessage> {
       },
     );
     return this.loading;
+  }
+
+  get isLoading() {
+    return this.loading !== undefined;
   }
 
   onChat(listener: (chat: Chat<UI_MESSAGE>) => void) {
@@ -143,18 +149,6 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
       throw error;
     });
 
-    const withChat = async (run: (chat: Chat<UI_MESSAGE>) => Promise<void>) => {
-      let chat = session.chat;
-      if (!chat) {
-        try {
-          chat = await loadChat();
-        } catch {
-          return;
-        }
-      }
-      return run(chat);
-    };
-
     const setMessages: DeferredChatHelpers<UI_MESSAGE>["setMessages"] = (messages) => {
       const chat = session.chat;
       const previous = chat ? chat.messages : session.messages;
@@ -170,12 +164,27 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
     const sendMessage: DeferredChatHelpers<UI_MESSAGE>["sendMessage"] = async (...args) =>
       (session.chat ?? await loadChat()).sendMessage(...args);
 
-    const resumeStream: DeferredChatHelpers<UI_MESSAGE>["resumeStream"] = (...args) =>
-      withChat(async (chat) => {
-        if (!session.closed) await chat.resumeStream(...args);
-      });
+    const resumeStream: DeferredChatHelpers<UI_MESSAGE>["resumeStream"] = async (...args) => {
+      let chat = session.chat;
+      if (!chat) {
+        try {
+          chat = await loadChat();
+        } catch {
+          return;
+        }
+      }
+      if (!session.closed) await chat.resumeStream(...args);
+    };
 
-    const stop: DeferredChatHelpers<UI_MESSAGE>["stop"] = () => withChat((chat) => chat.stop());
+    const stop: DeferredChatHelpers<UI_MESSAGE>["stop"] = async () => {
+      if (session.chat) {
+        await session.chat.stop();
+        return;
+      }
+      if (!session.isLoading) return;
+      const chat = await session.load().catch(() => undefined);
+      await chat?.stop();
+    };
 
     const clearError: DeferredChatHelpers<UI_MESSAGE>["clearError"] = () => {
       if (session.chat) {
@@ -203,7 +212,6 @@ export function useDeferredChat<UI_MESSAGE extends UIMessage>({
       ];
       publish();
     });
-    session.load().catch(() => {});
     return () => {
       listening = false;
       stopListening();
