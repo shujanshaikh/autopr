@@ -12,7 +12,7 @@ import { memo } from "react";
 import { Streamdown } from "streamdown";
 
 import { markdownComponents } from "./markdown-components";
-import { useMermaidOptions } from "./mermaid-theme";
+import { DiagramStreamingContext, MERMAID_FENCE, useMermaidOptions } from "./mermaid-theme";
 import { useStreamdownPlugins } from "./streamdown-plugins";
 
 export type MessageGroupProps = ComponentProps<"div">;
@@ -187,10 +187,11 @@ export const MessageResponse = memo(
     const { key, plugins } = useStreamdownPlugins(children, { diagrams: true });
     const { themeKey, mermaid } = useMermaidOptions();
     const diagramKey =
-      typeof children === "string" && /```mermaid/i.test(children)
+      typeof children === "string" && MERMAID_FENCE.test(children)
         ? `:${themeKey}:${props.isAnimating ? "streaming" : "done"}`
         : "";
     return (
+    <DiagramStreamingContext value={props.isAnimating === true}>
     <Streamdown
       key={`${key}${diagramKey}`}
       className={cn(
@@ -221,6 +222,7 @@ export const MessageResponse = memo(
     >
       {children}
     </Streamdown>
+    </DiagramStreamingContext>
     );
   },
   (prevProps, nextProps) =>

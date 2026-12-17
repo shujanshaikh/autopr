@@ -1,5 +1,5 @@
-import { useMemo, useSyncExternalStore } from "react";
-import { useIsCodeFenceIncomplete, type MermaidErrorComponentProps, type MermaidOptions } from "streamdown";
+import { createContext, use, useMemo, useSyncExternalStore } from "react";
+import type { MermaidErrorComponentProps, MermaidOptions } from "streamdown";
 
 type Mix = readonly [token: string, percent: number];
 
@@ -92,9 +92,12 @@ function mermaidConfig(dark: boolean): NonNullable<MermaidOptions["config"]> {
   };
 }
 
+export const DiagramStreamingContext = createContext(false);
+
+export const MERMAID_FENCE = /^[ \t>]*(?:`{3,}|~{3,})[ \t]*mermaid(?=\s|$)/im;
+
 function DiagramFallback({ chart }: MermaidErrorComponentProps) {
-  const incomplete = useIsCodeFenceIncomplete();
-  if (incomplete) {
+  if (use(DiagramStreamingContext)) {
     return <div className="flex min-h-24 items-center justify-center text-[12px] text-muted-foreground">Drawing diagram…</div>;
   }
   return (
