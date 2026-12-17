@@ -15,7 +15,12 @@ import type { PromptInputMessage } from "#/components/ai-elements/prompt-input";
 import type { PromptImageUploadManager } from "#/components/thread/prompt-image-uploads";
 import type { QueuedPrompt } from "#/components/thread/thread-queued-messages";
 import { appendDiffPromptContexts, type DiffPromptContext } from "#/lib/thread-diff";
-import { consumeThreadPromptHandoff, readThreadPromptHandoff } from "#/lib/thread-start-navigation";
+import { staleChunkReloadPending } from "#/lib/stale-chunk-reload";
+import {
+  consumeThreadPromptHandoff,
+  readThreadPromptHandoff,
+  releaseThreadPromptHandoff,
+} from "#/lib/thread-start-navigation";
 import { useLatestRef } from "#/lib/use-latest-ref";
 
 type PromptSendResult = "sent" | "failed" | "superseded";
@@ -295,6 +300,10 @@ export function useInitialPromptAutoSubmit({
 
     const message = initialPromptMessage(handoff, fallbackPrompt);
     submitMessage(message).catch(() => {
+      if (staleChunkReloadPending()) {
+        releaseThreadPromptHandoff(threadId, handoff, fallbackPrompt);
+        return;
+      }
       const { text, files } = typeof message === "string" ? { text: message, files: [] } : message;
       holdPrompt({ id: crypto.randomUUID(), text, files, contexts: [] });
     });
