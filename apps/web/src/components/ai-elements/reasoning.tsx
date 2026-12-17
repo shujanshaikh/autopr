@@ -4,6 +4,7 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
+import { Brain } from "lucide-react";
 import type { ComponentProps } from "react";
 import {
   createContext,
@@ -22,7 +23,6 @@ import { useStreamdownPlugins } from "./streamdown-plugins";
 
 interface ReasoningContextValue {
   isStreaming: boolean;
-  isOpen: boolean;
   duration: number | undefined;
 }
 
@@ -96,14 +96,14 @@ export const Reasoning = memo(
     }, [isStreaming, isOpen, hasAutoClosed]);
 
     const contextValue = useMemo(
-      () => ({ duration, isOpen, isStreaming }),
-      [duration, isOpen, isStreaming]
+      () => ({ duration, isStreaming }),
+      [duration, isStreaming]
     );
 
     return (
       <ReasoningContext.Provider value={contextValue}>
         <Collapsible
-          className={cn("my-1", className)}
+          className={cn("w-full min-w-0", className)}
           onOpenChange={setIsOpen}
           open={isOpen}
           {...props}
@@ -128,12 +128,7 @@ const thinkingMessage = (isStreaming: boolean, duration?: number) => {
   if (duration === undefined) {
     return <span>Thought for a moment</span>;
   }
-  return (
-    <span>
-      Thought for <span className="tabular-nums">{duration}</span>
-      <span className="opacity-60">s</span>
-    </span>
-  );
+  return <span className="tabular-nums">Thought for {duration}s</span>;
 };
 
 export const ReasoningTrigger = memo(
@@ -142,42 +137,24 @@ export const ReasoningTrigger = memo(
     children,
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming, isOpen, duration } = useReasoning();
+    const { isStreaming, duration } = useReasoning();
 
     return (
       <CollapsibleTrigger
         data-streaming={isStreaming || undefined}
         className={cn(
-          "group/reasoning-trigger inline-flex items-center gap-1.5 py-0.5",
-          "text-[12px] font-medium tracking-tight leading-none text-muted-foreground/70",
-          "transition-colors duration-200 ease-out",
-          "hover:text-foreground/85",
-          "focus-visible:text-foreground/85 focus-visible:outline-none",
-          "data-[streaming]:text-foreground/85",
+          "flex w-full min-w-0 items-center gap-2 rounded-sm py-1 text-left",
+          "text-[13px] leading-5 text-muted-foreground",
+          "transition-colors hover:text-foreground",
+          "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
           className,
         )}
         {...props}
       >
         {children ?? (
           <>
-            <span>{thinkingMessage(isStreaming, duration)}</span>
-
-            <svg
-              viewBox="0 0 12 12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className={cn(
-                "size-3 shrink-0 opacity-45 transition-[transform,opacity] duration-300 ease-out",
-                "group-hover/reasoning-trigger:opacity-90",
-                isOpen ? "rotate-180" : "rotate-0",
-              )}
-            >
-              <path d="M3 4.75 L6 7.75 L9 4.75" />
-            </svg>
+            <Brain className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            {thinkingMessage(isStreaming, duration)}
           </>
         )}
       </CollapsibleTrigger>
@@ -199,13 +176,13 @@ export const ReasoningContent = memo(
     return (
     <CollapsibleContent
       className={cn(
-        "mt-2 overflow-hidden",
+        "mb-1.5 mt-0.5 overflow-hidden",
         "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
         className
       )}
       {...props}
     >
-      <div className="border-l border-border/50 pl-3">
+      <div className="ml-[7px] border-l border-border/50 pl-3.5 text-muted-foreground">
         <Streamdown key={key} className="sd-render sd-render-soft" components={baseMarkdownComponents} plugins={plugins}>
           {children}
         </Streamdown>

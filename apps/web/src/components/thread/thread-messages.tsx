@@ -23,7 +23,7 @@ import {
   isToolUIPart,
 } from "@autopr/shared/ui-message-parts";
 import type { UIMessage } from "ai";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy, Files } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -65,6 +65,10 @@ import {
   ToolInput,
   ToolOutput,
   ExploreToolRow,
+  StepDetail,
+  StepVerb,
+  stepIconClassName,
+  stepRowClassName,
 } from "#/components/ai-elements/tool";
 import type { ToolPart } from "#/lib/tool-parts";
 import { useUserPreferences } from "#/lib/user-preferences";
@@ -243,41 +247,39 @@ function ExploreToolGroup({
   onOpenSubagent?: ((ref: string) => void) | undefined;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const rows = tools.map((t) => {
+    const slug = getToolName(t.part);
+    const subagentRef = onOpenSubagent && t.part.state === "output-available"
+      ? subagentRefOf(slug, t.part.input, t.part.output)
+      : undefined;
+    return (
+      <ExploreToolRow
+        key={`${messageId}-explore-row-${t.stableKey}`}
+        slug={slug}
+        input={t.part.input}
+        state={getToolState(t.part)}
+        onOpen={subagentRef && onOpenSubagent ? () => onOpenSubagent(subagentRef) : undefined}
+      />
+    );
+  });
+
+  if (rows.length === 1) {
+    return rows[0];
+  }
 
   return (
-    <div className="my-1.5 w-full min-w-0 font-mono text-xs leading-tight text-muted-foreground/50">
+    <div className="w-full min-w-0">
       <button
         type="button"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="group/explore flex w-full cursor-pointer items-center gap-1.5 py-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className={stepRowClassName}
       >
-        <span className="font-medium text-muted-foreground/70">{anyStreaming ? "Exploring" : "Explored"}</span>
-        <span className="text-muted-foreground/40">
-          {summaryParts.join(", ")}
-        </span>
-        {anyStreaming ? (
-          <span className="ml-auto size-1.5 animate-pulse rounded-full bg-primary/60" />
-        ) : null}
+        <Files className={stepIconClassName} aria-hidden="true" />
+        <StepVerb streaming={anyStreaming}>{anyStreaming ? "Exploring" : "Explored"}</StepVerb>
+        <StepDetail>{summaryParts.join(", ")}</StepDetail>
       </button>
-      {isOpen ? (
-        <div className="ml-4 border-l border-border/20 pl-2.5">
-          {tools.map((t) => {
-            const slug = getToolName(t.part);
-            const subagentRef = onOpenSubagent && t.part.state === "output-available"
-              ? subagentRefOf(slug, t.part.input, t.part.output)
-              : undefined;
-            return (
-              <ExploreToolRow
-                key={`${messageId}-explore-row-${t.stableKey}`}
-                slug={slug}
-                input={t.part.input}
-                state={getToolState(t.part)}
-                onOpen={subagentRef && onOpenSubagent ? () => onOpenSubagent(subagentRef) : undefined}
-              />
-            );
-          })}
-        </div>
-      ) : null}
+      {isOpen ? <div className="pl-5.5">{rows}</div> : null}
     </div>
   );
 }
@@ -352,38 +354,34 @@ function AssistantRunTimerRow({
     return null;
   }
 
-  const label = runLabel(active, durationSeconds);
+  const label = active
+    ? <Shimmer as="span" duration={1.4}>{runLabel(active, durationSeconds)}</Shimmer>
+    : runLabel(active, durationSeconds);
 
   if (!hasSteps && !usage) {
     return (
-      <p className="mb-5 mt-1 w-full text-center text-[13px] font-normal tabular-nums text-muted-foreground/75">
+      <p className="mb-3 w-full text-left text-[13px] font-normal tabular-nums text-muted-foreground">
         {label}
       </p>
     );
   }
 
   return (
-    <Collapsible className="group mb-5 mt-1 w-full" defaultOpen={detailsOpen}>
+    <Collapsible className="group mb-3 w-full" defaultOpen={detailsOpen}>
       <CollapsibleTrigger
         title={usage}
-        className="group/run flex w-full cursor-pointer items-center justify-center text-[13px] font-normal tabular-nums text-muted-foreground/75 outline-none transition-colors hover:text-foreground/85 focus-visible:ring-1 focus-visible:ring-ring/40"
+        className="group/run inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-left text-[13px] font-normal tabular-nums text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
       >
-        <span className="relative">
-          {label}
-          <ChevronDown
-            className="absolute left-full top-1/2 ml-1.5 size-3.5 -translate-y-1/2 opacity-0 transition-[opacity,rotate] duration-200 group-hover/run:opacity-60 group-focus-visible/run:opacity-60 group-data-panel-open/run:rotate-180 group-data-panel-open/run:opacity-60 pointer-coarse:opacity-60"
-            aria-hidden="true"
-          />
-        </span>
+        {label}
+        <ChevronDown
+          className="size-3.5 opacity-0 transition-[opacity,rotate] duration-200 group-hover/run:opacity-60 group-focus-visible/run:opacity-60 group-data-panel-open/run:rotate-180 group-data-panel-open/run:opacity-60 pointer-coarse:opacity-60"
+          aria-hidden="true"
+        />
         <span className="sr-only">Toggle run details</span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="overflow-hidden pt-3 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-1 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1">
-        {usage ? <p className="mb-1 text-center text-xs font-normal tabular-nums text-muted-foreground/75">{usage}</p> : null}
-        {hasSteps ? (
-          <div className="space-y-1.5 border-l border-border/25 pl-3">
-            {children}
-          </div>
-        ) : null}
+      <CollapsibleContent className="overflow-hidden pt-1.5 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-1 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-1">
+        {usage ? <p className="mb-1 text-xs font-normal tabular-nums text-muted-foreground/70">{usage}</p> : null}
+        {hasSteps ? <div className="flex flex-col">{children}</div> : null}
       </CollapsibleContent>
     </Collapsible>
   );
@@ -583,7 +581,8 @@ export function ThreadMessages({
           const { tools } = item;
           const counts: Record<string, number> = {};
           for (const t of tools) {
-            const label = getToolName(t.part).replace(/_/g, " ");
+            const slug = getToolName(t.part);
+            const label = slug === "read" ? "file" : slug.replace(/_/g, " ");
             counts[label] = (counts[label] ?? 0) + 1;
           }
           const summaryParts = Object.entries(counts).map(
@@ -614,7 +613,6 @@ export function ThreadMessages({
           return (
             <Reasoning
               key={`${keyScope}-reasoning-${stableKey}`}
-              defaultOpen={location === "run-details" ? true : undefined}
               isStreaming={partState === "streaming"}
             >
               <ReasoningTrigger />
@@ -628,7 +626,7 @@ export function ThreadMessages({
           const response = (
             <MessageResponse
               key={`${keyScope}-text-${stableKey}`}
-              className={cn(location === "run-details" && "!text-muted-foreground")}
+              className={cn(location === "run-details" && "py-1.5 !text-muted-foreground")}
               isAnimating={partState === "streaming"}
             >
               {part.text}
@@ -676,11 +674,6 @@ export function ThreadMessages({
           return (
             <Tool
               key={`${keyScope}-tool-${stableKey}`}
-              className={cn(
-                toolKind(toolSlug) !== "other" &&
-                  "my-1.5 overflow-hidden rounded-lg border border-border/70 bg-card text-muted-foreground shadow-none",
-              )}
-              data-tool={toolKind(toolSlug)}
               defaultOpen={defaultToolOpen}
             >
               <ToolHeader input={input} state={partState} slug={toolSlug} />

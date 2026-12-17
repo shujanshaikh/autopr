@@ -6,7 +6,7 @@ import {
 import { cn } from "@autopr/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useConvex } from "convex/react";
-import { ChevronRight } from "lucide-react";
+import { Bot, FilePen, FileText, MessageSquareText, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useState } from "react";
 import type { BundledLanguage } from "shiki";
@@ -16,7 +16,6 @@ import { deferredToolContent, type DeferredToolContent } from "@autopr/shared/de
 import { fileToolInput, type FileToolInput } from "@autopr/shared/machine-tool-parts";
 import {
   commandFromInput,
-  commandLabel,
   displayToolLabel,
   fileOperationLabel,
   formatPrimitive,
@@ -25,7 +24,6 @@ import {
   isShallowDisplayable,
   isToolDiffPayload,
   shallowEntries,
-  shortDirectory,
   type ToolDiffPayload,
   toolKind,
 } from "@autopr/shared/tool-parts";
@@ -54,10 +52,7 @@ export const Tool = ({
 
   return (
     <Collapsible
-      className={cn(
-        "group w-full min-w-0 overflow-hidden text-left font-mono text-[11px] leading-tight text-muted-foreground/70",
-        className
-      )}
+      className={cn("group w-full min-w-0 text-left", className)}
       onOpenChange={setOpen}
       open={open}
       {...props}
@@ -154,17 +149,7 @@ function ContentDetailsBody({
   const path = typeof details.path === "string" ? details.path : undefined;
 
   if (toolKind(slug) === "command") {
-    return content.trim().length > 0 ? (
-      <div className="max-h-[min(40vh,320px)] overflow-auto">
-        <CodeBlock
-          className="rounded-none border-0 bg-transparent text-muted-foreground [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:!text-inherit [&_code]:!text-[12px] [&_code]:!leading-relaxed dark:[&_pre]:!bg-transparent dark:[&_pre]:!text-inherit"
-          code={content}
-          language={PLAIN_TEXT_LANG}
-        />
-      </div>
-    ) : (
-      <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>
-    );
+    return <CommandOutputText output={content} />;
   }
 
   if (isToolDiffPayload(details.diff)) {
@@ -172,11 +157,8 @@ function ContentDetailsBody({
   }
 
   return (
-    <div className="space-y-1.5">
-      {path ? <p className="break-all text-[10px] leading-snug text-muted-foreground/80">{path}</p> : null}
-      <div className="max-h-[min(55vh,520px)] overflow-auto border border-border/50">
-        <CodeBlock code={content} language={PLAIN_TEXT_LANG} />
-      </div>
+    <div className="max-h-[min(55vh,520px)] overflow-auto">
+      <CodeBlock code={content} language={PLAIN_TEXT_LANG} />
     </div>
   );
 }
@@ -221,6 +203,16 @@ function DeferredContentDetailsBody({
   );
 }
 
+function CommandOutputText({ output }: { output: string }) {
+  return output.trim().length > 0 ? (
+    <pre className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-muted-foreground">
+      {output}
+    </pre>
+  ) : (
+    <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>
+  );
+}
+
 const statusLabel: Record<ToolPart["state"], string> = {
   "approval-requested": "awaiting approval",
   "approval-responded": "approved",
@@ -228,28 +220,69 @@ const statusLabel: Record<ToolPart["state"], string> = {
   "input-streaming": "preparing",
   "output-available": "done",
   "output-denied": "denied",
-  "output-error": "error",
+  "output-error": "failed",
 };
 
 function ToolStatusText({ state }: { state: ToolPart["state"] }) {
-  if (state === "output-available" || isToolStreamingState(state)) {
+  if (state === "output-available" || state === "approval-responded" || isToolStreamingState(state)) {
     return null;
   }
-  const label = statusLabel[state];
   const warn = state === "approval-requested" || state === "output-denied";
-  const bad = state === "output-error";
 
   return (
     <span
       className={cn(
-        "shrink-0 text-[10px] text-muted-foreground/80",
-        warn && "text-[color:var(--cohere-coral)]",
-        bad && "text-destructive"
+        "shrink-0 text-[12px]",
+        warn ? "text-[color:var(--cohere-coral)]" : "text-destructive",
       )}
     >
-      {label}
+      {statusLabel[state]}
     </span>
   );
+}
+
+export const stepRowClassName = cn(
+  "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm py-1 text-left",
+  "font-sans text-[13px] leading-5 text-muted-foreground outline-none transition-colors",
+  "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40",
+);
+
+export const stepIconClassName = "size-3.5 shrink-0 opacity-70";
+
+export function StepVerb({ streaming, children }: { streaming: boolean; children: string }) {
+  return streaming ? (
+    <Shimmer as="span" className="shrink-0" duration={2} spread={2}>
+      {children}
+    </Shimmer>
+  ) : (
+    <span className="shrink-0">{children}</span>
+  );
+}
+
+export function StepDetail({ className, children }: { className?: string; children: ReactNode }) {
+  return <span className={cn("min-w-0 truncate text-muted-foreground/60", className)}>{children}</span>;
+}
+
+function StepFile({ path }: { path: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1" title={path}>
+      <FileTypeIcon file={path} className="size-3.5 shrink-0" />
+      <span className="truncate text-primary">{pathParts(path).name}</span>
+    </span>
+  );
+}
+
+function toolIcon(slug: string): LucideIcon {
+  if (slug === "read") return FileText;
+  if (toolKind(slug) === "file") return FilePen;
+  if (slug === "bash" || slug.endsWith("_process") || slug === "process_logs") return SquareTerminal;
+  if (slug.startsWith("subagent_") || slug.startsWith("crew_")) return Bot;
+  if (slug === "thread_read") return MessageSquareText;
+  return Wrench;
+}
+
+function readPath(slug: string, input: unknown) {
+  return slug === "read" && Predicate.isObject(input) && Predicate.isString(input.path) && input.path ? input.path : undefined;
 }
 
 export type ToolHeaderProps = {
@@ -259,283 +292,53 @@ export type ToolHeaderProps = {
   input?: unknown;
 };
 
-function fileActionToneClassName(failed: boolean, streaming: boolean) {
-  if (failed) return "text-destructive";
-  return streaming ? "text-muted-foreground/70" : "text-muted-foreground/65";
-}
-
-function showsFileApprovalStatus(state: ToolPart["state"]) {
-  return state === "approval-requested" ||
-    state === "approval-responded" ||
-    state === "output-denied";
-}
-
-type ToolHeaderVariantProps = Omit<ToolHeaderProps, "input"> & { streaming: boolean };
-
-function CommandToolHeader({
-  className,
-  slug,
-  state,
-  label,
-  streaming,
-  ...props
-}: ToolHeaderVariantProps & { label: string }) {
-  return (
-    <CollapsibleTrigger
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
-        "font-sans text-[13px] font-medium tracking-tight text-foreground/80",
-        "transition-colors hover:text-foreground",
-        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        "group-data-open:border-b group-data-open:border-border/60",
-        className
-      )}
-      {...props}
-    >
-      <ChevronRight
-        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
-        aria-hidden="true"
-      />
-      <span className="min-w-0 flex-1 overflow-hidden text-left">
-        {streaming ? (
-          <Shimmer
-            as="span"
-            className="block max-w-full truncate align-baseline"
-            duration={2}
-            spread={2}
-          >
-            {label}
-          </Shimmer>
-        ) : (
-          <span className="block truncate">{label}</span>
-        )}
-      </span>
-      <ToolStatusText state={state} />
-      <span className="sr-only">
-        {slug}, {statusLabel[state]}. Toggle for arguments and result.
-      </span>
-    </CollapsibleTrigger>
-  );
-}
-
-function FileToolHeaderName({
-  name,
-  displayDir,
-  streaming,
-}: {
-  name: string;
-  displayDir: string;
-  streaming: boolean;
-}) {
-  return (
-    <span className="min-w-0 flex-1 overflow-hidden">
-      {streaming ? (
-        <Shimmer
-          as="span"
-          className="flex min-w-0 items-baseline gap-1.5"
-          duration={2}
-          spread={2}
-        >
-          <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
-            {name}
-          </span>
-          {displayDir ? (
-            <span className="truncate font-mono text-[10px] text-muted-foreground/50">
-              {displayDir}
-            </span>
-          ) : null}
-        </Shimmer>
-      ) : (
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 font-mono text-[12px] font-medium tracking-tight text-foreground/90">
-            {name}
-          </span>
-          {displayDir ? (
-            <span className="truncate font-mono text-[10px] text-muted-foreground/50">
-              {displayDir}
-            </span>
-          ) : null}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function FileToolHeader({
-  className,
-  slug,
-  state,
-  file,
-  streaming,
-  ...props
-}: ToolHeaderVariantProps & { file: FileToolInput }) {
-  const filePath = file.path ?? "";
-  const { name, dir } = pathParts(filePath || "file");
-  const displayDir = shortDirectory(dir);
-  const action = fileOperationLabel(file.created, isToolStreamingState(state), state === "output-error");
-  const failed = state === "output-error";
-
-  return (
-    <CollapsibleTrigger
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left outline-none",
-        "transition-colors hover:bg-muted/15",
-        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        "group-data-open:border-b group-data-open:border-border/60",
-        className
-      )}
-      {...props}
-    >
-      <ChevronRight
-        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-data-open:rotate-90 motion-reduce:transition-none"
-        aria-hidden="true"
-      />
-      {filePath ? (
-        <FileTypeIcon file={filePath} className="size-3.5 shrink-0 opacity-80" />
-      ) : null}
-      <FileToolHeaderName name={name} displayDir={displayDir} streaming={streaming} />
-      <span
-        className={cn(
-          "shrink-0 font-sans text-[11px] font-medium tracking-tight",
-          fileActionToneClassName(failed, streaming),
-        )}
-      >
-        {streaming ? (
-          <Shimmer as="span" duration={2} spread={2}>
-            {action}
-          </Shimmer>
-        ) : (
-          action
-        )}
-      </span>
-      {showsFileApprovalStatus(state) ? <ToolStatusText state={state} /> : null}
-      <span className="sr-only">
-        {action} {filePath || slug}, {statusLabel[state]}. Toggle for arguments and result.
-      </span>
-    </CollapsibleTrigger>
-  );
-}
-
-function ToolHeaderLine({
-  label,
-  summary,
-}: {
-  label: string;
-  summary: string;
-}) {
-  return (
-    <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0 font-medium text-muted-foreground">
-        {label}
-      </span>
-      {summary ? (
-        <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground/70">{summary}</span>
-      ) : null}
-    </span>
-  );
-}
-
-function GenericToolHeader({
-  className,
-  slug,
-  state,
-  label,
-  summary,
-  streaming,
-  ...props
-}: ToolHeaderVariantProps & { label: string; summary: string }) {
-  const lineText = [label, summary].filter(Boolean).join(" ");
-
-  return (
-    <CollapsibleTrigger
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-2 py-0.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        className
-      )}
-      {...props}
-    >
-      <span className="min-w-0 flex-1 overflow-hidden text-left">
-        {streaming ? (
-          <Shimmer
-            as="span"
-            className="block max-w-full truncate align-baseline text-[11px]"
-            duration={2}
-            spread={2}
-          >
-            {lineText || label}
-          </Shimmer>
-        ) : (
-          <ToolHeaderLine label={label} summary={summary} />
-        )}
-      </span>
-      <ToolStatusText state={state} />
-      <span className="sr-only">
-        {slug}, {statusLabel[state]}. Toggle for arguments and result.
-      </span>
-    </CollapsibleTrigger>
-  );
-}
-
-export const ToolHeader = ({
-  className,
-  slug,
-  state,
-  input,
-  ...props
-}: ToolHeaderProps) => {
+function ToolStepLine({ slug, state, input }: Omit<ToolHeaderProps, "className">) {
   const streaming = isToolStreamingState(state);
-
+  const Icon = toolIcon(slug);
   const file = fileToolInput(slug, input);
+  const path = file?.path ?? readPath(slug, input);
+  let verb: string;
+  let detail: ReactNode = null;
 
   if (toolKind(slug) === "command") {
-    return (
-      <CommandToolHeader
-        className={className}
-        slug={slug}
-        state={state}
-        label={commandLabel(input)}
-        streaming={streaming}
-        {...props}
-      />
-    );
-  }
-
-  if (file) {
-    return (
-      <FileToolHeader
-        className={className}
-        slug={slug}
-        state={state}
-        file={file}
-        streaming={streaming}
-        {...props}
-      />
-    );
+    const command = commandFromInput(input).replace(/\s+/g, " ");
+    verb = streaming ? "Running" : command ? "Ran" : "Ran a command";
+    detail = command ? <StepDetail className="font-mono text-[12px]">{command}</StepDetail> : null;
+  } else if (file) {
+    verb = fileOperationLabel(file.created, streaming, state === "output-error");
+  } else {
+    verb = displayToolLabel(slug);
+    const summary = path ? "" : formatToolSummaryLine(slug, input);
+    detail = summary ? <StepDetail>{summary}</StepDetail> : null;
   }
 
   return (
-    <GenericToolHeader
-      className={className}
-      slug={slug}
-      state={state}
-      label={displayToolLabel(slug)}
-      summary={formatToolSummaryLine(slug, input)}
-      streaming={streaming}
-      {...props}
-    />
+    <>
+      <Icon className={stepIconClassName} aria-hidden="true" />
+      <StepVerb streaming={streaming}>{verb}</StepVerb>
+      {path ? <StepFile path={path} /> : detail}
+      {file && state === "output-error" ? null : <ToolStatusText state={state} />}
+    </>
   );
-};
+}
+
+export const ToolHeader = ({ className, slug, state, input, ...props }: ToolHeaderProps) => (
+  <CollapsibleTrigger className={cn(stepRowClassName, className)} {...props}>
+    <ToolStepLine slug={slug} state={state} input={input} />
+    <span className="sr-only">
+      {slug}, {statusLabel[state]}. Toggle for arguments and result.
+    </span>
+  </CollapsibleTrigger>
+);
 
 export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
 
 export const ToolContent = ({ className, ...props }: ToolContentProps) => (
   <CollapsibleContent
     className={cn(
-      "mt-1 pt-1.5 text-[11px] text-muted-foreground/70 outline-none",
+      "mb-1.5 ml-5.5 mt-0.5 overflow-hidden rounded-lg border border-border/60 bg-card/60 text-[12px] text-muted-foreground outline-none empty:hidden",
       "data-closed:animate-out data-closed:fade-out-0 data-closed:slide-out-to-top-1",
       "data-open:animate-in data-open:slide-in-from-top-1",
-      "group-data-[tool=command]:m-0 group-data-[tool=command]:space-y-0 group-data-[tool=command]:p-0",
-      "group-data-[tool=file]:m-0 group-data-[tool=file]:p-0 group-data-[tool=file]:pt-0",
       "motion-reduce:animate-none",
       className
     )}
@@ -593,7 +396,7 @@ function StreamingCodePreview({
   const preview = streamingPreviewCode(code);
 
   return (
-    <section className="overflow-hidden border border-border/60 bg-card text-foreground">
+    <section className="overflow-hidden text-foreground">
       <div className="flex min-w-0 items-baseline gap-2 border-b border-border/50 bg-muted/20 px-2.5 py-1.5 font-sans">
         <h4 className="shrink-0 text-[11px] font-medium leading-none text-muted-foreground">
           {title}
@@ -634,7 +437,7 @@ type ToolInputBodyProps = Omit<ToolInputProps, "state" | "slug">;
 
 function FileToolInputPreview({ className, file, ...props }: Omit<ToolInputBodyProps, "input"> & { file: FileToolInput }) {
   return file.contents.length > 0 ? (
-    <div className={cn("space-y-3", className)} {...props}>
+    <div className={cn("divide-y divide-border/50", className)} {...props}>
       {file.contents.map((code, index) => (
         <StreamingCodePreview
           key={index}
@@ -656,7 +459,7 @@ function CommandToolInput({ className, input, ...props }: ToolInputBodyProps) {
   }
 
   return (
-    <div className={cn("px-3.5 pt-3", className)} {...props}>
+    <div className={cn("px-3 pt-2.5", className)} {...props}>
       <div className="flex min-w-0 items-start gap-2 font-mono text-[12px] leading-relaxed text-muted-foreground">
         <span className="shrink-0 select-none text-muted-foreground/55">$</span>
         <code className="min-w-0 flex-1 whitespace-pre-wrap break-words bg-transparent p-0 text-[inherit] leading-[inherit]">
@@ -672,9 +475,9 @@ function GenericToolInput({ className, input, ...props }: ToolInputBodyProps) {
   const useKv = asRecord && isShallowDisplayable(asRecord);
 
   return (
-    <div className={cn("space-y-0.5", className)} {...props}>
+    <div className={cn("px-3 py-2.5", className)} {...props}>
       {useKv ? (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[11px] leading-snug">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-[12px] leading-relaxed">
           {shallowEntries(asRecord).map(([k, v]) => (
             <Fragment key={k}>
               <dt className="text-muted-foreground/70">{k}</dt>
@@ -736,8 +539,8 @@ function ToolOutputBody({
       </div>
     );
   }
-  if (toolKind(slug) === "command" && !output) {
-    return <div className="font-sans text-[12px] leading-relaxed text-muted-foreground/60">No output</div>;
+  if (toolKind(slug) === "command" && (output == null || typeof output === "string")) {
+    return <CommandOutputText output={output ?? ""} />;
   }
   if (isContentDetailsOutput(output)) {
     const deferred = deferredToolContent(output);
@@ -762,14 +565,7 @@ function ToolOutputBody({
   if (typeof output === "string") {
     return (
       <div className="[&_pre]:rounded-none [&_pre]:border-0 [&_pre]:bg-transparent">
-        <CodeBlock
-          className={cn(
-            toolKind(slug) === "command" &&
-              "rounded-none border-0 bg-transparent text-muted-foreground [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:!text-inherit [&_code]:!text-[12px] [&_code]:!leading-relaxed dark:[&_pre]:!bg-transparent dark:[&_pre]:!text-inherit"
-          )}
-          code={output}
-          language={toolKind(slug) === "command" ? PLAIN_TEXT_LANG : "json"}
-        />
+        <CodeBlock code={output} language="json" />
       </div>
     );
   }
@@ -790,9 +586,8 @@ export const ToolOutput = ({
   return (
     <div
       className={cn(
-        "mt-1.5 space-y-0.5 pt-1",
-        toolKind(slug) === "command" && "m-0 px-3.5 pb-3 pt-2.5",
-        toolKind(slug) === "file" && "m-0 p-0",
+        toolKind(slug) === "command" && "px-3 pb-2.5 pt-2",
+        toolKind(slug) === "other" && "border-t border-border/50 px-3 py-2.5",
         className,
       )}
       {...props}
@@ -800,7 +595,7 @@ export const ToolOutput = ({
       <div
         className={cn(
           "overflow-x-auto [&_table]:w-full",
-          toolKind(slug) === "command" ? "text-[12px]" : "text-[13px]",
+          "text-[12px]",
           toolOutputToneClassName(slug, errorText),
         )}
       >
@@ -822,41 +617,18 @@ export type ExploreToolRowProps = {
 };
 
 export const ExploreToolRow = ({ slug, input, state, onOpen }: ExploreToolRowProps) => {
-  const label = displayToolLabel(slug);
-  const summary = formatToolSummaryLine(slug, input);
-  const streaming = isToolStreamingState(state);
-  const className = "flex w-full items-center gap-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground/60";
-  const content = (
-    <>
-      {streaming ? (
-        <Shimmer as="span" className="block max-w-full truncate align-baseline" duration={2} spread={2}>
-          {[label, summary].filter(Boolean).join(" ")}
-        </Shimmer>
-      ) : (
-        <span className="flex min-w-0 items-baseline gap-1.5 truncate">
-          <span className="shrink-0 font-medium text-muted-foreground/80">{label}</span>
-          {summary ? (
-            <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground/50">{summary}</span>
-          ) : null}
-        </span>
-      )}
-      <ToolStatusText state={state} />
-    </>
-  );
+  const line = <ToolStepLine slug={slug} state={state} input={input} />;
 
   return onOpen ? (
     <button
       type="button"
-      title={`Open ${summary || label}`}
+      title={`Open ${formatToolSummaryLine(slug, input) || displayToolLabel(slug)}`}
       onClick={onOpen}
-      className={cn(
-        className,
-        "-mx-1 w-[calc(100%+0.5rem)] cursor-pointer rounded-sm px-1 text-left outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring",
-      )}
+      className={stepRowClassName}
     >
-      {content}
+      {line}
     </button>
   ) : (
-    <div className={className}>{content}</div>
+    <div className={cn(stepRowClassName, "cursor-default hover:text-muted-foreground")}>{line}</div>
   );
 };
