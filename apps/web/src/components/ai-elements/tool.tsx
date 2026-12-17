@@ -6,7 +6,7 @@ import {
 import { cn } from "@autopr/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useConvex } from "convex/react";
-import { Bot, FilePen, FileText, MessageSquareText, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
+import { Bot, File, MessageSquare, Pencil, Plus, Terminal, Users, Wrench, X, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useState } from "react";
 import type { BundledLanguage } from "shiki";
@@ -224,30 +224,25 @@ const statusLabel: Record<ToolPart["state"], string> = {
 };
 
 function ToolStatusText({ state }: { state: ToolPart["state"] }) {
-  if (state === "output-available" || state === "approval-responded" || isToolStreamingState(state)) {
+  if (state === "output-available" || state === "output-error" || state === "approval-responded" || isToolStreamingState(state)) {
     return null;
   }
-  const warn = state === "approval-requested" || state === "output-denied";
-
   return (
-    <span
-      className={cn(
-        "shrink-0 text-[12px]",
-        warn ? "text-[color:var(--cohere-coral)]" : "text-destructive",
-      )}
-    >
+    <span className="shrink-0 text-[12px] text-[color:var(--cohere-coral)]">
       {statusLabel[state]}
     </span>
   );
 }
 
 export const stepRowClassName = cn(
-  "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm py-1 text-left",
+  "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-sm py-1.5 text-left",
   "font-sans text-[13px] leading-5 text-muted-foreground outline-none transition-colors",
   "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40",
 );
 
-export const stepIconClassName = "size-3.5 shrink-0 opacity-70";
+export const stepIconClassName = "size-3.5 shrink-0 stroke-[1.5] text-muted-foreground/60";
+
+export const stepIndentClassName = "pl-6";
 
 export function StepVerb({ streaming, children }: { streaming: boolean; children: string }) {
   return streaming ? (
@@ -272,13 +267,24 @@ function StepFile({ path }: { path: string }) {
   );
 }
 
-function toolIcon(slug: string): LucideIcon {
-  if (slug === "read") return FileText;
-  if (toolKind(slug) === "file") return FilePen;
-  if (slug === "bash" || slug.endsWith("_process") || slug === "process_logs") return SquareTerminal;
-  if (slug.startsWith("subagent_") || slug.startsWith("crew_")) return Bot;
-  if (slug === "thread_read") return MessageSquareText;
-  return Wrench;
+const TOOL_ICONS: Record<string, LucideIcon> = {
+  bash: Terminal,
+  read: File,
+  edit: Pencil,
+  apply_patch: Pencil,
+  write: Plus,
+  start_process: Terminal,
+  stop_process: Terminal,
+  process_logs: Terminal,
+  thread_read: MessageSquare,
+};
+
+function toolIcon(slug: string, state: ToolPart["state"], created: boolean | undefined): LucideIcon {
+  if (state === "output-error") return X;
+  if (created) return Plus;
+  if (slug.startsWith("subagent_")) return Bot;
+  if (slug.startsWith("crew_")) return Users;
+  return TOOL_ICONS[slug] ?? Wrench;
 }
 
 function readPath(slug: string, input: unknown) {
@@ -294,8 +300,8 @@ export type ToolHeaderProps = {
 
 function ToolStepLine({ slug, state, input }: Omit<ToolHeaderProps, "className">) {
   const streaming = isToolStreamingState(state);
-  const Icon = toolIcon(slug);
   const file = fileToolInput(slug, input);
+  const Icon = toolIcon(slug, state, file?.created);
   const path = file?.path ?? readPath(slug, input);
   let verb: string;
   let detail: ReactNode = null;
@@ -314,10 +320,13 @@ function ToolStepLine({ slug, state, input }: Omit<ToolHeaderProps, "className">
 
   return (
     <>
-      <Icon className={stepIconClassName} aria-hidden="true" />
+      <Icon
+        className={cn(stepIconClassName, state === "output-error" && "text-destructive/80")}
+        aria-hidden="true"
+      />
       <StepVerb streaming={streaming}>{verb}</StepVerb>
       {path ? <StepFile path={path} /> : detail}
-      {file && state === "output-error" ? null : <ToolStatusText state={state} />}
+      <ToolStatusText state={state} />
     </>
   );
 }
@@ -336,7 +345,7 @@ export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
 export const ToolContent = ({ className, ...props }: ToolContentProps) => (
   <CollapsibleContent
     className={cn(
-      "mb-1.5 ml-5.5 mt-0.5 overflow-hidden rounded-lg border border-border/60 bg-card/60 text-[12px] text-muted-foreground outline-none empty:hidden",
+      "mb-2 ml-6 mt-0.5 overflow-hidden rounded-lg border border-border/60 bg-card/60 text-[12px] text-muted-foreground outline-none empty:hidden",
       "data-closed:animate-out data-closed:fade-out-0 data-closed:slide-out-to-top-1",
       "data-open:animate-in data-open:slide-in-from-top-1",
       "motion-reduce:animate-none",
@@ -534,9 +543,9 @@ function ToolOutputBody({
 }: Pick<ToolOutputProps, "output" | "errorText" | "slug">) {
   if (errorText) {
     return (
-      <div className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words py-0.5 text-[12px] leading-relaxed text-destructive">
+      <pre className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-destructive/85">
         {errorText}
-      </div>
+      </pre>
     );
   }
   if (toolKind(slug) === "command" && (output == null || typeof output === "string")) {

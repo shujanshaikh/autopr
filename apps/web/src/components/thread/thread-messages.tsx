@@ -23,7 +23,7 @@ import {
   isToolUIPart,
 } from "@autopr/shared/ui-message-parts";
 import type { UIMessage } from "ai";
-import { Check, ChevronDown, Copy, Files } from "lucide-react";
+import { Check, ChevronDown, Copy, Search } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -68,6 +68,7 @@ import {
   StepDetail,
   StepVerb,
   stepIconClassName,
+  stepIndentClassName,
   stepRowClassName,
 } from "#/components/ai-elements/tool";
 import type { ToolPart } from "#/lib/tool-parts";
@@ -275,11 +276,11 @@ function ExploreToolGroup({
         onClick={() => setIsOpen((prev) => !prev)}
         className={stepRowClassName}
       >
-        <Files className={stepIconClassName} aria-hidden="true" />
+        <Search className={stepIconClassName} aria-hidden="true" />
         <StepVerb streaming={anyStreaming}>{anyStreaming ? "Exploring" : "Explored"}</StepVerb>
         <StepDetail>{summaryParts.join(", ")}</StepDetail>
       </button>
-      {isOpen ? <div className="pl-5.5">{rows}</div> : null}
+      {isOpen ? <div className={stepIndentClassName}>{rows}</div> : null}
     </div>
   );
 }
@@ -626,7 +627,7 @@ export function ThreadMessages({
           const response = (
             <MessageResponse
               key={`${keyScope}-text-${stableKey}`}
-              className={cn(location === "run-details" && "py-1.5 !text-muted-foreground")}
+              className={cn(location === "run-details" && "py-2 !text-muted-foreground")}
               isAnimating={partState === "streaming"}
             >
               {part.text}

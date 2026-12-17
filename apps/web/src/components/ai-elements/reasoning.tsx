@@ -4,7 +4,7 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
-import { Brain } from "lucide-react";
+import { Lightbulb } from "lucide-react";
 import type { ComponentProps } from "react";
 import {
   createContext,
@@ -143,7 +143,7 @@ export const ReasoningTrigger = memo(
       <CollapsibleTrigger
         data-streaming={isStreaming || undefined}
         className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-sm py-1 text-left",
+          "flex w-full min-w-0 items-center gap-2.5 rounded-sm py-1.5 text-left",
           "text-[13px] leading-5 text-muted-foreground",
           "transition-colors hover:text-foreground",
           "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
@@ -153,7 +153,7 @@ export const ReasoningTrigger = memo(
       >
         {children ?? (
           <>
-            <Brain className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            <Lightbulb className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground/60" aria-hidden="true" />
             {thinkingMessage(isStreaming, duration)}
           </>
         )}
@@ -176,13 +176,13 @@ export const ReasoningContent = memo(
     return (
     <CollapsibleContent
       className={cn(
-        "mb-1.5 mt-0.5 overflow-hidden",
+        "mb-2 mt-0.5 overflow-hidden",
         "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
         className
       )}
       {...props}
     >
-      <div className="ml-[7px] border-l border-border/50 pl-3.5 text-muted-foreground">
+      <div className="ml-[7px] border-l border-border/50 pl-4 text-muted-foreground">
         <Streamdown key={key} className="sd-render sd-render-soft" components={baseMarkdownComponents} plugins={plugins}>
           {children}
         </Streamdown>
