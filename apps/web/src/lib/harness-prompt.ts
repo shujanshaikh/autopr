@@ -1,4 +1,5 @@
 import type { TurnMachine } from "@autopr/agent";
+import { isVideo } from "@autopr/shared/prompt-file-part";
 import { DRIVE_INSTRUCTIONS_FILE, DRIVE_SANDBOX_DIR, driveSandboxDir, formatDriveBytes } from "@autopr/shared/drive";
 
 export interface WorkspaceContext {
@@ -99,8 +100,11 @@ export const turnContext = (context: TurnContext) => tagged("autopr_context", [
   driveStorageLine(context.machine?.drive),
 ]);
 
-export function requestText(text: string, attachments: readonly string[]) {
-  return attachments.length > 0
-    ? `${text.trim()}\n\nAttached files, saved on this machine:\n${attachments.map((path) => `- ${path}`).join("\n")}`
-    : text.trim();
+export function requestText(text: string, attachments: readonly { readonly path: string; readonly mediaType: string }[]) {
+  if (attachments.length === 0) return text.trim();
+  const files = `Attached files, saved on this machine:\n${attachments.map(({ path }) => `- ${path}`).join("\n")}`;
+  const videoNote = attachments.some(({ mediaType }) => isVideo(mediaType))
+    ? "\n\nYou can't watch videos directly. Get a video's length with ffprobe, extract frames with ffmpeg (install it if it is missing), and read the frames as images."
+    : "";
+  return `${text.trim()}\n\n${files}${videoNote}`;
 }
