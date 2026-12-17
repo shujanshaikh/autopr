@@ -6,6 +6,7 @@ vi.mock("#/lib/harness-text-server", () => ({ generateHarnessText: vi.fn() }));
 import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
+import { DEFAULT_USER_PREFERENCES, type UserPreferences } from "@autopr/backend/convex/lib/userPreferences";
 import { describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Effect, Layer, Redacted } from "effect";
@@ -23,7 +24,10 @@ const temporary = createThreadFeatureBranch(DEFAULT_THREAD_TITLE, "thread-1");
 const project = { projectId: "project-1", repoOwner: "acme", repoName: "widget" } as Doc<"projects">;
 const checkedOut = { worktreeStatus: "ready", sandboxId: "machine-1", baseBranch: "main", worktreePath: "/home/user/widget", headSha: "abc" } as const;
 
-function setup(state: Partial<Doc<"threads">>, options: { readyOnceTitled?: boolean } = {}) {
+function setup(
+  state: Partial<Doc<"threads">>,
+  options: { readyOnceTitled?: boolean; preferences?: Partial<UserPreferences> } = {},
+) {
   let thread = {
     threadId: "thread-1", projectId: "project-1", title: DEFAULT_THREAD_TITLE, featureBranch: temporary, worktreeStatus: "provisioning", ...state,
   } as Doc<"threads">;
@@ -31,6 +35,7 @@ function setup(state: Partial<Doc<"threads">>, options: { readyOnceTitled?: bool
   const commands: string[] = [];
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     "threads:get": () => thread,
+    "userSettings:get": () => ({ favoriteModelKeys: [], ...DEFAULT_USER_PREFERENCES, ...options.preferences }),
     "threads:updateGeneratedTitle": ({ title }) => {
       thread = { ...thread, title: title as string, ...(options.readyOnceTitled ? checkedOut : {}) };
       return true;
@@ -103,6 +108,28 @@ describe("nameThread", () => {
     return Effect.gen(function* () {
       expect(yield* naming.name).toMatchObject({ updated: false, branch: "autopr/speed-up-dashboard-loading" });
       expect(generateHarnessText).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("asks the model for a work-type prefix when the user picked semantic branch names", () => {
+    vi.mocked(generateHarnessText).mockReturnValue(
+      Effect.succeed('{"title":"Speed up dashboard loading","branch":"perf/faster-dashboard"}') as ReturnType<typeof generateHarnessText>,
+    );
+    const naming = setup({}, { preferences: { branchNaming: "semantic" } });
+    return Effect.gen(function* () {
+      expect(yield* naming.name).toMatchObject({ branch: "perf/faster-dashboard" });
+      expect(vi.mocked(generateHarnessText).mock.calls[0]?.[0].prompt).toContain("fix/login-timeout");
+    });
+  });
+
+  it.effect("still names a titled thread's leftover branch with the model when the user picked semantic names", () => {
+    vi.mocked(generateHarnessText).mockReturnValue(
+      Effect.succeed('{"title":"Ignored","branch":"fix/dashboard-timeout"}') as ReturnType<typeof generateHarnessText>,
+    );
+    const naming = setup({ ...checkedOut, title: "Speed up dashboard loading" }, { preferences: { branchNaming: "semantic" } });
+    return Effect.gen(function* () {
+      expect(yield* naming.name).toMatchObject({ title: "Speed up dashboard loading", updated: false, branch: "fix/dashboard-timeout" });
+      expect(generateHarnessText).toHaveBeenCalledTimes(1);
     });
   });
 });

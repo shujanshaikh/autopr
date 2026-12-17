@@ -1,5 +1,7 @@
 import { type Infer, v } from "convex/values";
 
+import type { BranchNaming } from "./userPreferences";
+
 export const workspaceModeValidator = v.union(v.literal("checkout"), v.literal("worktree"));
 export const worktreeStatusValidator = v.union(
   v.literal("pending"),
@@ -57,14 +59,48 @@ export function isTemporaryThreadFeatureBranch(branch: string | undefined, threa
   return branch === createThreadFeatureBranch(DEFAULT_THREAD_TITLE, threadId);
 }
 
-export function createSemanticFeatureBranch(value: string) {
-  const withoutRefPrefix = value
-    .trim()
-    .replace(/^refs\/heads\//i, "")
-    .replace(/^(?:autopr|feature|feat|fix|chore)\//i, "");
-  const slug = safeIdentifier(withoutRefPrefix, "project-changes");
-  const availableSlugLength = MAX_BRANCH_LENGTH - "autopr/".length;
-  return `autopr/${slug.slice(0, availableSlugLength).replace(/-+$/g, "") || "project-changes"}`;
+export const SEMANTIC_BRANCH_PREFIXES = ["feat", "fix", "refactor", "perf", "docs", "test", "chore", "build", "ci", "style"] as const;
+const SEMANTIC_PREFIX_ALIASES: Record<string, (typeof SEMANTIC_BRANCH_PREFIXES)[number]> = {
+  feature: "feat",
+  bugfix: "fix",
+  hotfix: "fix",
+};
+const FALLBACK_BRANCH_SLUG = "project-changes";
+const MAX_CUSTOM_BRANCH_SEGMENTS = 4;
+
+function branchParts(value: string) {
+  return value.trim().replace(/^refs\/heads\//i, "").split("/").map((part) => part.trim()).filter(Boolean);
+}
+
+function withSlug(prefix: string, words: readonly string[]) {
+  const slug = safeIdentifier(words.join("-"), FALLBACK_BRANCH_SLUG);
+  const available = MAX_BRANCH_LENGTH - prefix.length - 1;
+  return `${prefix}/${slug.slice(0, available).replace(/-+$/g, "") || FALLBACK_BRANCH_SLUG}`;
+}
+
+function staticFeatureBranch(parts: readonly string[]) {
+  const words = parts.length > 1 && /^(?:autopr|feature|feat|fix|chore)$/i.test(parts[0] ?? "") ? parts.slice(1) : parts;
+  return withSlug("autopr", words);
+}
+
+function semanticFeatureBranch(allParts: readonly string[]) {
+  const parts = allParts.length > 1 && allParts[0]?.toLowerCase() === "autopr" ? allParts.slice(1) : allParts;
+  const first = parts[0]?.toLowerCase() ?? "";
+  const prefix = SEMANTIC_BRANCH_PREFIXES.find((candidate) => candidate === first) ?? SEMANTIC_PREFIX_ALIASES[first];
+  return prefix && parts.length > 1 ? withSlug(prefix, parts.slice(1)) : withSlug("feat", parts);
+}
+
+function customFeatureBranch(parts: readonly string[]) {
+  const segments = parts.slice(0, MAX_CUSTOM_BRANCH_SEGMENTS).map((part) => safeIdentifier(part, ""));
+  const branch = segments.filter(Boolean).join("/").slice(0, MAX_BRANCH_LENGTH).replace(/[-/]+$/g, "");
+  return branch || withSlug("autopr", parts);
+}
+
+export function createGeneratedFeatureBranch(value: string, naming: BranchNaming) {
+  const parts = branchParts(value);
+  if (naming === "semantic") return semanticFeatureBranch(parts);
+  if (naming === "custom") return customFeatureBranch(parts);
+  return staticFeatureBranch(parts);
 }
 
 export function resolveAvailableThreadFeatureBranch(

@@ -4,7 +4,7 @@ import { Clock, Effect } from "effect";
 import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { currentUserId, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
-import { userPreferencesPatchFields, userPreferencesValidator } from "./lib/userPreferences";
+import { MAX_GIT_INSTRUCTIONS_LENGTH, userPreferencesPatchFields, userPreferencesValidator } from "./lib/userPreferences";
 import { findUserSettings, getUserSettingsForAuthor } from "./lib/userSettings";
 
 const userSettingsValidator = v.object({
@@ -13,6 +13,8 @@ const userSettingsValidator = v.object({
 });
 
 const MAX_FAVORITE_MODELS = 50;
+
+const instructionsText = (value: string) => value.trim().slice(0, MAX_GIT_INSTRUCTIONS_LENGTH);
 
 const saveUserSettings = Effect.fnUntraced(function* (
   authorId: string,
@@ -57,7 +59,13 @@ export const setPreferences = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const existing = yield* findUserSettings(authorId);
-    const patch = args.sidebarPages ? { ...args, sidebarPages: [...new Set(args.sidebarPages)] } : args;
+    const { commitInstructions, branchInstructions, ...rest } = args;
+    const patch = {
+      ...rest,
+      ...(args.sidebarPages ? { sidebarPages: [...new Set(args.sidebarPages)] } : {}),
+      ...(commitInstructions === undefined ? {} : { commitInstructions: instructionsText(commitInstructions) }),
+      ...(branchInstructions === undefined ? {} : { branchInstructions: instructionsText(branchInstructions) }),
+    };
     return yield* saveUserSettings(authorId, existing, patch);
   })),
 });

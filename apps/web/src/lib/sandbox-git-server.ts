@@ -274,6 +274,9 @@ const stageChanges = (repo: SandboxRepo) => Effect.andThen(
   repo.git(`reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`),
 );
 
+const RECENT_SUBJECTS = "log -n 15 --no-merges --format=%s";
+const subjectsFrom = (result: GitResult) => result.exitCode === 0 ? result.stdout.trim() : "";
+
 export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo) {
   const status = (yield* repo.git("status --porcelain")).output.trim();
   if (!status) return yield* new SandboxNoChangesError({ message: "There are no sandbox changes to commit." });
@@ -282,7 +285,8 @@ export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: Sandbox
   const branch = yield* namedBranch(repo);
   const stat = (yield* repo.git("diff --cached --stat")).output.trim();
   const patch = (yield* repo.git("diff --cached --no-ext-diff --unified=3")).output.trim();
-  return { branch, status, diff: [stat, patch].filter(Boolean).join("\n") };
+  const recentSubjects = subjectsFrom(yield* repo.git(RECENT_SUBJECTS, { allowFailure: true }));
+  return { branch, status, diff: [stat, patch].filter(Boolean).join("\n"), recentSubjects };
 });
 
 export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRepo, options: {
@@ -429,9 +433,10 @@ export const readPullRequestContext = Effect.fn("readPullRequestContext")(functi
   ));
   const range = shellQuote(`${remoteBase}..HEAD`);
   const mergeRange = shellQuote(`${remoteBase}...HEAD`);
-  const [count, commits, stat, patch, template] = yield* Effect.all([
+  const [count, commits, baseSubjects, stat, patch, template] = yield* Effect.all([
     repo.git(`rev-list --count ${range}`),
     repo.git(`log --format='%h %s' ${range}`),
+    repo.git(`${RECENT_SUBJECTS} ${shellQuote(remoteBase)}`, { allowFailure: true }),
     repo.git(`diff --stat ${mergeRange}`),
     repo.git(`diff --no-ext-diff --unified=3 ${mergeRange}`),
     repo.run([
@@ -447,6 +452,7 @@ export const readPullRequestContext = Effect.fn("readPullRequestContext")(functi
   return {
     commitsAhead,
     commitSummary: commits.output.trim(),
+    baseSubjects: subjectsFrom(baseSubjects),
     diffSummary: stat.output.trim(),
     diffPatch: patch.output.trim(),
     template: template.output.trim() || undefined,

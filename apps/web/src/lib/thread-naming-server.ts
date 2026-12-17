@@ -3,7 +3,7 @@ import "@tanstack/react-start/server-only";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import {
-  createSemanticFeatureBranch,
+  createGeneratedFeatureBranch,
   DEFAULT_THREAD_TITLE,
   isTemporaryThreadFeatureBranch,
   readyThreadWorktree,
@@ -13,6 +13,7 @@ import { Effect } from "effect";
 import { ApiError } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { generateThreadNames } from "#/lib/generated-git-metadata";
+import { userGitConventions } from "#/lib/git-conventions-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
 import { openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
@@ -74,9 +75,10 @@ export const nameThread = Effect.fn("nameThread")(function* (project: Doc<"proje
   }
 
   const untitled = thread.title === DEFAULT_THREAD_TITLE;
-  const { title, branch: preferredBranch } = regenerating || untitled
-    ? yield* generateThreadNames({ projectId: project.projectId, threadId, message })
-    : { title: thread.title, branch: createSemanticFeatureBranch(thread.title) };
+  const conventions = yield* userGitConventions;
+  const generate = generateThreadNames({ projectId: project.projectId, threadId, message, conventions });
+  const names = regenerating || untitled ? yield* generate : undefined;
+  const title = names?.title ?? thread.title;
   if (regenerating) {
     return { title, updated: yield* convex.mutation(api.threads.updateRegeneratedTitle, { threadId, title, expectedTitle: thread.title }) };
   }
@@ -84,6 +86,9 @@ export const nameThread = Effect.fn("nameThread")(function* (project: Doc<"proje
 
   const latest = yield* convex.query(api.threads.get, { threadId });
   if (!latest || !isTemporaryThreadFeatureBranch(latest.featureBranch, threadId)) return { title, updated };
+  const preferredBranch = names?.branch ?? (conventions.branchNaming === "static"
+    ? createGeneratedFeatureBranch(thread.title, "static")
+    : (yield* generate).branch);
   const claimed = readyThreadWorktree(latest) ? null : yield* claimBranchBeforeCheckout(project, threadId, preferredBranch);
   return { title, updated, branch: claimed ?? (yield* renameCheckedOutBranch(project, threadId, preferredBranch)) };
 });

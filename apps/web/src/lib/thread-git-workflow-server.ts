@@ -25,6 +25,7 @@ import {
   generateCommitMessage,
   generatePullRequestContent,
 } from "#/lib/generated-git-metadata";
+import { userGitConventions } from "#/lib/git-conventions-server";
 import {
   executeResumableGitWorkflow,
   failedGitWorkflowPhase,
@@ -310,7 +311,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           if (!inspected.hasChanges) return yield* new SandboxNoChangesError({ message: "There are no workspace changes to commit." });
           const prepared = yield* prepareCommit(repo);
           diagnostics = (yield* validateStagedChanges(repo)).diagnostics;
-          commitMessage ??= yield* generateCommitMessage({ ...metadataContext, ...prepared });
+          commitMessage ??= yield* generateCommitMessage({ ...metadataContext, ...prepared, conventions: yield* userGitConventions });
         } else if (inspected.hasChanges) {
           return yield* new GitWorkflowPhaseError({
             code: "UNCOMMITTED_CHANGES",
@@ -407,12 +408,14 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
             ? { title: operation.pullRequestTitle, body: operation.pullRequestBody }
             : yield* generatePullRequestContent({
                 ...metadataContext,
+                conventions: yield* userGitConventions,
                 baseBranch: prBaseBranch,
                 headBranch: head.reference,
                 commitSummary: context.commitSummary,
                 diffSummary: context.diffSummary,
                 diffPatch: context.diffPatch,
                 template: context.template,
+                baseSubjects: context.baseSubjects,
               });
           const screenshots = yield* convex.action(api.recordingArtifactActions.uploadScreenshots, { projectId, threadId }).pipe(
             Effect.timeout(SCREENSHOT_UPLOAD_TIMEOUT),

@@ -16,6 +16,8 @@ import { nanoid } from "nanoid";
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
 import { ApiError, loadThread } from "#/lib/api-route-server";
 import { chatGPTModels } from "#/lib/chatgpt-server";
+import { agentGitConventionsNote } from "#/lib/git-conventions";
+import { userGitConventions } from "#/lib/git-conventions-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
@@ -191,9 +193,10 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   ], { concurrency: "unbounded" });
   const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
   const reserved = yield* convex.query(api.threads.get, { threadId });
-  const [pilot, mainThreadNote] = yield* Effect.all([
+  const [pilot, mainThreadNote, gitConventionsNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
     parentThreadId ? mainThreadExchange(parentThreadId) : Effect.succeed(undefined),
+    Effect.map(userGitConventions, agentGitConventionsNote),
   ], { concurrency: "unbounded" });
   const started = yield* triggerCall(() => tasks.trigger<typeof agentTask>(
     AGENT_TASK_ID,
@@ -217,6 +220,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         repository: project.repoFullName,
         sideThread: Boolean(parentThreadId),
         ...(mainThreadNote ? { mainThreadNote } : {}),
+        ...(gitConventionsNote ? { gitConventionsNote } : {}),
       },
       prompt: {
         text: promptText(promptMessage ?? userMessage),

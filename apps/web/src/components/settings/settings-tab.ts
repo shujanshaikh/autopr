@@ -1,4 +1,4 @@
-export const SETTINGS_TAB_IDS = ["general", "models", "sandboxes", "drive", "projects"] as const;
+export const SETTINGS_TAB_IDS = ["general", "models", "sandboxes", "git", "drive", "projects"] as const;
 
 export type SettingsTab = (typeof SETTINGS_TAB_IDS)[number];
 

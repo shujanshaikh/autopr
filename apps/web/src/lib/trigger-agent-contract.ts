@@ -91,6 +91,7 @@ export interface AgentTaskOptions extends ThreadRunContext {
   repository?: string;
   sideThread?: boolean;
   mainThreadNote?: string;
+  gitConventionsNote?: string;
 }
 
 export interface AgentPromptFile {

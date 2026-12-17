@@ -12,6 +12,7 @@ import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  GitBranch,
   HardDrive,
   FolderGit2,
   LogOut,
@@ -40,6 +41,7 @@ import {
 } from "@autopr/backend/convex/lib/userPreferences";
 
 import { SettingsDrive } from "./settings-drive";
+import { SettingsGit } from "./settings-git";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
 import { SettingsProjects } from "./settings-projects";
@@ -79,6 +81,14 @@ const SETTINGS_TABS = [
     description: "The Boat account your sandboxes run on, and when they are deleted.",
     keywords: "boat sandbox account connect sign in bring your own cleanup delete unused days merged",
     icon: BoatLogo,
+  },
+  {
+    id: "git",
+    label: "Git",
+    group: "Agents",
+    description: "How agents write commits and pull requests, and name branches.",
+    keywords: "git commit commits pull request pr conventional commits branch branches naming prefix autopr semantic custom instructions",
+    icon: GitBranch,
   },
   {
     id: "drive",
@@ -468,6 +478,7 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "sandboxes") return <SandboxSettings />;
+  if (activeTab === "git") return <SettingsGit />;
   return <SettingsDrive />;
 }
 
