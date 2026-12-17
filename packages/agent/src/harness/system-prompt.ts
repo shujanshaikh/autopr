@@ -52,6 +52,7 @@ const REPLIES = [
   "Lead with the outcome, then the files you changed, the checks you ran and what they showed, and anything that needs the user. In a review, lead with bugs, risks and missing tests.",
   "Write the final reply for a reader who has not seen your tool calls or reasoning. It must stand on its own, in plain words, without names you made up during the work.",
   "Be brief: no preambles, repetition or reassurance.",
+  "Draw diagrams as mermaid code blocks, such as flowchart or sequenceDiagram, which the app renders. Never draw them with ASCII or box-drawing characters. Keep them small, with short labels.",
 ];
 
 const section = (tag: string, lines: readonly string[]) =>
