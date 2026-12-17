@@ -1,5 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { agentModelKey, selectAgentModel, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
+import { selectAgentModel, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import { type ProjectSettings, type ReasoningEffort, storedModelSelection } from "@autopr/backend/convex/lib/projectSettings";
 import { PILOT_FACES, type PilotFace as Face, DEFAULT_PILOT_FACE, MAX_PILOT_NAME_LENGTH } from "@autopr/shared/pilot";
 import { Button } from "@autopr/ui/components/button";
@@ -67,7 +67,7 @@ export function PilotDialog({
     : projects[0]?.projectId;
   const projectModel = storedModelSelection(projects.find((project) => project.projectId === selectedProjectId)?.agentSettings?.model);
   const selectedModel = selectAgentModel(modelOptions, modelOptions.find((option) => option.key === modelChoice) ?? projectModel);
-  const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice ?? (modelChoice ? undefined : projectModel?.reasoningEffort));
+  const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice ?? projectModel?.reasoningEffort);
   const trimmedName = name.trim();
   const canSubmit = Boolean(trimmedName) && !saving && (target?.kind === "promote" || Boolean(selectedProjectId));
 
@@ -199,7 +199,7 @@ export function PilotDialog({
               {target?.kind === "create" ? (
                 <AgentModelPicker
                   models={modelOptions}
-                  value={selectedModel ? agentModelKey(selectedModel) : ""}
+                  value={selectedModel?.key ?? ""}
                   onValueChange={setModelChoice}
                   compact
                   disabled={modelOptions.length === 0}
