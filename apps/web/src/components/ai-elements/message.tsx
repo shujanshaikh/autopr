@@ -199,8 +199,7 @@ export const MessageResponse = memo(
       className={cn(
         "sd-render w-full min-w-0 !text-foreground/85 !text-[14px] !leading-[1.7] [&>*+*]:!mt-5.5 [&>*:first-child]:!mt-0 [&>*:last-child]:!mb-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!tracking-normal [&>*+:is(h1,h2,h3,h4,h5,h6)]:!mt-8 [&_[data-streamdown=strong]]:[color:oklch(from_currentColor_l_c_h_/_1)]",
         "[&_p]:!my-0 [&_p]:!text-[14px] [&_p]:!leading-[1.7] [&_p+p]:!mt-5.5 [&_:is(ul,ol)]:!list-outside [&_:is(ul,ol)]:!pl-5 [&_li]:!my-2 [&_li]:!py-0 [&_li]:!pl-1 [&_li_:is(ul,ol)]:!my-2",
-        "[&_code]:!rounded-[var(--radius-sm)] [&_code]:!bg-foreground/[0.09] [&_code]:!px-1 [&_code]:!py-0.5 [&_code]:!text-[0.86em]",
-        "[&_[data-streamdown=inline-code]]:!text-[0.86em]",
+        "[&_[data-streamdown=inline-code]]:!rounded-[var(--radius-sm)] [&_[data-streamdown=inline-code]]:!bg-foreground/[0.09] [&_[data-streamdown=inline-code]]:!px-1 [&_[data-streamdown=inline-code]]:!py-0.5 [&_[data-streamdown=inline-code]]:!text-[0.86em]",
         "[&_[data-streamdown=code-block]]:!my-3 [&_[data-streamdown=code-block]]:!gap-0 [&_[data-streamdown=code-block]]:!overflow-hidden",
         "[&_[data-streamdown=code-block]]:!rounded-[var(--radius-lg)] [&_[data-streamdown=code-block]]:!border [&_[data-streamdown=code-block]]:!border-border/50 [&_[data-streamdown=code-block]]:!bg-muted/20 [&_[data-streamdown=code-block]]:!p-0",
         "[&_[data-streamdown=code-block-header]]:hidden [&_[data-streamdown=code-block-actions]]:hidden",
@@ -208,7 +207,7 @@ export const MessageResponse = memo(
         "[&_[data-streamdown=code-block-body]]:!bg-transparent [&_[data-streamdown=code-block-body]]:!p-0 [&_[data-streamdown=code-block-body]]:!text-[12px] sm:[&_[data-streamdown=code-block-body]]:!text-[13px]",
         "[&_[data-streamdown=code-block-body]_pre]:!m-0 [&_[data-streamdown=code-block-body]_pre]:!rounded-[var(--radius-lg)]",
         "[&_[data-streamdown=code-block-body]_pre]:!border-0 [&_[data-streamdown=code-block-body]_pre]:!bg-transparent [&_[data-streamdown=code-block-body]_pre]:!p-3.5",
-        "[&_[data-streamdown=code-block-body]_code]:!text-[inherit] [&_[data-streamdown=code-block-body]_code]:!leading-[1.55]",
+        "[&_[data-streamdown=code-block-body]_code]:!text-[inherit] [&_[data-streamdown=code-block-body]_code]:!leading-[1.55] [&_[data-streamdown=code-block-body]_code>span]:block",
         className
       )}
       components={markdownComponents}
