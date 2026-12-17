@@ -12,6 +12,9 @@ const ChatGPTSession = Schema.Struct({
   clientId: Schema.String,
   subject: Schema.String,
   codexAccountId: Schema.optionalKey(Schema.String),
+  hostId: Schema.optionalKey(Schema.String),
+  idToken: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.String),
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAt: Schema.Number,
@@ -20,7 +23,17 @@ const ChatGPTSession = Schema.Struct({
 });
 export type ChatGPTSession = typeof ChatGPTSession.Type;
 
+const ChatGPTAccount = Schema.Struct({
+  clientId: Schema.String,
+  subject: Schema.String,
+  email: Schema.optionalKey(Schema.String),
+  local: Schema.Boolean,
+  needsConsent: Schema.Boolean,
+});
+
 const HarnessKeys = Schema.Struct({
+  chatgptAccounts: Schema.optionalKey(Schema.Array(ChatGPTAccount)),
+  usedChatGPT: Schema.optionalKey(Schema.Boolean),
   chatgpt: Schema.optionalKey(ChatGPTSession),
   useOpenAIKey: Schema.optionalKey(Schema.Boolean),
   anthropic: Schema.optionalKey(Schema.String),
@@ -29,6 +42,23 @@ const HarnessKeys = Schema.Struct({
 export type HarnessKeys = typeof HarnessKeys.Type;
 
 const store = vaultStore("harness-keys", HarnessKeys);
+
+export const saveChatGPTGrant = (userId: string, previous: string | undefined, account: typeof ChatGPTAccount.Type, session?: ChatGPTSession) =>
+  store.update(userId, (current) => {
+    const keys = Option.getOrElse(current, (): HarnessKeys => ({}));
+    const accounts = keys.chatgptAccounts ?? [];
+    const registered = accounts.find((saved) => saved.clientId === account.clientId);
+    const active = keys.chatgpt;
+    if (active?.id !== previous || (active && (active.subject !== account.subject || active.clientId !== account.clientId))
+      || (registered && (registered.local !== account.local || (account.local && registered.subject !== account.subject)))) {
+      return Effect.fail(new ApiError({ status: 409, code: "ACCOUNT_CHANGED", message: "ChatGPT account changed. Sign in again." }));
+    }
+    const chatgptAccounts = [account, ...accounts.filter((saved) => saved.clientId !== account.clientId)];
+    return Effect.succeed({ value: {
+      ...keys, chatgptAccounts,
+      ...(session ? { chatgpt: session, usedChatGPT: true, useOpenAIKey: false } : {}),
+    } });
+  });
 
 export const updateChatGPT = <E>(userId: string, change: (session: ChatGPTSession | undefined) => Effect.Effect<ChatGPTSession | undefined, E>) =>
   store.update(userId, (current) => {

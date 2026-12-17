@@ -49,19 +49,27 @@ Set `AUTOPR_ENV_SECRET` to a long random string before anyone saves an environme
 
 ### ChatGPT plan usage (optional)
 
-WorkOS signs users into Autopr. On the website, **Settings → Models → Continue with ChatGPT** connects a subscription for GPT runs, reviews and related text generation. A user can keep an API key saved and choose which source to charge for new runs. A usage limit pauses plan requests until the user resumes them or selects another source.
+WorkOS signs you into Autopr. **Settings → Models → Continue with ChatGPT** lets eligible GPT runs, reviews and text generation use your ChatGPT plan or credits. You can keep an API key saved and choose which source to charge. Reaching a plan limit pauses requests until you resume them or switch sources.
 
-**Device sign-in** is available by default when no website client is configured. It uses the [Login with ChatGPT SDK](https://github.com/opencoredev/login-with-chatgpt) and the public Codex client. Users approve a one-time code at OpenAI. Autopr and ChatGPT must have the same verified email to prevent another user from linking the approval to their account. They may need to [enable device code login](https://developers.openai.com/codex/auth/#preferred-device-code-authentication-beta) in their account or workspace. Autopr stores refreshable credentials in WorkOS Vault so its cloud worker can run agents. Disconnect removes them from Autopr and requests revocation from OpenAI.
+#### Local open-source installation
 
-The SDK relies on Codex endpoints that can change. The Models page shows five-hour and weekly allowances only when Codex reports them. Missing usage data does not block inference. Set `CHATGPT_DEVICE_LOGIN=false` in both the web and Trigger.dev environments to disable this path. Check permission for your hosted deployment with OpenAI before enabling user access. [OpenAI’s open-source registration guide](https://developers.openai.com/siwc/token-sharing-open-source) describes a separate flow for local apps.
+OpenAI’s [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses a browser callback on the same computer. No OpenAI client secret, partner registration or API key is needed.
 
-**Registered website OAuth** takes precedence for new connections when both server variables below are set. [Request hosted access](https://openai.com/form/sign-in-with-chatgpt-interest/) for `resource.invoke` and `chatgpt.tokens.use.direct` on `https://api.openai.com/v1`. Configure the web app and Trigger.dev with the same values.
+1. Run the web app and Trigger.dev worker locally. Use `http://127.0.0.1:3001` in place of `http://localhost:3001` throughout the local setup, including WorkOS CORS and redirect settings. Set `WORKOS_REDIRECT_URI=http://127.0.0.1:3001/callback` for both processes. Leave the three ChatGPT client variables below unset.
+2. Start the web app with `pnpm --filter web dev --host 127.0.0.1` and open `http://127.0.0.1:3001`. The web server handles OpenAI’s callback at `/api/harness/chatgpt`. Using `localhost` changes the cookie origin and won’t enable this flow.
+3. Connect ChatGPT in Models and allow plan usage. Autopr remembers the issued registration for that account and workspace. To change accounts, disconnect and select a saved registration or choose another account.
+
+Autopr treats one WorkOS environment as one installation. Use a separate environment per installation so each has its own stable, randomly generated host ID. WorkOS Vault stores that ID, the account registrations and the active credentials. Disconnect removes the credentials and requests revocation. The registration and host ID remain for future sign-ins.
+
+#### Hosted website
+
+For a shared or remotely hosted service, [request access from OpenAI](https://openai.com/form/sign-in-with-chatgpt-interest/) for sign-in **and ChatGPT plan use**. [Website sign-in](https://developers.openai.com/siwc/website) alone does not grant plan usage. Once approved for `resource.invoke` and `chatgpt.tokens.use.direct` on `https://api.openai.com/v1`, configure the web app and Trigger.dev with the same values.
 
 - `CHATGPT_CLIENT_ID` is the approved website client ID.
 - `CHATGPT_REDIRECT_URI` is the exact registered callback, such as `https://autopr.app/api/harness/chatgpt`.
 - Set `CHATGPT_CLIENT_SECRET` only for confidential clients using `client_secret_basic`.
 
-Website OAuth connections use [ChatGPT usage settings](https://chatgpt.com/settings/usage) for limits and resets. To change connection types, disconnect first and sign in again.
+Without a registered client the hosted site offers API keys. The previous Codex device login and `CHATGPT_DEVICE_LOGIN` setting have been retired. Disconnect old device connections before signing in again. Review limits and app access in [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
 ### GitHub App
 

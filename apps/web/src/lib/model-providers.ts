@@ -10,7 +10,9 @@ export type HarnessKeyHints = Partial<Record<AgentProvider, { hint: string }>>;
 
 export type HarnessStatus = {
   keys: HarnessKeyHints;
-  chatgptDevice?: boolean;
+  chatgptLogin?: boolean;
+  chatgptAccount?: string;
+  chatgptAccounts?: { clientId: string; label: string }[];
   chatgpt?: "available" | "connected" | "standby" | "unavailable" | "limited";
   catalog: ModelCatalog | null;
 };
@@ -41,7 +43,8 @@ export function useHarnessStatus(enabled: boolean, staleTime = 60_000) {
   useEffect(() => {
     if (!cacheKey || !query.data || query.isPlaceholderData) return;
     try {
-      window.localStorage.setItem(cacheKey, JSON.stringify(query.data));
+      const { keys, catalog, chatgpt } = query.data;
+      window.localStorage.setItem(cacheKey, JSON.stringify({ keys, catalog, chatgpt }));
     } catch {
       return;
     }
