@@ -16,30 +16,6 @@ describe("useStreamdownPlugins", () => {
 
     expect(Object.keys(result.current.plugins)).toEqual(["code"]);
   });
-
-  it("highlights code after the highlighter loads", async () => {
-    const { result } = renderHook(() => useStreamdownPlugins("text"));
-    const code = result.current.plugins.code;
-    if (!code) {
-      throw new Error("code plugin missing");
-    }
-
-    const tokens = await new Promise<unknown>((resolve) => {
-      const immediate = code.highlight(
-        {
-          code: "const answer = 42;",
-          language: "ts",
-          themes: code.getThemes(),
-        },
-        resolve
-      );
-      if (immediate) {
-        resolve(immediate);
-      }
-    });
-
-    expect(tokens).toMatchObject({ tokens: expect.any(Array) });
-  });
 });
 
 describe("MessageResponse", () => {
@@ -57,11 +33,11 @@ describe("MessageResponse", () => {
     expect(container.querySelector('[data-streamdown="strong"]')?.textContent).toBe("Answer");
   });
 
-  it("still renders code fences as blocks and inline code as inline", async () => {
-    const { container } = render(<MessageResponse>{"Use `x`\n\n```ts\nconst x = 1;\n```"}</MessageResponse>);
+  it("highlights fenced code and keeps inline code inline", async () => {
+    const { container, findByText } = render(<MessageResponse>{"Use `x`\n\n```ts\nconst x = 1;\n```"}</MessageResponse>);
 
     expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe("x");
-    await waitFor(() => expect(container.querySelector('[data-streamdown="code-block"]')?.textContent).toContain("const x = 1;"));
+    await findByText("const", { selector: "pre code span" }, { timeout: 10_000 });
   });
 
   it("renders display math with KaTeX in a finished message", async () => {

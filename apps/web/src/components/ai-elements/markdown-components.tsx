@@ -6,7 +6,7 @@ import { isChunkLoadError } from "#/lib/stale-chunk-reload";
 
 type WithNode<P> = P & { node?: unknown };
 
-export class MarkdownPre extends Component<ComponentProps<"pre"> & ExtraProps> {
+class MarkdownPre extends Component<ComponentProps<"pre"> & ExtraProps> {
   override state = { failed: false };
 
   static getDerivedStateFromError(error: unknown) {
@@ -17,10 +17,9 @@ export class MarkdownPre extends Component<ComponentProps<"pre"> & ExtraProps> {
   override render() {
     const { children } = this.props;
     if (!isValidElement<{ children?: ReactNode; "data-block"?: string }>(children)) return children;
-    if (this.state.failed) {
-      return <pre>{children.props.children}</pre>;
-    }
-    return cloneElement(children, { "data-block": "true" });
+    return this.state.failed
+      ? <pre>{children.props.children}</pre>
+      : cloneElement(children, { "data-block": "true" });
   }
 }
 
@@ -113,7 +112,7 @@ export const MarkdownLinkHandlerContext = createContext<((href: string) => boole
 
 const INCOMPLETE_LINK = "streamdown:incomplete-link";
 
-export const MarkdownLink = ({
+const MarkdownLink = ({
   node: _node,
   className,
   href,
@@ -142,9 +141,10 @@ export const MarkdownLink = ({
   );
 };
 
+export const baseMarkdownComponents = { a: MarkdownLink, pre: MarkdownPre };
+
 export const markdownComponents = {
-  a: MarkdownLink,
-  pre: MarkdownPre,
+  ...baseMarkdownComponents,
   table: MarkdownTable,
   thead: MarkdownThead,
   tbody: MarkdownTbody,

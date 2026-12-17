@@ -16,27 +16,17 @@ export function staleChunkReloadPending() {
   return reloadPending;
 }
 
-function readLastReload() {
-  try {
-    return Number(window.sessionStorage.getItem(lastReloadKey)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeLastReload(time: number) {
-  try {
-    window.sessionStorage.setItem(lastReloadKey, String(time));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function reloadForStaleChunk(error: unknown) {
-  if (reloadPending || !isChunkLoadError(error) || typeof window === "undefined" || !window.navigator.onLine) return;
-  const now = Date.now();
-  if (now - readLastReload() < reloadCooldownMs || !writeLastReload(now)) return;
+  if (reloadPending || !isChunkLoadError(error) || !window.navigator.onLine) return;
+
+  try {
+    const now = Date.now();
+    if (now - Number(window.sessionStorage.getItem(lastReloadKey)) < reloadCooldownMs) return;
+    window.sessionStorage.setItem(lastReloadKey, String(now));
+  } catch {
+    return;
+  }
+
   reloadPending = true;
   window.location.reload();
 }

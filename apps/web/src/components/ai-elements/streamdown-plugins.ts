@@ -19,10 +19,7 @@ function lazyModule<T>(load: () => Promise<T>) {
     current: () => value,
     load: () => {
       promise ??= load().then(
-        (loaded) => {
-          value = loaded;
-          return loaded;
-        },
+        (loaded) => (value = loaded),
         (error: unknown) => {
           promise = null;
           throw error;
