@@ -3,6 +3,15 @@ const reloadCooldownMs = 10_000;
 
 let reloadPending = false;
 
+export function isChunkLoadError(error: unknown) {
+  return error instanceof Error && (
+    error.message.startsWith("Failed to fetch dynamically imported module") ||
+    error.message.startsWith("error loading dynamically imported module") ||
+    error.message.startsWith("Importing a module script failed") ||
+    error.message.startsWith("Unable to preload CSS for ")
+  );
+}
+
 export function staleChunkReloadPending() {
   return reloadPending;
 }
@@ -24,14 +33,10 @@ function writeLastReload(time: number) {
   }
 }
 
-function reloadForStaleChunk() {
-  if (reloadPending) return;
+export function reloadForStaleChunk(error: unknown) {
+  if (reloadPending || !isChunkLoadError(error) || typeof window === "undefined" || !window.navigator.onLine) return;
   const now = Date.now();
   if (now - readLastReload() < reloadCooldownMs || !writeLastReload(now)) return;
   reloadPending = true;
   window.location.reload();
-}
-
-export function reloadOnStaleChunks() {
-  window.addEventListener("vite:preloadError", reloadForStaleChunk);
 }

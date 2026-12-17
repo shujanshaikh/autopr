@@ -6,6 +6,11 @@ import type {
   MathPlugin,
   PluginConfig,
 } from "streamdown";
+import { isChunkLoadError } from "#/lib/stale-chunk-reload";
+
+function keepPlainText(error: unknown) {
+  if (!isChunkLoadError(error)) throw error;
+}
 
 function lazyModule<T>(load: () => Promise<T>) {
   let promise: Promise<T> | null = null;
@@ -13,10 +18,16 @@ function lazyModule<T>(load: () => Promise<T>) {
   return {
     current: () => value,
     load: () => {
-      promise ??= load().then((loaded) => {
-        value = loaded;
-        return loaded;
-      });
+      promise ??= load().then(
+        (loaded) => {
+          value = loaded;
+          return loaded;
+        },
+        (error: unknown) => {
+          promise = null;
+          throw error;
+        }
+      );
       return promise;
     },
   };
@@ -58,7 +69,7 @@ const code: CodeHighlighterPlugin = {
       if (result) {
         callback?.(result);
       }
-    });
+    }, keepPlainText);
     return null;
   },
 };
@@ -71,7 +82,7 @@ const mermaid: DiagramPlugin = {
     initialize: (nextConfig) => {
       void mermaidModule
         .load()
-        .then((plugin) => plugin.getMermaid(config).initialize(nextConfig));
+        .then((plugin) => plugin.getMermaid(config).initialize(nextConfig), keepPlainText);
     },
     render: async (id, source) => {
       const plugin = await mermaidModule.load();
@@ -91,7 +102,7 @@ function useLoadedWhenNeeded<T>(
 
   useEffect(() => {
     if (needed && !plugin) {
-      void module.load().then((loaded) => setPlugin(() => loaded));
+      void module.load().then((loaded) => setPlugin(() => loaded), keepPlainText);
     }
   }, [module, needed, plugin]);
 

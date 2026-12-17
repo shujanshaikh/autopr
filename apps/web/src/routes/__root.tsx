@@ -1,14 +1,12 @@
-import { HeadContent, Link, Scripts, createRootRoute } from '@tanstack/react-router'
+import { ErrorComponent, HeadContent, Link, Scripts, createRootRoute } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
 import { useEffect } from 'react'
 
 import appCss from '../styles.css?url'
 import { paletteScript } from '../lib/palette'
-import { reloadOnStaleChunks } from '../lib/stale-chunk-reload'
+import { reloadForStaleChunk } from '../lib/stale-chunk-reload'
 import { Providers } from '../providers'
-
-if (typeof window !== 'undefined') reloadOnStaleChunks()
 
 export const Route = createRootRoute({
   head: () => ({
@@ -51,6 +49,8 @@ export const Route = createRootRoute({
     ],
   }),
   shellComponent: RootDocument,
+  errorComponent: ErrorComponent,
+  onCatch: reloadForStaleChunk,
   notFoundComponent: NotFound,
 })
 

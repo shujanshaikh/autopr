@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePalette } from "#/lib/palette";
+import { reloadForStaleChunk } from "#/lib/stale-chunk-reload";
 
 import { SandboxPausedPrompt } from "./sandbox-paused-prompt";
 import { useSandboxPresence } from "./use-sandbox-presence";
@@ -102,6 +103,7 @@ export function SandboxTerminalView({ projectId, threadId, active, agentRunning 
       })
       .catch((cause) => {
         if (!current) return;
+        reloadForStaleChunk(cause);
         clearTimeout(requestTimer);
         setConnection(undefined);
         setError(cause instanceof Error ? cause.message : "Could not open the terminal.");

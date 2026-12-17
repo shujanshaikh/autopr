@@ -16,7 +16,7 @@ import {
 } from "react";
 import { Streamdown } from "streamdown";
 
-import { MarkdownLink } from "./markdown-components";
+import { MarkdownLink, MarkdownPre } from "./markdown-components";
 import { Shimmer } from "./shimmer";
 import { useStreamdownPlugins } from "./streamdown-plugins";
 
@@ -191,7 +191,7 @@ export type ReasoningContentProps = ComponentProps<
   children: string;
 };
 
-const reasoningComponents = { a: MarkdownLink };
+const reasoningComponents = { a: MarkdownLink, pre: MarkdownPre };
 
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => {

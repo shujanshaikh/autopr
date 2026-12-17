@@ -1,9 +1,28 @@
-import { createContext, use, type ComponentProps } from "react";
-import type { Components } from "streamdown";
+import { cloneElement, Component, createContext, isValidElement, use, type ComponentProps, type ReactNode } from "react";
+import type { Components, ExtraProps } from "streamdown";
 
 import { cn } from "@autopr/ui/lib/utils";
+import { isChunkLoadError } from "#/lib/stale-chunk-reload";
 
 type WithNode<P> = P & { node?: unknown };
+
+export class MarkdownPre extends Component<ComponentProps<"pre"> & ExtraProps> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    if (!isChunkLoadError(error)) throw error;
+    return { failed: true };
+  }
+
+  override render() {
+    const { children } = this.props;
+    if (!isValidElement<{ children?: ReactNode; "data-block"?: string }>(children)) return children;
+    if (this.state.failed) {
+      return <pre>{children.props.children}</pre>;
+    }
+    return cloneElement(children, { "data-block": "true" });
+  }
+}
 
 const MarkdownTable = ({
   node: _node,
@@ -125,6 +144,7 @@ export const MarkdownLink = ({
 
 export const markdownComponents = {
   a: MarkdownLink,
+  pre: MarkdownPre,
   table: MarkdownTable,
   thead: MarkdownThead,
   tbody: MarkdownTbody,
