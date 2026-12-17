@@ -14,7 +14,7 @@ export function EnvironmentPicker() {
       <PopoverContent side="bottom" align="start" sideOffset={6} className="w-72 gap-0 p-1.5">
         <div className="px-2.5 py-1">
           <p className="text-[13px] text-foreground">Boat sandbox</p>
-          <p className="text-[11px] text-muted-foreground">Every thread boots its own VM on its own branch when you send a prompt.</p>
+          <p className="text-[11px] text-muted-foreground">Every thread boots its own VM when you send a prompt.</p>
         </div>
       </PopoverContent>
     </Popover>

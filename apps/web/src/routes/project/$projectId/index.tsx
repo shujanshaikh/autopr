@@ -58,6 +58,7 @@ import { ProjectAgentSettings } from "#/components/project-agent-settings";
 import { revokeObjectUrl } from "#/components/ai-elements/prompt-input";
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
+import { BranchModeToggle } from "#/components/new-thread/branch-mode-toggle";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
 import { ProjectPicker } from "#/components/new-thread/project-picker";
@@ -95,6 +96,7 @@ function ProjectOverviewPage() {
   const [isOpeningPullRequest, setIsOpeningPullRequest] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [selectedBranchChoice, setSelectedBranch] = useState<string>();
+  const [continueOnBranch, setContinueOnBranch] = useState(false);
   const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>();
   const {
     selectedModel,
@@ -161,6 +163,7 @@ function ProjectOverviewPage() {
         projectId,
         title: DEFAULT_THREAD_TITLE,
         baseBranch: selectedBranch,
+        continueOnBranch,
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
         agentReasoningEffort: selectedReasoningEffort,
@@ -186,6 +189,7 @@ function ProjectOverviewPage() {
     }
   }, [
     clearPromptImages,
+    continueOnBranch,
     createThread,
     navigate,
     project,
@@ -307,6 +311,14 @@ function ProjectOverviewPage() {
                 value: selectedReasoningEffort,
                 onValueChange: setSelectedReasoningEffortChoice,
               }}
+              branchMode={(
+                <BranchModeToggle
+                  branch={selectedBranch}
+                  continueOnBranch={continueOnBranch}
+                  disabled={promptControlsDisabled}
+                  onChange={setContinueOnBranch}
+                />
+              )}
               onAddPhotos={() => promptImageInputRef.current?.click()}
               onQuickAction={(action) => {
                 setPromptValue(action);
@@ -650,6 +662,7 @@ function ComposerControls({
   selectedModel,
   onModelChange,
   reasoning,
+  branchMode,
   onAddPhotos,
   onQuickAction,
 }: {
@@ -659,6 +672,7 @@ function ComposerControls({
   selectedModel: ReturnType<typeof selectAgentModel>;
   onModelChange: (value: string) => void;
   reasoning: ComponentProps<typeof AgentModelPicker>["reasoning"];
+  branchMode: ReactNode;
   onAddPhotos: () => void;
   onQuickAction: (action: string) => void;
 }) {
@@ -701,6 +715,7 @@ function ComposerControls({
           disabled={disabled || models.length === 0}
           reasoning={reasoning}
         />
+        {branchMode}
       </div>
       <button
         type="submit"
