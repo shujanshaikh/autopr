@@ -22,33 +22,91 @@ export const MACHINE_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
 ]);
 
 const MIN_DEFERRED_TOOL_CHARS = 2_000;
+const LIVE_DEFERRED_POLL_MS = 1_500;
+const LIVE_DEFERRED_MAX_RETRIES = 12;
+const SETTLED_DEFERRED_MAX_RETRIES = 4;
 
 export type DeferredToolContent = {
   threadId: string;
   messageId: string;
-  piece: string;
+  piece?: string;
   toolCallId: string;
 };
+
+export type DeferredToolSource = Pick<DeferredToolContent, "threadId" | "messageId" | "piece">;
+
+export class DeferredToolContentPendingError extends Error {
+  constructor(message = "Output is still saving.") {
+    super(message);
+    this.name = "DeferredToolContentPendingError";
+  }
+}
 
 export function isMachineToolOutput(output: unknown): output is MachineToolOutput {
   return Predicate.isObject(output) && Predicate.isBoolean(output.ok) && Predicate.isString(output.text);
 }
 
 export function deferredToolContent(output: unknown): DeferredToolContent | undefined {
-  return Predicate.isObject(output) && Predicate.isObject(output.deferredContent)
-    ? output.deferredContent as DeferredToolContent
-    : undefined;
+  if (!Predicate.isObject(output) || !Predicate.isObject(output.deferredContent)) return undefined;
+  const { threadId, messageId, piece, toolCallId } = output.deferredContent;
+  if (!Predicate.isString(threadId) || !Predicate.isString(messageId) || !Predicate.isString(toolCallId)) {
+    return undefined;
+  }
+  if (piece !== undefined && !Predicate.isString(piece)) return undefined;
+  return piece === undefined
+    ? { threadId, messageId, toolCallId }
+    : { threadId, messageId, piece, toolCallId };
+}
+
+export function loadToolContentArgs(deferred: DeferredToolContent) {
+  return {
+    threadId: deferred.threadId,
+    messageId: deferred.messageId,
+    ...(deferred.piece === undefined ? {} : { piece: deferred.piece }),
+    toolCallId: deferred.toolCallId,
+  };
+}
+
+export function deferredToolRetry(failureCount: number, error: unknown, live: boolean): boolean {
+  if (error instanceof DeferredToolContentPendingError) {
+    return failureCount < (live ? LIVE_DEFERRED_MAX_RETRIES : SETTLED_DEFERRED_MAX_RETRIES);
+  }
+  return failureCount < 1;
+}
+
+export function deferredToolRetryDelay(attempt: number, error: unknown): number {
+  return error instanceof DeferredToolContentPendingError
+    ? LIVE_DEFERRED_POLL_MS
+    : Math.min(1_000 * 2 ** attempt, 30_000);
+}
+
+export function deferMachineToolOutput(
+  toolName: string,
+  toolCallId: string,
+  output: unknown,
+  source: DeferredToolSource,
+): unknown {
+  if (!MACHINE_TOOLS.has(toolName) || !isMachineToolOutput(output)) return output;
+  if (!output.ok || output.text.length < MIN_DEFERRED_TOOL_CHARS) return output;
+  return {
+    ok: true,
+    text: "",
+    deferredContent: {
+      threadId: source.threadId,
+      messageId: source.messageId,
+      ...(source.piece === undefined ? {} : { piece: source.piece }),
+      toolCallId,
+    },
+  };
 }
 
 export function deferMachineToolContent(
   part: Part,
-  source: Pick<DeferredToolContent, "threadId" | "messageId" | "piece">,
+  source: DeferredToolSource,
 ): Part {
   if (!isToolUIPart(part) || part.state !== "output-available") return part;
-  const { output } = part;
-  if (!MACHINE_TOOLS.has(getToolName(part)) || !isMachineToolOutput(output)) return part;
-  if (!output.ok || output.text.length < MIN_DEFERRED_TOOL_CHARS) return part;
-  return { ...part, output: { ok: true, text: "", deferredContent: { ...source, toolCallId: part.toolCallId } } };
+  const output = deferMachineToolOutput(getToolName(part), part.toolCallId, part.output, source);
+  return output === part.output ? part : { ...part, output };
 }
 
 export function machineToolContent(parts: readonly Part[], toolCallId: string): string | undefined {

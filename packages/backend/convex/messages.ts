@@ -507,11 +507,41 @@ export const hydrateAssistantParts = action({
     })),
 });
 
+const findToolContentInPieces = Effect.fnUntraced(function* (message: MessageDoc, toolCallId: string) {
+  const pieces = assistantPieces(message);
+  for (let index = pieces.length - 1; index >= 0; index -= 1) {
+    const parts = yield* readAssistantPiece(message, pieces[index]!).pipe(
+      Effect.catchTag("AssistantPartsBlobError", (error) =>
+        error.problem === "not_found" ? Effect.succeed(undefined) : Effect.fail(error)),
+    );
+    if (!parts) continue;
+    const found = machineToolContent(parts, toolCallId);
+    if (found !== undefined) return found;
+  }
+  return null;
+});
+
+export const readMessageToolContent = Effect.fnUntraced(function* (
+  message: MessageDoc,
+  toolCallId: string,
+  piece?: string,
+) {
+  if (piece !== undefined && assistantPieces(message).includes(piece)) {
+    const parts = yield* readAssistantPiece(message, piece);
+    return machineToolContent(parts, toolCallId) ?? null;
+  }
+
+  const inline = machineToolContent(message.parts as UIMessage["parts"], toolCallId);
+  if (inline !== undefined) return inline;
+
+  return yield* findToolContentInPieces(message, toolCallId);
+});
+
 export const loadToolContent = action({
   args: {
     threadId: v.string(),
     messageId: v.string(),
-    piece: v.string(),
+    piece: v.optional(v.string()),
     toolCallId: v.string(),
   },
   handler: (ctx, args): Promise<string | null> =>
@@ -524,10 +554,9 @@ export const loadToolContent = action({
         { authorId: identity.subject, threadId: args.threadId, messageIds: [args.messageId] },
       );
       const message = messages?.[0];
-      if (!message || !assistantPieces(message).includes(args.piece)) return null;
+      if (!message) return null;
 
-      const parts = yield* readAssistantPiece(message, args.piece);
-      return machineToolContent(parts, args.toolCallId) ?? null;
+      return yield* readMessageToolContent(message, args.toolCallId, args.piece);
     })),
 });
 

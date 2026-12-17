@@ -493,4 +493,77 @@ describe("streamAgentTurn", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     expect(triggered).toEqual([]);
   }));
+
+  it.live("defers large machine tool outputs on the live stream while saving and prompting with the full text", () => Effect.gen(function* () {
+    const longOutput = Array.from({ length: 300 }, (_, index) => `test line ${index + 1}: passed`).join("\n");
+    const session = yield* Effect.promise(() => memorySession({
+      handlers: {
+        mkdir: () => 0,
+        pnpm: ({ stdout }) => {
+          stdout(`${longOutput}\n`);
+          return 0;
+        },
+      },
+      scripts: (command) => {
+        if (command.includes("autopr-setup")) return "none\n";
+        if (command.includes("AGENTS.md")) return `${AGENTS_MD.length}\n${Buffer.from(AGENTS_MD).toString("base64")}\n-\n\n`;
+        return command.includes("SKILL.md") || command.includes("commit-tree") ? "" : undefined;
+      },
+    }));
+    const model = scriptedModel(
+      { tool: "bash", id: "call-large", input: { command: "pnpm test" } },
+      { text: "All tests passed." },
+    );
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+
+    yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
+
+    const streamedTool = services.sent.find(
+      (chunk): chunk is Extract<UIMessageChunk, { type: "tool-output-available" }> =>
+        chunk.type === "tool-output-available" && chunk.toolCallId === "call-large",
+    );
+    expect(streamedTool?.output).toEqual({
+      ok: true,
+      text: "",
+      deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-large" },
+    });
+
+    const savedBash = services.savedParts().find((part) => part.type === "tool-bash") as { output?: { ok: boolean; text: string } } | undefined;
+    expect(savedBash?.output).toEqual({ ok: true, text: longOutput });
+    expect(promptText(model, 1)).toContain(JSON.stringify(longOutput).slice(1, -1));
+  }));
+
+  it.live("defers large replayed machine tool outputs on handover while preserving full saved parts", () => Effect.gen(function* () {
+    const longOutput = Array.from({ length: 300 }, (_, index) => `saved line ${index + 1}`).join("\n");
+    const session = yield* Effect.promise(() => machine());
+    const model = scriptedModel({ text: "Finished after resume." });
+    scripted.model = model;
+    const saved = [
+      { type: "step-start" },
+      { type: "tool-bash", toolCallId: "call-prev", state: "output-available", input: { command: "pnpm test" }, output: { ok: true, text: longOutput } },
+    ];
+    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved)];
+    const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true });
+
+    yield* settleAgentRun(
+      payload().options,
+      { runId: "run-2", attempt: 1 },
+      streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"),
+    ).pipe(Effect.provide(services.layer));
+
+    const replayedTool = services.sent.find(
+      (chunk): chunk is Extract<UIMessageChunk, { type: "tool-output-available" }> =>
+        chunk.type === "tool-output-available" && chunk.toolCallId === "call-prev",
+    );
+    expect(replayedTool?.output).toEqual({
+      ok: true,
+      text: "",
+      deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-prev" },
+    });
+
+    const savedBash = services.savedParts().find((part) => part.type === "tool-bash") as { output?: { ok: boolean; text: string } } | undefined;
+    expect(savedBash?.output).toEqual({ ok: true, text: longOutput });
+    expect(promptText(model, 0)).toContain(JSON.stringify(longOutput).slice(1, -1));
+  }));
 });

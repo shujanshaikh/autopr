@@ -690,6 +690,7 @@ export function ThreadMessages({
                 ) : null}
                 <ToolOutput
                   errorText={errorText}
+                  live={!isUser && message.id === activeAssistantMessageId}
                   output={output}
                   slug={toolSlug}
                 />

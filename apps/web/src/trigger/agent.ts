@@ -18,6 +18,7 @@ import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
+import { deferMachineToolContent } from "@autopr/shared/deferred-tool-content";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { FunctionReturnType } from "convex/server";
@@ -52,7 +53,7 @@ import {
 import { AgentConvex, type AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { WorkerRuntime } from "#/trigger/runtime";
 import { replySaves } from "#/trigger/reply-saves";
-import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
+import { AgentStreamError, AgentUIStream, deferToolOutputs } from "#/trigger/streams";
 
 export class AgentTurnFailed extends Schema.TaggedError<AgentTurnFailed>()("AgentTurnFailed", {
   message: Schema.String,
@@ -459,8 +460,10 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     });
   }).pipe(Effect.timeout("10 seconds"), Effect.ignore);
 
-  const lost = yield* Effect.forEach(replayChunks(prepared.partial), (chunk) => stream.append(chunk), { discard: true }).pipe(
-    Effect.andThen(stream.pipe(Stream.toReadableStream(turn.stream))),
+  const deferredSource = { threadId: options.threadId, messageId: options.assistantMessageId };
+  const replayed = replayChunks(prepared.partial.map((part) => deferMachineToolContent(part, deferredSource)));
+  const lost = yield* Effect.forEach(replayed, (chunk) => stream.append(chunk), { discard: true }).pipe(
+    Effect.andThen(stream.pipe(Stream.toReadableStream(turn.stream).pipeThrough(deferToolOutputs(deferredSource)))),
     Effect.as(undefined),
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
     Effect.onInterrupt(() => saveStopped),
