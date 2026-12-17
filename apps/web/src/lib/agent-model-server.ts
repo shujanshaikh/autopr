@@ -1,5 +1,7 @@
 import "@tanstack/react-start/server-only";
 
+import { gzipSync } from "node:zlib";
+
 import { anthropicModelCapabilities, createAnthropic, type AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import type { HarnessModel } from "@autopr/agent";
@@ -52,8 +54,45 @@ function anthropicOptions(model: string, requested: ReasoningEffort | undefined)
   };
 }
 
+const ANTHROPIC_GZIP_MIN_BYTES = 4_096;
+const ANTHROPIC_GZIP_LEVEL = 6;
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+function isJsonContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return mediaType === "application/json" || (mediaType.startsWith("application/") && mediaType.endsWith("+json"));
+}
+
+export function createAnthropicGzipFetch(
+  baseFetch: FetchLike = (input, init) => fetch(input, init),
+): FetchLike {
+  return (input, init) => {
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const body = init?.body;
+    if (method !== "POST" || (typeof body !== "string" && !(body instanceof Uint8Array))) {
+      return baseFetch(input, init);
+    }
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (headers.has("content-encoding") || !isJsonContentType(headers.get("content-type"))) {
+      return baseFetch(input, init);
+    }
+    const byteLength = typeof body === "string" ? Buffer.byteLength(body, "utf8") : body.byteLength;
+    if (byteLength < ANTHROPIC_GZIP_MIN_BYTES) {
+      return baseFetch(input, init);
+    }
+    const compressed = gzipSync(body, { level: ANTHROPIC_GZIP_LEVEL });
+    headers.set("content-encoding", "gzip");
+    headers.delete("content-length");
+    return baseFetch(input, { ...init, headers, body: compressed });
+  };
+}
+
+const anthropicFetch = createAnthropicGzipFetch();
+
 function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse): HarnessModel {
-  const model = createAnthropic({ apiKey })(selection.model);
+  const model = createAnthropic({ apiKey, fetch: anthropicFetch })(selection.model);
   const effort = selection.reasoningEffort;
   if (use === "utility") {
     return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } };

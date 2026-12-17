@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
@@ -131,11 +132,14 @@ const openaiText = (text: string) => {
 };
 
 const readBody = (request: IncomingMessage) => new Promise<string>((resolve) => {
-  let body = "";
+  const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => {
-    body += chunk.toString();
+    chunks.push(chunk);
   });
-  request.on("end", () => resolve(body));
+  request.on("end", () => {
+    const raw = Buffer.concat(chunks);
+    resolve(request.headers["content-encoding"] === "gzip" ? gunzipSync(raw).toString("utf8") : raw.toString("utf8"));
+  });
 });
 
 const server = createServer((request, response) => {
@@ -260,6 +264,7 @@ describe("a turn against each provider's API", () => {
     expect(sh(repo, "git status --short")).toContain("M src/sum.js");
     expect(seen).toHaveLength(4);
     expect(seen.every((request) => request.path === "/v1/messages" && request.headers["x-api-key"] === "sk-ant-test-key-0001")).toBe(true);
+    expect(seen.every((request) => request.headers["content-encoding"] === "gzip")).toBe(true);
     const first = seen[0]!.body;
     expect(first).toMatchObject({
       model: "claude-opus-5-5",
@@ -316,6 +321,7 @@ describe("a turn against each provider's API", () => {
     expect(readFileSync(join(repo, "src/sum.js"), "utf8")).toBe("export const sum = (a, b) => a + b;\n");
     expect(seen).toHaveLength(3);
     expect(seen.every((request) => request.path === "/v1/responses" && request.headers.authorization === "Bearer sk-test-openai-0002")).toBe(true);
+    expect(seen.every((request) => request.headers["content-encoding"] === undefined)).toBe(true);
     expect(seen[0]!.body).toMatchObject({
       model: "gpt-5.6-terra",
       store: false,
@@ -479,6 +485,7 @@ describe("a turn against each provider's API", () => {
     expect(text).toBe('{"title":"Fix sum"}');
     expect(seen).toHaveLength(1);
     expect(seen[0]!.headers["x-api-key"]).toBe("sk-ant-test-key-0004");
+    expect(seen[0]!.headers["content-encoding"]).toBeUndefined();
     expect(seen[0]!.body).toMatchObject({ model: "claude-haiku-4-5-20251001" });
     expect(seen[0]!.body).not.toHaveProperty("thinking");
     expect(JSON.stringify(seen[0]!.body.messages)).toContain("Write a title for: fix sum");
