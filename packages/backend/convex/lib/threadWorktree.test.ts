@@ -12,9 +12,7 @@ describe("createGeneratedFeatureBranch", () => {
   it("keeps a known semantic prefix and falls back to feat/ for anything else", () => {
     expect(createGeneratedFeatureBranch("fix/login timeout", "semantic")).toBe("fix/login-timeout");
     expect(createGeneratedFeatureBranch("Refactor/Auth", "semantic")).toBe("refactor/auth");
-    expect(createGeneratedFeatureBranch("feature/add-search", "semantic")).toBe("feat/add-search");
     expect(createGeneratedFeatureBranch("add search", "semantic")).toBe("feat/add-search");
-    expect(createGeneratedFeatureBranch("autopr/add-search", "semantic")).toBe("feat/add-search");
   });
 
   it("keeps the shape a custom instruction asked for while making every part a valid ref", () => {

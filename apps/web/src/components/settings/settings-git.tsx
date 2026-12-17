@@ -1,6 +1,5 @@
 import {
   DEFAULT_USER_PREFERENCES,
-  MAX_GIT_INSTRUCTIONS_LENGTH,
   type BranchNaming,
   type CommitStyle,
   type UserPreferences,
@@ -13,6 +12,8 @@ import { useUserPreferences } from "#/lib/user-preferences";
 
 import { SettingsSection } from "./settings-section";
 import { SettingsSelect } from "./settings-select";
+
+const MAX_INSTRUCTIONS_LENGTH = 2_000;
 
 const COMMIT_STYLE_OPTIONS = [
   { value: "repository", label: "Repository conventions" },
@@ -160,14 +161,6 @@ function InstructionsField({
 }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
-  const [saved, setSaved] = useState(value);
-  if (value !== saved) {
-    setSaved(value);
-    setDraft(value);
-  }
-  const commit = () => {
-    if (draft.trim() !== value.trim()) onSave(draft);
-  };
 
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3">
@@ -175,10 +168,10 @@ function InstructionsField({
       <Textarea
         id={id}
         value={draft}
-        maxLength={MAX_GIT_INSTRUCTIONS_LENGTH}
+        maxLength={MAX_INSTRUCTIONS_LENGTH}
         placeholder={placeholder}
         onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
+        onBlur={() => draft !== value && onSave(draft)}
         className="min-h-20 resize-y bg-transparent text-[13px] md:text-[13px]"
       />
       <p className="text-[11.5px] text-muted-foreground">

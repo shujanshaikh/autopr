@@ -1,13 +1,6 @@
 import { SEMANTIC_BRANCH_PREFIXES } from "@autopr/backend/convex/lib/threadWorktree";
 import { DEFAULT_USER_PREFERENCES, type GitConventions } from "@autopr/backend/convex/lib/userPreferences";
 
-export const DEFAULT_GIT_CONVENTIONS: GitConventions = {
-  commitStyle: DEFAULT_USER_PREFERENCES.commitStyle,
-  commitInstructions: DEFAULT_USER_PREFERENCES.commitInstructions,
-  branchNaming: DEFAULT_USER_PREFERENCES.branchNaming,
-  branchInstructions: DEFAULT_USER_PREFERENCES.branchInstructions,
-};
-
 const CONVENTIONAL_TYPES = "feat, fix, refactor, perf, docs, test, build, ci, chore, style, or revert";
 const CONVENTIONAL_SUBJECT = `a Conventional Commit prefix, type(optional scope): description, where type is ${CONVENTIONAL_TYPES}, followed by a lowercase imperative description`;
 
@@ -15,9 +8,9 @@ export function effectiveGitConventions(conventions: GitConventions): GitConvent
   const commitInstructions = conventions.commitInstructions.trim();
   const branchInstructions = conventions.branchInstructions.trim();
   return {
-    commitStyle: conventions.commitStyle === "custom" && !commitInstructions ? DEFAULT_GIT_CONVENTIONS.commitStyle : conventions.commitStyle,
+    commitStyle: conventions.commitStyle === "custom" && !commitInstructions ? DEFAULT_USER_PREFERENCES.commitStyle : conventions.commitStyle,
     commitInstructions,
-    branchNaming: conventions.branchNaming === "custom" && !branchInstructions ? DEFAULT_GIT_CONVENTIONS.branchNaming : conventions.branchNaming,
+    branchNaming: conventions.branchNaming === "custom" && !branchInstructions ? DEFAULT_USER_PREFERENCES.branchNaming : conventions.branchNaming,
     branchInstructions,
   };
 }

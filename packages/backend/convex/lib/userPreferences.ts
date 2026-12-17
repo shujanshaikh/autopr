@@ -7,8 +7,6 @@ const sandboxRetentionDaysValidator = v.union(v.literal(7), v.literal(14), v.lit
 const commitStyleValidator = v.union(v.literal("repository"), v.literal("conventional"), v.literal("custom"));
 const branchNamingValidator = v.union(v.literal("static"), v.literal("semantic"), v.literal("custom"));
 
-export const MAX_GIT_INSTRUCTIONS_LENGTH = 2_000;
-
 export const userPreferencesValidator = v.object({
   sidebarPages: v.array(sidebarPageValidator),
   sidebarPagesAtTop: v.boolean(),
