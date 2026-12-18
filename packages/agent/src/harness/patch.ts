@@ -6,8 +6,6 @@ import { sdkCall } from "../sandbox/sdk-attach";
 import { machinePath } from "./guest";
 import { ToolFailed } from "./machine-tool";
 
-export const PATCH_TOOL = "apply_patch";
-
 export interface PatchResult {
   readonly status: "completed" | "failed";
   readonly output: string;
