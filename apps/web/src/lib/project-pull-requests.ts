@@ -21,9 +21,10 @@ export type ProjectPullRequestsResponse = {
   pulls: GithubPullRequestListItem[];
 };
 
-export function useProjectPullRequests(projectId: string) {
+export function useProjectPullRequests(projectId: string, enabled: boolean) {
   return useQuery({
     queryKey: ["project", projectId, "pulls"],
+    enabled,
     staleTime: 30_000,
     queryFn: () => fetchJson<ProjectPullRequestsResponse>(projectApi(projectId, "/pulls")),
   });
@@ -36,8 +37,8 @@ function pullRequestUrl(projectId: string, number: number, view?: "files" | "tim
   return projectApi(projectId, `/pulls?${query}`);
 }
 
-function pullRequestDetailQuery(projectId: string, number: number) {
-  return queryOptions({
+export function useProjectPullRequest(projectId: string, number: number) {
+  return useQuery({
     queryKey: ["project", projectId, "pull", number, "detail"],
     queryFn: () => fetchJson<{ pullRequest: GithubPullRequestDetail }>(pullRequestUrl(projectId, number)),
   });
@@ -50,19 +51,8 @@ function pullRequestFilesQuery(projectId: string, number: number, headSha: strin
   });
 }
 
-export function prefetchProjectPullRequest(queryClient: QueryClient, projectId: string, number: number) {
-  void queryClient.prefetchQuery(pullRequestDetailQuery(projectId, number));
-}
-
 export function prefetchProjectPullRequestFiles(queryClient: QueryClient, projectId: string, number: number, headSha: string) {
   void queryClient.prefetchQuery(pullRequestFilesQuery(projectId, number, headSha));
-}
-
-export function useProjectPullRequest(projectId: string, number?: number) {
-  return useQuery({
-    ...pullRequestDetailQuery(projectId, number ?? 0),
-    enabled: number !== undefined,
-  });
 }
 
 export function useProjectPullRequestFiles(projectId: string, number: number, headSha: string) {
