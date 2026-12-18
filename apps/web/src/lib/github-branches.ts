@@ -16,6 +16,7 @@ export function useGithubBranches(repo: RepositoryRef | undefined, enabled: bool
   return useQuery({
     queryKey: ["github", "branches", repo?.owner, repo?.name],
     enabled: enabled && Boolean(repo),
+    staleTime: 60_000,
     queryFn: () => fetchJson<{ branches: GithubOAuthBranch[] }>(`${repositoryUrl(repo!)}/branches`),
   });
 }

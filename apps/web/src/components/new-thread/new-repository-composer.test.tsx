@@ -95,6 +95,22 @@ describe("NewRepositoryComposer", () => {
     expect((screen.getByRole("button", { name: "Start thread" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("starts on a new branch unless the prompt box is switched to keep working on the chosen branch", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ projectId: "project-1" })));
+    mocks.createThread.mockResolvedValue("thread-1");
+    renderComposer();
+
+    const toggle = screen.getByRole("button", { name: "New branch" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "On main" }).getAttribute("aria-pressed")).toBe("true");
+
+    typePrompt("Fix the login bug");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start thread" })));
+
+    expect(mocks.createThread).toHaveBeenCalledWith(expect.objectContaining({ baseBranch: "main", continueOnBranch: true }));
+  });
+
   it("keeps the prompt and shows the error when the repository cannot be added", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Install the GitHub App first." }, { status: 403 })));
     renderComposer();

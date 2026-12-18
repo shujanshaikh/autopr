@@ -72,8 +72,8 @@ export function ProjectPicker({
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(defaultOpen);
-  const repositoriesQuery = useGithubRepositories();
-  const githubAccount = useGithubAccount();
+  const repositoriesQuery = useGithubRepositories(open);
+  const githubAccount = useGithubAccount(open);
   const activeProject = projects?.find((project) => project.projectId === activeProjectId);
   const label = activeProject?.repoFullName ?? draftRepoFullName;
   const { otherRepositories, repositoriesError } = repositoryChoices(projects, repositoriesQuery);
@@ -159,7 +159,7 @@ export function ProjectPicker({
               repositoriesError={repositoriesError}
               installUrl={githubAccount.data?.installUrl}
               refreshing={repositoriesQuery.isFetching}
-              onRefresh={() => void repositoriesQuery.refetch()}
+              onRefresh={() => void repositoriesQuery.refresh()}
               activeProject={activeProject}
               onDeleteProject={onDeleteProject}
               onClose={close}

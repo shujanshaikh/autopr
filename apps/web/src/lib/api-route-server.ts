@@ -1,5 +1,7 @@
 import "@tanstack/react-start/server-only";
 
+import { createHash } from "node:crypto";
+
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
@@ -12,9 +14,52 @@ import { ConvexServer } from "#/lib/convex-server";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 import { GithubConnectionError } from "#/lib/github-api";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
+import { WORKOS_ACCESS_TOKEN_HEADER } from "#/lib/workos-access-token";
 import { Unauthorized } from "#/lib/workos-session";
 
 export const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
+export const PRIVATE_REVALIDATE_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=300";
+
+function weakEtag(body: string) {
+  return `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 24)}"`;
+}
+
+function stripWeakPrefix(tag: string) {
+  const trimmed = tag.trim();
+  return trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed;
+}
+
+function matchesIfNoneMatch(header: string | undefined, etag: string) {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  const target = stripWeakPrefix(etag);
+  return trimmed.split(",").some((candidate) => stripWeakPrefix(candidate) === target);
+}
+
+export const cachedJsonResponse = Effect.fnUntraced(function* (
+  data: unknown,
+  cacheControl = PRIVATE_REVALIDATE_CACHE_CONTROL,
+) {
+  const { headers } = yield* HttpServerRequest.HttpServerRequest;
+  const body = JSON.stringify(data);
+  const etag = weakEtag(body);
+  const responseHeaders = {
+    "Cache-Control": cacheControl,
+    ETag: etag,
+    Vary: `Cookie, Authorization, ${WORKOS_ACCESS_TOKEN_HEADER}`,
+  };
+  if (matchesIfNoneMatch(headers["if-none-match"], etag)) {
+    return new Response(null, { status: 304, headers: responseHeaders });
+  }
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json",
+      ...responseHeaders,
+    },
+  });
+});
 
 export class ApiError extends Schema.TaggedError<ApiError>()("ApiError", {
   status: Schema.Number,
