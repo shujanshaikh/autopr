@@ -29,7 +29,6 @@ import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
-import { useKeepThreadsWarm } from "#/lib/thread-messages-query";
 
 const SettingsDialog = lazy(() =>
   import("#/components/settings/settings-workspace").then((module) => ({ default: module.SettingsDialog })),
@@ -58,7 +57,6 @@ export function WorkspaceShell({
   const { isAuthenticated } = useConvexAuth();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useLiveSidebarThreads();
-  useKeepThreadsWarm(useMemo(() => threads?.map((thread) => thread.threadId), [threads]));
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});

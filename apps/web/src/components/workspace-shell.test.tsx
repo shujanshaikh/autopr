@@ -51,7 +51,6 @@ vi.mock("#/components/sidebar-resize-handle", () => ({
 vi.mock("#/components/thread-tabs", () => ({ ThreadTabs: () => null }));
 vi.mock("#/components/workspace-sidebar", () => ({ WorkspaceSidebar: () => null }));
 vi.mock("#/lib/sidebar-threads", () => ({ useLiveSidebarThreads: () => [] }));
-vi.mock("#/lib/thread-messages-query", () => ({ useKeepThreadsWarm: () => undefined }));
 
 import { WorkspaceShell } from "./workspace-shell";
 

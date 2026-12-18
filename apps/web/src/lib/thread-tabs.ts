@@ -41,3 +41,9 @@ export function knownThreadTabs(tabs: readonly ThreadTab[], checkedIds: Readonly
   const missing = (tab: ThreadTab) => checkedIds.has(tab.threadId) && !knownIds.has(tab.threadId);
   return tabs.some(missing) ? tabs.filter((tab) => !missing(tab)) : tabs;
 }
+
+export function recentThreadTabIds(tabs: readonly ThreadTab[], activeThreadId?: string) {
+  const recent = tabs.map((tab) => tab.threadId).reverse();
+  if (!activeThreadId || !recent.includes(activeThreadId)) return recent;
+  return [activeThreadId, ...recent.filter((threadId) => threadId !== activeThreadId)];
+}
