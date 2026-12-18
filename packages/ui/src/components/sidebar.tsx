@@ -5,6 +5,7 @@ import * as React from "react"
 import { useMediaQuery } from "@autopr/ui/hooks/use-media-query"
 import { cn } from "@autopr/ui/lib/utils"
 import { Button } from "@autopr/ui/components/button"
+import { PanelLeft } from "@autopr/ui/components/icons"
 import {
   Sheet,
   SheetContent,
@@ -237,7 +238,7 @@ function SidebarTrigger({
             size="icon-sm"
             aria-label={isOpen ? "Hide sidebar" : "Show sidebar"}
             className={cn(
-              "group/sidebar-trigger relative size-7 rounded-[6px] text-muted-foreground/85",
+              "relative size-7 rounded-[6px] text-muted-foreground/85",
               "transition-[background-color,color,transform,box-shadow] duration-200 ease-out",
               "hover:bg-foreground/[0.06] hover:text-foreground",
               "active:scale-[0.92] active:bg-foreground/[0.10]",
@@ -251,26 +252,7 @@ function SidebarTrigger({
             }}
             {...props}
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="size-[16px]"
-              aria-hidden
-            >
-              <path
-                d="M9 5 L5.5 5 A2.5 2.5 0 0 0 3 7.5 L3 16.5 A2.5 2.5 0 0 0 5.5 19 L9 19 Z"
-                fill="currentColor"
-                stroke="none"
-                className="opacity-0 transition-opacity duration-300 ease-out group-data-[sidebar-state=expanded]/sidebar-trigger:opacity-[0.22]"
-              />
-              <rect x="3" y="5" width="18" height="14" rx="2.5" />
-              <line x1="9" y1="5" x2="9" y2="19" />
-            </svg>
+            <PanelLeft className="size-4" />
             <span className="sr-only">Toggle Sidebar</span>
           </Button>
         }

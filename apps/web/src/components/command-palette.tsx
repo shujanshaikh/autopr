@@ -7,7 +7,7 @@ import {
   CommandList,
 } from "@autopr/ui/components/command";
 import { Dialog, DialogContent, DialogTitle } from "@autopr/ui/components/dialog";
-import { MessageSquare, Settings, SquarePen } from "lucide-react";
+import { Chat, Compose, Settings } from "@autopr/ui/components/icons";
 import { useState, type KeyboardEvent } from "react";
 
 export type CommandPaletteThread = {
@@ -86,7 +86,7 @@ export function CommandPalette({
             <CommandGroup heading="Actions">
               {canStartThread ? (
                 <CommandItem value="action:new-thread" keywords={["New thread"]} onSelect={() => run(() => onNewThread())}>
-                  <SquarePen className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <Compose className="size-4 text-muted-foreground" aria-hidden="true" />
                   New thread
                   <kbd className="ml-auto font-mono text-[10px] text-muted-foreground">⌘⇧O</kbd>
                 </CommandItem>
@@ -106,7 +106,7 @@ export function CommandPalette({
                     keywords={[thread.title ?? "Untitled thread", thread.projectLabel]}
                     onSelect={() => run(() => onOpenThread(thread.threadId))}
                   >
-                    <MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <Chat className="size-4 text-muted-foreground" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{thread.title ?? "Untitled thread"}</span>
                     <span className="shrink-0 text-[11px] text-muted-foreground">{thread.projectLabel}</span>
                   </CommandItem>

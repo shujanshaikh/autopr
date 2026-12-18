@@ -8,7 +8,7 @@ import {
 } from "@autopr/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, FolderGit2, Loader2, Lock, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronDown, Folder, Loader, Lock, Refresh, Trash } from "@autopr/ui/components/icons";
 import { useState } from "react";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
@@ -88,7 +88,7 @@ export function ProjectPicker({
         aria-label={trigger.ariaLabel}
         className={trigger.className}
       >
-        <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
+        <Folder className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">{trigger.text}</span>
         <ChevronDown className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
       </PopoverTrigger>
@@ -115,7 +115,7 @@ export function ProjectPicker({
                     }}
                     className={itemClassName}
                   >
-                    <FolderGit2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <Folder className="size-3.5 text-muted-foreground" aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{repoName(project.repoFullName)}</span>
                   </CommandItem>
                 ))}
@@ -147,7 +147,7 @@ export function ProjectPicker({
             ) : null}
             {repositoriesQuery.isPending ? (
               <p className="flex items-center gap-2 px-2.5 py-2 text-[13px] text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                <Loader className="size-3.5 animate-spin" aria-hidden="true" />
                 Loading GitHub repositories
               </p>
             ) : null}
@@ -219,7 +219,7 @@ function RepositoryActions({
         onSelect={onRefresh}
         className={`${itemClassName} text-muted-foreground`}
       >
-        <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
+        <Refresh className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
         Refresh from GitHub
       </CommandItem>
       {activeProject && onDeleteProject ? (
@@ -232,7 +232,7 @@ function RepositoryActions({
           }}
           className={`${itemClassName} text-destructive data-selected:text-destructive`}
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
+          <Trash className="size-3.5" aria-hidden="true" />
           Delete {repoName(activeProject.repoFullName)}
         </CommandItem>
       ) : null}

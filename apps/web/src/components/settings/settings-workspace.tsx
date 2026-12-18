@@ -12,22 +12,22 @@ import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  Drive,
+  Folder,
   GitBranch,
-  HardDrive,
-  FolderGit2,
+  GitHub,
   LogOut,
   Pencil,
+  Sailboat,
   Search,
-  Settings2,
-  type LucideIcon,
-} from "lucide-react";
+  Sliders,
+  Sparkle,
+  type IconComponent,
+} from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { BoatLogo } from "#/components/icons/boat-logo";
-import { GitHubLogo } from "#/components/icons/github-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { MODE_OPTIONS, PALETTES, setPalette, usePalette } from "#/lib/palette";
@@ -56,7 +56,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
+  icon: IconComponent;
 }
 
 const SETTINGS_TABS = [
@@ -66,7 +66,7 @@ const SETTINGS_TABS = [
     group: "Account",
     description: "Appearance, interface, input, and your account.",
     keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
-    icon: Settings2,
+    icon: Sliders,
   },
   {
     id: "github",
@@ -74,7 +74,7 @@ const SETTINGS_TABS = [
     group: "Account",
     description: "The GitHub account the agent works as, and the repositories it can reach.",
     keywords: "github connect disconnect reconnect sign in account app install repositories repos access push pull requests",
-    icon: GitHubLogo,
+    icon: GitHub,
   },
   {
     id: "models",
@@ -82,7 +82,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "Choose how the agent accesses models.",
     keywords: "claude gpt chatgpt plan subscription anthropic openai api key model provider",
-    icon: OpenAILogo,
+    icon: Sparkle,
   },
   {
     id: "sandboxes",
@@ -90,7 +90,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "The Boat account your sandboxes run on, and when they are deleted.",
     keywords: "boat sandbox account connect sign in bring your own cleanup delete unused days merged",
-    icon: BoatLogo,
+    icon: Sailboat,
   },
   {
     id: "git",
@@ -106,7 +106,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "Instructions, skills, and files every thread in a scope can use, outside Git.",
     keywords: "drive storage files skills instructions agents.md upload history",
-    icon: HardDrive,
+    icon: Drive,
   },
   {
     id: "projects",
@@ -114,7 +114,7 @@ const SETTINGS_TABS = [
     group: "Workspace",
     description: "Your repositories, their defaults for new threads, and their environment variables.",
     keywords: "repositories sandboxes overview project settings environment variables env secrets model reasoning subagents defaults",
-    icon: FolderGit2,
+    icon: Folder,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
 

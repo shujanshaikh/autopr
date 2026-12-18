@@ -24,16 +24,16 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import {
   AlertTriangle,
-  ArrowDownToLine,
   Check,
   ChevronDown,
+  Download,
   ExternalLink,
   GitBranch,
-  GitCommitHorizontal,
+  GitCommit,
   GitPullRequest,
-  Loader2,
+  Loader,
   X,
-} from "lucide-react";
+} from "@autopr/ui/components/icons";
 import type { ElementType } from "react";
 import { useMemo, useState } from "react";
 
@@ -80,10 +80,10 @@ type ThreadCommitState = {
 };
 
 const actionIcons = {
-  commit: GitCommitHorizontal,
+  commit: GitCommit,
   commit_push: GitHubLogo,
   push: GitHubLogo,
-  pull: ArrowDownToLine,
+  pull: Download,
   create_pr: GitPullRequest,
   push_create_pr: GitHubLogo,
   commit_push_create_pr: GitHubLogo,
@@ -220,7 +220,7 @@ function PrimaryGitActionButton({ model, busy, busyAction, onClick }: PrimaryGit
       )}
     >
       {busy ? (
-        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+        <Loader className="size-3.5 animate-spin" aria-hidden />
       ) : (
         <PrimaryIcon className="hidden size-3.5 sm:block" aria-hidden />
       )}
@@ -473,7 +473,7 @@ function GitOperationPanel({ currentBranch, busy, operation, progressAction, res
           />
         ) : busy && progressAction ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Loader className="size-3.5 animate-spin" aria-hidden />
             {pendingLabels[progressAction]}
           </div>
         ) : null}

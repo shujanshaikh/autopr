@@ -4,6 +4,7 @@ import { getOrCreateWorkerPoolSingleton, terminateWorkerPoolSingleton } from "@p
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { DIFF_ICON_CSS } from "#/lib/diff-icon-css";
 import {
   registerPierreDiffWorkerPoolTermination,
   usePierreDiffPreferences,
@@ -80,6 +81,7 @@ export function PierreDiffRenderer({
       maxLineDiffLength: 1000,
       tokenizeMaxLineLength: 1000,
       disableFileHeader: true,
+      unsafeCSS: DIFF_ICON_CSS,
     }),
     [diffStyle, lineDiffType, themeType],
   );

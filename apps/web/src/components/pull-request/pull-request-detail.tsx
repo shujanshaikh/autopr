@@ -13,21 +13,21 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Chain,
+  Chat,
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   Copy,
   GitBranch,
-  GitCommitHorizontal,
+  GitCommit,
   GitPullRequest,
-  Link2,
-  MessageSquare,
   MoreHorizontal,
-  RefreshCw,
+  Refresh,
   Tag,
   Users,
-} from "lucide-react";
+} from "@autopr/ui/components/icons";
 import { lazy, startTransition, Suspense, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
@@ -135,7 +135,7 @@ function QueryFailure({ message, onRetry }: { message: string; onRetry: () => vo
       </div>
       <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{message}</p>
       <Button type="button" variant="outline" size="sm" className="mt-3 h-7" onClick={onRetry}>
-        <RefreshCw className="size-3.5" aria-hidden="true" />
+        <Refresh className="size-3.5" aria-hidden="true" />
         Try again
       </Button>
     </div>
@@ -229,7 +229,7 @@ function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixCh
 
           <Reviews detail={detail} projectId={projectId} />
 
-          <PullRequestProperty icon={MessageSquare} label="Activity">
+          <PullRequestProperty icon={Chat} label="Activity">
             <button type="button" onClick={onActivity} className="text-left hover:underline">
               {comments} {comments === 1 ? "comment" : "comments"} · {detail.commits} {detail.commits === 1 ? "commit" : "commits"}
             </button>
@@ -318,7 +318,7 @@ function ActivityTab({ projectId, number }: { projectId: string; number: number 
         {items.map((item) => (
           <li key={item.id} className="relative pb-6 pl-6 last:pb-0">
             <span className="absolute -left-2.5 top-0 inline-flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground">
-              {item.kind === "commit" ? <GitCommitHorizontal className="size-3" aria-hidden="true" /> : <MessageSquare className="size-3" aria-hidden="true" />}
+              {item.kind === "commit" ? <GitCommit className="size-3" aria-hidden="true" /> : <Chat className="size-3" aria-hidden="true" />}
             </span>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]">
               <span className="font-medium text-foreground"><Actor actor={item.actor} /></span>
@@ -473,7 +473,7 @@ export function PullRequestDetail({
           </nav>
           <span className="flex-1" />
           <button type="button" onClick={refresh} disabled={fetches > 0} aria-label="Refresh pull request" title="Refresh" className={ICON_BUTTON}>
-            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <Refresh className="size-3.5" aria-hidden="true" />
           </button>
           <a href={detail.htmlUrl} target="_blank" rel="noreferrer" aria-label="Open in GitHub" title="Open in GitHub" className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-xs text-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] @[36rem]:px-2.5">
             <GitHubLogo className="size-3.5" aria-hidden="true" />
@@ -495,7 +495,7 @@ export function PullRequestDetail({
                 Copy branch name
               </DropdownMenuItem>
               <DropdownMenuItem className="gap-2.5 rounded-md px-2 py-1.5 text-[13px]" onClick={() => copyText(detail.htmlUrl)}>
-                <Link2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <Chain className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 Copy link
               </DropdownMenuItem>
             </DropdownMenuContent>

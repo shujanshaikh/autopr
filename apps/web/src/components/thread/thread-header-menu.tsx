@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { threadApi } from "@autopr/shared/web-api";
-import { Check, ExternalLink, Eye, GitCompareArrows, MoreHorizontal, RefreshCw } from "lucide-react";
+import { Check, Diff, ExternalLink, Eye, MoreHorizontal, Refresh } from "@autopr/ui/components/icons";
 
 import { fetchJson } from "#/lib/fetch-json";
 import { resolveThreadBranchLabel, useThreadGitStatus } from "#/lib/thread-git-status-query";
@@ -133,7 +133,7 @@ export function ThreadHeaderMenu({
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => onChangesOpenChange(!changesOpen)} className="gap-2.5 px-2.5">
-          <GitCompareArrows className="size-4 text-muted-foreground" aria-hidden="true" />
+          <Diff className="size-4 text-muted-foreground" aria-hidden="true" />
           <span className="flex-1">Changes</span>
           {changes && "files" in changes ? (
             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">~{changes.files}</span>
@@ -154,7 +154,7 @@ export function ThreadHeaderMenu({
           onClick={() => void query.refetch()}
           className="gap-2.5 px-2.5"
         >
-          <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
+          <Refresh className="size-4 text-muted-foreground" aria-hidden="true" />
           <span className="flex-1">Refresh Git status</span>
         </DropdownMenuItem>
         {!thread.pullRequest ? null : (

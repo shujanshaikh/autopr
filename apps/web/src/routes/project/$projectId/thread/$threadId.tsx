@@ -6,7 +6,7 @@ import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { useMutation } from "convex/react";
 import { activeRun } from "@autopr/shared/thread-run";
-import { PanelRight, Plus } from "lucide-react";
+import { PanelRight, Plus } from "@autopr/ui/components/icons";
 import { type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 import { PilotFace } from "#/components/pilot/pilot-face";

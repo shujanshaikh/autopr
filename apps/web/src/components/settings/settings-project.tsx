@@ -1,6 +1,6 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader } from "@autopr/ui/components/icons";
 
 import { ProjectAgentSettingsForm } from "#/components/project-agent-settings";
 import { ENVIRONMENT_DESCRIPTION, SandboxEnvironmentView } from "#/components/thread/sandbox-environment-view";
@@ -29,7 +29,7 @@ export function SettingsProject({ projectId, onBack }: { projectId: string; onBa
 
       {project === undefined ? (
         <div className="flex min-h-28 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          <Loader className="size-4 animate-spin" aria-hidden="true" />
           Loading project
         </div>
       ) : project === null ? (

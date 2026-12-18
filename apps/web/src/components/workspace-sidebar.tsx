@@ -46,24 +46,24 @@ import {
   CircleCheck,
   CircleDashed,
   CircleX,
-  Clock3,
-  Loader2,
+  Clock,
+  Compose,
+  Loader,
   LogOut,
-  MailOpen,
+  Mail,
   MoreHorizontal,
+  PanelLeft,
   Pencil,
   Pin,
   PinOff,
   Plane,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  PanelLeft,
+  Refresh,
+  RotateLeft,
   Search,
-  SquarePen,
-  Trash2,
+  Trash,
   X,
-} from "lucide-react";
+} from "@autopr/ui/components/icons";
 import {
   useCallback,
   useEffect,
@@ -241,7 +241,7 @@ function ThreadSnoozeMenuItem({
   if (snoozed) {
     return (
       <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onWake}>
-        <Clock3 className={THREAD_MENU_ICON} />
+        <Clock className={THREAD_MENU_ICON} />
         Wake thread
       </DropdownMenuItem>
     );
@@ -249,7 +249,7 @@ function ThreadSnoozeMenuItem({
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger className={THREAD_MENU_ITEM} disabled={live}>
-        <Clock3 className={THREAD_MENU_ICON} />
+        <Clock className={THREAD_MENU_ICON} />
         Snooze
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="w-52 rounded-[var(--radius-xl)] p-1 shadow-lg">
@@ -375,7 +375,7 @@ function ThreadActionsMenu({
           </DropdownMenuItem>
         )}
         <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={() => onSettle(!settled)}>
-          {settled ? <RotateCcw className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
+          {settled ? <RotateLeft className={THREAD_MENU_ICON} /> : <Check className={THREAD_MENU_ICON} />}
           {settled ? "Un-settle thread" : "Settle thread"}
         </DropdownMenuItem>
         {crew ? null : (
@@ -393,11 +393,11 @@ function ThreadActionsMenu({
           Rename thread
         </DropdownMenuItem>
         <DropdownMenuItem className={THREAD_MENU_ITEM} disabled={isRegeneratingTitle} onClick={onRegenerateTitle}>
-          <RefreshCw className={THREAD_MENU_ICON} />
+          <Refresh className={THREAD_MENU_ICON} />
           {isRegeneratingTitle ? "Regenerating…" : "Regenerate title"}
         </DropdownMenuItem>
         <DropdownMenuItem className={THREAD_MENU_ITEM} onClick={onMarkUnread}>
-          <MailOpen className={THREAD_MENU_ICON} />
+          <Mail className={THREAD_MENU_ICON} />
           Mark unread
         </DropdownMenuItem>
         <ThreadPilotMenuItems
@@ -410,7 +410,7 @@ function ThreadActionsMenu({
         />
         <DropdownMenuSeparator className="mx-0 my-1" />
         <DropdownMenuItem className={THREAD_MENU_ITEM} variant="destructive" onClick={onDelete}>
-          <Trash2 />
+          <Trash />
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -465,7 +465,7 @@ function ThreadActivityStatus({
   if (activity === "working") {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/65">
-        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+        <Loader className="size-3 animate-spin" aria-hidden="true" />
         Working
       </span>
     );
@@ -489,7 +489,7 @@ function ThreadActivityStatus({
   if (activity === "waiting") {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] text-sidebar-foreground/55">
-        <Clock3 className="size-3" aria-hidden="true" />
+        <Clock className="size-3" aria-hidden="true" />
         Waiting
       </span>
     );
@@ -566,7 +566,7 @@ function ShelvedThreadRow({
         <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-2">
           {unread ? <span className="size-1.5 shrink-0 rounded-full bg-sidebar-foreground" aria-hidden="true" /> : null}
           {snoozed ? (
-            <Clock3 className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+            <Clock className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
           ) : (
             <ProjectBadge name={repoName} />
           )}
@@ -805,7 +805,7 @@ function SidebarPageLinks({
     const { label, Icon } = SIDEBAR_PAGE_DISPLAY[page];
     const content = (
       <>
-        <Icon className={collapsed ? "size-[18px]" : "size-4 shrink-0"} aria-hidden="true" />
+        <Icon className={collapsed ? "size-4" : "size-4 shrink-0"} aria-hidden="true" />
         {collapsed ? null : label}
       </>
     );
@@ -983,7 +983,7 @@ function SidebarThreadsPlaceholder({
   if (state === "loading") {
     return (
       <div className="flex items-center gap-2 px-2 py-5 text-[12px] text-sidebar-foreground/40">
-        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+        <Loader className="size-3.5 animate-spin" aria-hidden="true" />
         Loading threads
       </div>
     );
@@ -1194,7 +1194,7 @@ function DeleteThreadDialog({
             disabled={deleting}
             onClick={onConfirm}
           >
-            {deleting ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+            {deleting ? <Loader className="size-3.5 animate-spin" aria-hidden="true" /> : null}
             Delete
           </Button>
         </DialogFooter>
@@ -1693,7 +1693,7 @@ export function WorkspaceSidebar({
               title="Filter threads"
               className={cn(sidebarIconButtonClassName, searchOpen && "bg-sidebar-accent text-sidebar-foreground", "group-data-[collapsible=icon]:hidden")}
             >
-              <Search className="size-[18px]" aria-hidden="true" />
+              <Search className="size-4" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1703,7 +1703,7 @@ export function WorkspaceSidebar({
               title="New thread (⌘⇧O)"
               className={cn(sidebarIconButtonClassName, "group-data-[collapsible=icon]:hidden")}
             >
-              <SquarePen className="size-[18px]" aria-hidden="true" />
+              <Compose className="size-4" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1712,7 +1712,7 @@ export function WorkspaceSidebar({
               title="Collapse sidebar (⌘B)"
               className={cn(sidebarIconButtonClassName, "hidden md:inline-flex group-data-[collapsible=icon]:hidden")}
             >
-              <PanelLeft className="size-[18px]" aria-hidden="true" />
+              <PanelLeft className="size-4" aria-hidden="true" />
             </button>
           </div>
         </SidebarHeader>
@@ -1727,7 +1727,7 @@ export function WorkspaceSidebar({
               title="New thread (⌘⇧O)"
               className={sidebarIconButtonClassName}
             >
-              <SquarePen className="size-[18px]" aria-hidden="true" />
+              <Compose className="size-4" aria-hidden="true" />
             </button>
             <SidebarPageLinks
               pages={sidebarPages}

@@ -11,8 +11,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
+import { CircleHelp, Contrast, Folder, LogOut, Sailboat, Settings, Sparkle } from "@autopr/ui/components/icons";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { Box, CircleHelp, Contrast, Folder, LogOut, Settings, Sparkle } from "lucide-react";
 import { useTheme } from "next-themes";
 
 import { UserAvatar } from "#/components/auth/user-avatar";
@@ -21,7 +21,7 @@ import { MODE_OPTIONS } from "#/lib/palette";
 import { SOURCE_URL } from "#/lib/source-url";
 
 const ITEM = "gap-2.5 rounded-md px-2 py-1.5 text-[13px]";
-const ICON = "size-4 stroke-[1.5] text-muted-foreground";
+const ICON = "size-4 text-muted-foreground";
 const SUB_TRIGGER = `${ITEM} [&>svg:last-child]:size-3.5 [&>svg:last-child]:text-muted-foreground`;
 const SEPARATOR = "mx-0 my-1 bg-foreground/10";
 const SUBMENU = "w-44 rounded-[var(--radius-xl)] p-1 shadow-lg";
@@ -29,7 +29,7 @@ const SUBMENU = "w-44 rounded-[var(--radius-xl)] p-1 shadow-lg";
 const SETTINGS_LINKS = [
   { tab: "projects", label: "Projects", Icon: Folder },
   { tab: "models", label: "Models", Icon: Sparkle },
-  { tab: "sandboxes", label: "Sandboxes", Icon: Box },
+  { tab: "sandboxes", label: "Sandboxes", Icon: Sailboat },
 ] as const;
 
 export function WorkOSUserButton({
@@ -97,7 +97,7 @@ export function WorkOSUserButton({
         </DropdownMenuSub>
         <DropdownMenuSeparator className={SEPARATOR} />
         <DropdownMenuItem className={ITEM} variant="destructive" onClick={() => void signOut({ returnTo: "/" })}>
-          <LogOut className="stroke-[1.5]" aria-hidden="true" />
+          <LogOut aria-hidden="true" />
           Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>

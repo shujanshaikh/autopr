@@ -1,4 +1,4 @@
-import { Wrench } from "lucide-react";
+import { Wrench } from "@autopr/ui/components/icons";
 
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
 

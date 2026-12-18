@@ -1,6 +1,6 @@
 import { Button } from "@autopr/ui/components/button";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { ArrowUpRight, Check, Copy } from "@autopr/ui/components/icons";
 import { useEffect, useState } from "react";
 
 import { OpenAILogo } from "#/components/icons/openai-logo";

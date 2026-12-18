@@ -5,7 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@autopr/ui/components/select";
-import { Brain } from "lucide-react";
+import { Lightbulb } from "@autopr/ui/components/icons";
 
 import { type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { formatReasoningEffort as getCodexReasoningEffortLabel } from "@autopr/backend/convex/lib/agentModels";
@@ -39,7 +39,7 @@ export function AgentReasoningPicker({
         aria-label={`Reasoning effort, currently ${label}`}
         className="shrink-0 gap-1.5 border-0 bg-transparent px-1.5 text-xs font-medium text-muted-foreground shadow-none hover:bg-muted/65 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 data-[size=sm]:h-7 dark:bg-transparent dark:hover:bg-muted/65 [&_svg]:size-3.5"
       >
-        <Brain aria-hidden="true" />
+        <Lightbulb aria-hidden="true" />
         <SelectValue>{label}</SelectValue>
       </SelectTrigger>
       <SelectContent

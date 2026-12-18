@@ -3,7 +3,7 @@ import { subagentLabel } from "@autopr/shared/subagent";
 import { Button } from "@autopr/ui/components/button";
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { ExternalLink, GitBranch, GitPullRequest, Network } from "lucide-react";
+import { ExternalLink, GitBranch, GitPullRequest, Network } from "@autopr/ui/components/icons";
 import { useState } from "react";
 
 import { SideThreadView } from "./side-thread-view";

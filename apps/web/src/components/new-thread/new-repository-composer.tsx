@@ -5,7 +5,7 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { ArrowUp, ExternalLink, Loader2 } from "lucide-react";
+import { ArrowUp, ExternalLink, Loader } from "@autopr/ui/components/icons";
 import { useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
@@ -336,7 +336,7 @@ function ComposerForm({
         </div>
         {repository && checkingAccess ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            <Loader className="size-3 animate-spin" aria-hidden="true" />
             Checking access
           </span>
         ) : null}

@@ -2,10 +2,11 @@ import { Button } from "@autopr/ui/components/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { ChevronsDownUp, ChevronsUpDown, RefreshCw } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Refresh } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { FILE_TREE_ICONS } from "#/lib/file-tree-icons";
 import { useReadThreadDirectory, useThreadFiles } from "#/lib/thread-files-query";
 import type { ThreadFiles } from "#/lib/thread-files-server";
 import { useLatestRef } from "#/lib/use-latest-ref";
@@ -85,7 +86,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
     paths: [],
     density: "default",
     itemHeight: 28,
-    icons: "standard",
+    icons: FILE_TREE_ICONS,
     stickyFolders: true,
     flattenEmptyDirectories: true,
     fileTreeSearchMode: "hide-non-matches",
@@ -145,7 +146,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
     <>
       <div className="flex h-10 shrink-0 items-center gap-1 px-2">
         <ToolbarButton label={refreshing ? "Refreshing files" : "Refresh files"} disabled={refreshing} onClick={refresh}>
-          <RefreshCw className="size-3.5" aria-hidden="true" />
+          <Refresh className="size-3.5" aria-hidden="true" />
         </ToolbarButton>
         <input
           type="text"

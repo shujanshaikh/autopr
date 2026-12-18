@@ -4,7 +4,7 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
-import { Lightbulb } from "lucide-react";
+import { Lightbulb } from "@autopr/ui/components/icons";
 import type { ComponentProps } from "react";
 import {
   createContext,
@@ -153,7 +153,7 @@ export const ReasoningTrigger = memo(
       >
         {children ?? (
           <>
-            <Lightbulb className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground/60" aria-hidden="true" />
+            <Lightbulb className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
             {thinkingMessage(isStreaming, duration)}
           </>
         )}
