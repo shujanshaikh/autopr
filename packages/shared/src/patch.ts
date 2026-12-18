@@ -65,6 +65,12 @@ const sides = (section: Section) => ({
   after: section.lines.filter((line) => line.kind !== "-").map((line) => line.text),
 });
 
+export function simplePatchSections(diff: string) {
+  const parsed = sections(diff);
+  if (parsed.some((section) => section.anchors.length || section.endOfFile)) return;
+  return parsed.map(sides);
+}
+
 export function patchHunks(diff: string): PatchHunk[] {
   return sections(diff).map((section) => {
     const { before, after } = sides(section);
