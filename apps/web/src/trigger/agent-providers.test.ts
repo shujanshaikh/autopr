@@ -232,6 +232,7 @@ beforeAll(async () => {
     return request(input, init);
   });
   vi.stubEnv("ANTHROPIC_BASE_URL", baseUrl);
+  vi.stubEnv("AUTOPR_ANTHROPIC_GZIP", "true");
   vi.stubEnv("OPENAI_BASE_URL", baseUrl);
 });
 afterAll(() => {

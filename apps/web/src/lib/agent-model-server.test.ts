@@ -35,6 +35,7 @@ function toBytes(body: BodyInit | null | undefined): Uint8Array {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("createAnthropicGzipFetch", () => {
@@ -66,7 +67,7 @@ describe("createAnthropicGzipFetch", () => {
       headers: { "content-type": "application/json" },
       body: jsonOfExactUtf8Bytes(8_192),
     };
-    const { calls, wrapped } = makeRecorder(() => new Response("rejected", { status }));
+    const { calls, wrapped } = makeRecorder(() => new Response("Unsupported content encoding", { status }));
     expect((await wrapped("https://api.anthropic.com/v1/messages", original)).status).toBe(status);
     expect(calls).toHaveLength(2);
     expect(new Headers(calls[0]!.init?.headers).get("content-encoding")).toBe("gzip");
@@ -86,6 +87,15 @@ describe("createAnthropicGzipFetch", () => {
     await wrapped(url, init);
     await createAnthropicGzipFetch(baseFetch)(url, init);
     expect(calls.map((call) => new Headers(call.init?.headers).get("content-encoding"))).toEqual(["gzip", null, null, "gzip"]);
+  });
+
+  it("preserves unrelated validation errors without resending the prompt", async () => {
+    const { calls, wrapped } = makeRecorder(() => new Response("prompt is too long", { status: 400 }));
+    const response = await wrapped("https://api.anthropic.com/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" }, body: jsonOfExactUtf8Bytes(8_192),
+    });
+    expect(await response.text()).toBe("prompt is too long");
+    expect(calls).toHaveLength(1);
   });
 
   it("does not replay an ambiguous server failure", async () => {
@@ -319,6 +329,7 @@ describe("providerModel request compression", () => {
 
     const largePrompt = "Inspect every file in the workspace and verify invariants. ".repeat(120);
 
+    vi.stubEnv("AUTOPR_ANTHROPIC_GZIP", "true");
     const anthropicAgent = providerModel({ provider: "anthropic", model: "claude-sonnet-5" }, "sk-ant-large");
     const streamed = streamText({ model: anthropicAgent.model, prompt: largePrompt });
     expect(await streamed.text).toBe("streamed-ok");
@@ -349,5 +360,10 @@ describe("providerModel request compression", () => {
     const openaiReq = captured[2]!;
     expect(new Headers(openaiReq.init?.headers).has("content-encoding")).toBe(false);
     expect(typeof openaiReq.init?.body).toBe("string");
+
+    vi.stubEnv("AUTOPR_ANTHROPIC_GZIP", undefined);
+    const plain = providerModel({ provider: "anthropic", model: "claude-sonnet-5" }, "sk-ant-plain");
+    expect(await streamText({ model: plain.model, prompt: largePrompt }).text).toBe("streamed-ok");
+    expect(typeof captured[3]?.init?.body).toBe("string");
   });
 });

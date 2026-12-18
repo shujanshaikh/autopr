@@ -89,7 +89,10 @@ export function createAnthropicGzipFetch(
     headers.set("content-encoding", "gzip");
     headers.delete("content-length");
     const response = await baseFetch(input, { ...init, headers, body: compressed });
-    if (response.status !== 400 && response.status !== 415) return response;
+    if (response.status === 400) {
+      const reason = await response.clone().text().catch(() => "");
+      if (!/content[ -]encoding|gzip|invalid json|malformed json/i.test(reason)) return response;
+    } else if (response.status !== 415) return response;
     await response.body?.cancel().catch(() => {});
     const plain = await baseFetch(input, init);
     if (plain.ok) gzipRejected = true;
@@ -98,7 +101,8 @@ export function createAnthropicGzipFetch(
 }
 
 function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse): HarnessModel {
-  const model = createAnthropic({ apiKey, fetch: createAnthropicGzipFetch() })(selection.model);
+  const compress = process.env.AUTOPR_ANTHROPIC_GZIP === "true";
+  const model = createAnthropic({ apiKey, ...(compress ? { fetch: createAnthropicGzipFetch() } : {}) })(selection.model);
   const effort = selection.reasoningEffort;
   if (use === "utility") {
     return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } };
