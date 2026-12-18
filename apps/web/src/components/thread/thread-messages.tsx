@@ -52,6 +52,8 @@ import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
 import { fileSizeOf, isPromptAttachment } from "@autopr/shared/prompt-file-part";
 import {
   AwaitingAgentIndicator,
+  ForkedFromNotice,
+  ForkReplyButton,
   ImageAttachmentPreview,
   USER_MESSAGE_BUBBLE_CLASS,
   UserMessageCopyButton,
@@ -297,6 +299,8 @@ export function ThreadMessages({
   workspaceDiffLoadingFile,
   onSelectChangedFile,
   onOpenSubagent,
+  onForkReply,
+  forkedFrom,
   runDetailsOpen,
   emptyState,
 }: {
@@ -314,6 +318,8 @@ export function ThreadMessages({
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile?: (file: ThreadChangedFileSummary) => void;
   onOpenSubagent?: ((ref: string) => void) | undefined;
+  onForkReply?: ((messageId: string) => Promise<unknown>) | undefined;
+  forkedFrom?: { projectId: string; threadId: string; messageId: string } | undefined;
   runDetailsOpen?: boolean;
   emptyState?: ReactNode;
 }) {
@@ -631,7 +637,7 @@ export function ThreadMessages({
               <MessageContent
                 className={cn(
                   "gap-1.5 overflow-visible",
-                  isUser && "group/user-message relative",
+                  isUser ? "group/user-message relative" : "group/reply",
                 )}
               >
                 {isUser && isAutopilotWakeMetadata(message.metadata) ? (
@@ -699,11 +705,17 @@ export function ThreadMessages({
                         onSelect={onSelectChangedFile}
                       />
                     ) : null}
+                    {!isUser && onForkReply && message.id !== activeAssistantMessageId ? (
+                      <ForkReplyButton onFork={() => onForkReply(message.id)} />
+                    ) : null}
                   </div>
                 ) : null}
                 {isUser ? <UserMessageCopyButton text={messageText} /> : null}
               </MessageContent>
             </Message>
+            {forkedFrom?.messageId === message.id ? (
+              <ForkedFromNotice projectId={forkedFrom.projectId} threadId={forkedFrom.threadId} />
+            ) : null}
           </MessageGroup>
         </ConversationMessage>
       );
