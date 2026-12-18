@@ -97,7 +97,7 @@ describe("API request boundaries", () => {
       cachedJsonResponse(payload),
     );
     expect(first.status).toBe(200);
-    expect(first.headers.get("cache-control")).toBe(PRIVATE_REVALIDATE_CACHE_CONTROL);
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
     expect(first.headers.get("vary")).toBe("Cookie, Authorization, x-autopr-workos-access-token");
     const etag = first.headers.get("etag");
     expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);

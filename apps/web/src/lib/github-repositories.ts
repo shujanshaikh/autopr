@@ -1,29 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
 
 export function useGithubRepositories(enabled = true) {
-  const revalidate = useRef(false);
-  const query = useQuery({
+  return useQuery({
     queryKey: ["github", "repositories"],
     enabled,
     retry: false,
     staleTime: 5 * 60_000,
-    queryFn: () => {
-      const cache = revalidate.current ? "no-cache" : undefined;
-      revalidate.current = false;
-      return fetchJson<{ repositories: GithubRepositoryChoice[] }>(
-        "/api/github/repositories",
-        cache ? { cache } : undefined,
-      );
-    },
+    queryFn: () => fetchJson<{ repositories: GithubRepositoryChoice[] }>("/api/github/repositories"),
   });
-  const { refetch } = query;
-  const refresh = useCallback(() => {
-    revalidate.current = true;
-    return refetch();
-  }, [refetch]);
-  return { ...query, refresh };
 }
