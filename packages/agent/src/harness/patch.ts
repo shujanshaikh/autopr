@@ -61,7 +61,7 @@ const applyOperation = Effect.fnUntraced(function* (session: SandboxSession, ope
     Buffer.byteLength(operation.diff) < Math.min(stat.size / 2, 32_000)) {
     const sections = yield* patched(operation, () => simplePatchSections(operation.diff));
     if (sections?.length) {
-      const { body } = yield* runGuestScript(session, EXACT_PATCH, { path, sections });
+      const { body } = yield* runGuestScript(session, EXACT_PATCH, { path, sections }, { header: "{}", body: "fallback" });
       if (body === "updated") return `Updated ${operation.path}.`;
       if (body !== "fallback") return yield* new ToolFailed({ message: "Unexpected patch response." });
     }

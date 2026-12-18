@@ -56,6 +56,25 @@ describe("applyPatchOperation", () => {
     expect(write).toHaveBeenCalledTimes(1);
   }));
 
+  it.live("falls back without Node but never repeats a write after a lost acknowledgement", () => Effect.gen(function* () {
+    const { dir } = yield* workspace;
+    const file = join(dir, "large.txt");
+    const prefix = "unchanged\n".repeat(500);
+    writeFileSync(file, prefix + "last\n");
+    const provider = hostProvider();
+    const exec = vi.spyOn(provider, "exec").mockResolvedValueOnce({ exitCode: 127, timedOut: false });
+    const session = yield* Effect.promise(() => hostSession(dir, provider));
+    const insert = () => applyPatchOperation(session, { type: "update_file", path: "large.txt", diff: "@@\n+first" });
+    expect(yield* insert()).toMatchObject({ status: "completed" });
+    expect(readFileSync(file, "utf8")).toBe("first\n" + prefix + "last\n");
+    exec.mockImplementationOnce(async () => {
+      writeFileSync(file, "first\nfirst\n" + prefix + "last\n");
+      return { exitCode: null, timedOut: true };
+    });
+    expect(yield* insert()).toMatchObject({ status: "failed" });
+    expect(readFileSync(file, "utf8")).toBe("first\nfirst\n" + prefix + "last\n");
+  }));
+
   it.live("changes nothing and tells the model how to recover when the diff does not match the file", () => Effect.gen(function* () {
     const { dir, apply } = yield* workspace;
     const result = yield* apply({ type: "update_file", path: "sum.js", diff: "@@\n-  return a * b;\n+  return a + b;" });
