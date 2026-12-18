@@ -68,7 +68,7 @@ function isJsonContentType(contentType: string | null): boolean {
 export function createAnthropicGzipFetch(
   baseFetch: FetchLike = (input, init) => fetch(input, init),
 ): FetchLike {
-  return (input, init) => {
+  return async (input, init) => {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const body = init?.body;
     if (method !== "POST" || (typeof body !== "string" && !(body instanceof Uint8Array))) {
@@ -83,9 +83,13 @@ export function createAnthropicGzipFetch(
       return baseFetch(input, init);
     }
     const compressed = gzipSync(body, { level: ANTHROPIC_GZIP_LEVEL });
+    if (compressed.byteLength >= byteLength) return baseFetch(input, init);
     headers.set("content-encoding", "gzip");
     headers.delete("content-length");
-    return baseFetch(input, { ...init, headers, body: compressed });
+    const response = await baseFetch(input, { ...init, headers, body: compressed });
+    if (response.status !== 400 && response.status !== 415) return response;
+    await response.body?.cancel().catch(() => {});
+    return baseFetch(input, init);
   };
 }
 

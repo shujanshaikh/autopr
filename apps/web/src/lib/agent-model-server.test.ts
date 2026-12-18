@@ -60,6 +60,27 @@ describe("createAnthropicGzipFetch", () => {
     expect(gunzipSync(compressed).toString("utf8")).toBe(payload);
   });
 
+  it.each([400, 415])("retries a rejected gzip request once with its original body and headers on %i", async (status) => {
+    const original = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: jsonOfExactUtf8Bytes(8_192),
+    };
+    const { calls, wrapped } = makeRecorder(() => new Response("rejected", { status }));
+    expect((await wrapped("https://api.anthropic.com/v1/messages", original)).status).toBe(status);
+    expect(calls).toHaveLength(2);
+    expect(new Headers(calls[0]!.init?.headers).get("content-encoding")).toBe("gzip");
+    expect(calls[1]!.init).toBe(original);
+  });
+
+  it("does not replay an ambiguous server failure", async () => {
+    const { calls, wrapped } = makeRecorder(() => new Response(null, { status: 500 }));
+    await wrapped("https://api.anthropic.com/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" }, body: jsonOfExactUtf8Bytes(8_192),
+    });
+    expect(calls).toHaveLength(1);
+  });
+
   it("uses UTF-8 byte length rather than UTF-16 code units for the 4,096-byte threshold", async () => {
     const { calls, wrapped } = makeRecorder();
     const payload = JSON.stringify({ text: "日".repeat(1_400) });
