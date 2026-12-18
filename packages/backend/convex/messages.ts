@@ -1,3 +1,4 @@
+import { replaySuffix } from "@autopr/agent/conversation";
 import { pilotMessageOf } from "@autopr/shared/pilot";
 import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/subagent";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
@@ -426,21 +427,22 @@ export const listThreadFromAgent = action({
         Stream.mapEffect((message) => Effect.map(readAssistantPartsForMessage(message), (parts) => ({ message, parts })), {
           concurrency: AGENT_HISTORY_HYDRATION,
         }),
-        Stream.mapAccum(() => MAX_REPLAYED_CHARS, (left, { message, parts }) => {
+        Stream.mapAccum(() => ({ left: MAX_REPLAYED_CHARS, needed: Infinity }), (state, { message, parts }) => {
           const current = message.messageId === args.assistantMessageId;
-          if (!replay) return [left, [current ? parts : spokenParts(parts)]] as const;
-          const [after, kept] = replayWithinBudget(left, parts);
-          return [after, [current ? parts : kept]] as const;
+          if (!replay) return [state, [{ message, parts: current ? parts : spokenParts(parts), done: false }]] as const;
+          const [left, kept] = replayWithinBudget(state.left, parts);
+          const suffix = replaySuffix(state.needed, message.role, current ? parts : kept);
+          return [{ left, needed: suffix.needed }, [{ message, parts: current ? parts : suffix.parts, done: suffix.needed === 0 }]] as const;
         }),
+        Stream.takeUntil((row) => row.done),
         Stream.runCollect,
       );
-      const parts = newestFirst.reverse();
-      const urls = yield* loadOwnedR2Urls(found.authorId, parts);
+      const urls = yield* loadOwnedR2Urls(found.authorId, newestFirst.map((row) => row.parts));
       return {
         threadId: found.threadId,
         title: found.title,
         older: found.older,
-        messages: found.messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) })),
+        messages: newestFirst.reverse().map(({ message, parts }): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts, urls) })),
       };
     })),
 });

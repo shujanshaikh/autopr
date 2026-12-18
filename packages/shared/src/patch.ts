@@ -1,3 +1,5 @@
+export const PATCH_TOOL = "apply_patch";
+
 export type PatchOperation =
   | { readonly type: "create_file"; readonly path: string; readonly diff: string }
   | { readonly type: "update_file"; readonly path: string; readonly diff: string }

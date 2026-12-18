@@ -1,10 +1,10 @@
 import { COMPACTION_PART, hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { isMachineToolOutput } from "@autopr/shared/deferred-tool-content";
+import { PATCH_TOOL } from "@autopr/shared/patch";
 import { getToolName, isToolUIPart, type JSONValue, type ModelMessage, type UIMessage, type UIMessageChunk } from "ai";
 import { Option, Predicate, Schema } from "effect";
 
 import type { ProviderOptions } from "./model";
-import { PATCH_TOOL } from "./patch";
 
 export type Part = UIMessage["parts"][number];
 type ToolPart = Extract<Part, { toolCallId: string }>;
@@ -102,13 +102,30 @@ export function stepMessages(parts: readonly Part[]): ModelMessage[] {
   return [{ role: "assistant", content: said }, ...(results.length > 0 ? [{ role: "tool" as const, content: results }] : [])];
 }
 
-function userEntry(message: UIMessage): Entry[] {
-  const lines = message.parts.flatMap((part) => {
+function userEntry(parts: Part[]): Entry[] {
+  const lines = parts.flatMap((part) => {
     if (part.type === "text") return part.text.trim() ? [part.text.trim()] : [];
     return part.type === "file" ? [`[Attached file: ${part.filename ?? part.mediaType}]`] : [];
   });
   const text = lines.join("\n\n");
   return text ? [{ kind: "user", text, messages: [{ role: "user", content: text }] }] : [];
+}
+
+export function replaySuffix(needed: number, role: UIMessage["role"], parts: Part[]) {
+  if (role === "user" && Number.isFinite(needed)) return { needed: needed - userEntry(parts).length, parts };
+  if (role !== "assistant") return { needed, parts };
+
+  let end = parts.length;
+  for (let i = end - 1; i >= -1; i--) {
+    const part = parts[i];
+    const summary = part?.type === COMPACTION_PART ? compactionOf(part) : undefined;
+    if (part && part.type !== "step-start" && !summary) continue;
+    if (Number.isFinite(needed) && stepMessages(parts.slice(i + 1, end)).length > 0) needed--;
+    if (summary) needed = Math.min(needed, summary.kept);
+    if (needed === 0) return { needed, parts: parts.slice(Math.max(i, 0)) };
+    end = i;
+  }
+  return { needed, parts };
 }
 
 function requestEntry(request: TurnRequest): Entry {
@@ -153,7 +170,7 @@ export function buildConversation(options: {
     close();
   };
   for (const message of options.history) {
-    if (message.role === "user") entries.push(...userEntry(message));
+    if (message.role === "user") entries.push(...userEntry(message.parts));
     else if (message.role === "assistant") replay(message.parts);
   }
   if (options.historyOptions) entries = cachedUpToHere(entries, options.historyOptions);
