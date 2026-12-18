@@ -550,7 +550,7 @@ function ShelvedThreadRow({
       <div
         className={cn(
           "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground group-data-popup-open/thread:bg-sidebar-accent/60 group-data-popup-open/thread:text-sidebar-foreground",
-          active && "bg-sidebar-accent text-sidebar-foreground group-data-popup-open/thread:bg-sidebar-accent",
+          active && "bg-sidebar-accent text-sidebar-foreground",
         )}
       >
         {unread ? (

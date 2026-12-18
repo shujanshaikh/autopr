@@ -1,13 +1,14 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { catalogModel, PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
-import { storedAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
+import type { GithubPullRequestSummary } from "@autopr/backend/convex/lib/gitStatus";
+import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { HoverCard, HoverCardContent, type HoverCardHandle } from "@autopr/ui/components/hover-card";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { Folder } from "lucide-react";
-import { useEffect, useRef, type ComponentProps } from "react";
+import { useRef } from "react";
 
 import { UserAvatar } from "#/components/auth/user-avatar";
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
@@ -20,23 +21,6 @@ import { pullRequestState } from "#/lib/pull-request-review";
 
 const SWITCH_DELAY_MS = 150;
 
-type PullRequestPreview = {
-  title?: string;
-  state: ComponentProps<typeof PullRequestStatus>["state"];
-};
-
-function ThreadModel({ provider, modelId }: { provider: AgentProvider; modelId: string | undefined }) {
-  const { data: status } = useHarnessStatus(true);
-  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
-  const label = modelId ? catalogModel(status?.catalog ?? undefined, provider, modelId)?.label ?? modelId : PROVIDER_LABELS[provider];
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <Logo className="size-3.5 shrink-0" />
-      <span className="truncate">{label}</span>
-    </span>
-  );
-}
-
 function ThreadPullRequest({
   projectId,
   number,
@@ -45,7 +29,7 @@ function ThreadPullRequest({
 }: {
   projectId: string;
   number: number;
-  known: PullRequestPreview;
+  known: Pick<GithubPullRequestSummary, "title" | "state" | "draft"> | undefined;
   onOpen: () => void;
 }) {
   const detail = useProjectPullRequest(projectId, number).data?.pullRequest;
@@ -59,23 +43,16 @@ function ThreadPullRequest({
         onClick={onOpen}
         className="-mx-2 mt-1 flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-1 focus-visible:ring-ring/50"
       >
-        <PullRequestStatus state={detail ? pullRequestState(detail) : known.state} />
+        <PullRequestStatus state={detail ? pullRequestState(detail) : known?.state === "open" && known.draft ? "draft" : known?.state ?? "unknown"} />
         <span className="shrink-0 tabular-nums text-muted-foreground">#{number}</span>
-        <span className="fade-truncate min-w-0 flex-1 font-medium">{detail?.title ?? known.title ?? "Open pull request"}</span>
+        <span className="fade-truncate min-w-0 flex-1 font-medium">{detail?.title ?? known?.title}</span>
         {detail ? (
           <>
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-600 dark:text-emerald-400">+{detail.additions.toLocaleString()}</span>{" "}
               <span className="text-destructive">-{detail.deletions.toLocaleString()}</span>
             </span>
-            {detail.author.avatarUrl ? (
-              <img
-                src={detail.author.avatarUrl}
-                alt={detail.author.login}
-                title={detail.author.login}
-                className="size-5 shrink-0 rounded-full bg-muted object-cover"
-              />
-            ) : null}
+            <img src={detail.author.avatarUrl} alt="" title={detail.author.login} className="size-5 shrink-0 rounded-full bg-muted object-cover" />
           </>
         ) : null}
       </Link>
@@ -95,15 +72,10 @@ function ThreadSummary({
   onOpenPullRequest: () => void;
 }) {
   const details = useQuery(api.threads.get, { threadId: thread.threadId });
-  const provider = storedAgentProvider(details?.agentProvider ?? thread.agentProvider);
-  const checked = details?.gitStatus?.pullRequest;
-  const number = thread.pullRequest?.number ?? checked?.number;
-  const imported = details?.pullRequest?.imported ?? thread.pullRequest?.imported;
-  const source = checked?.number === number ? checked : imported;
-  const known: PullRequestPreview = {
-    title: source && "title" in source ? source.title : undefined,
-    state: source?.state === "open" && source.draft ? "draft" : source?.state ?? "unknown",
-  };
+  const { data: status } = useHarnessStatus(true);
+  const provider = storedAgentProvider(thread.agentProvider);
+  const modelId = details?.agentModel;
+  const ModelLogo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
 
   return (
     <>
@@ -126,10 +98,20 @@ function ThreadSummary({
           <BoatLogo className="size-3" />
           Boat
         </span>
-        {provider ? <ThreadModel provider={provider} modelId={details?.agentModel} /> : null}
+        {provider && modelId ? (
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <ModelLogo className="size-3.5 shrink-0" />
+            <span className="truncate">{catalogModel(status?.catalog ?? undefined, provider, modelId)?.label ?? modelId}</span>
+          </span>
+        ) : null}
       </div>
-      {number !== undefined ? (
-        <ThreadPullRequest projectId={thread.projectId} number={number} known={known} onOpen={onOpenPullRequest} />
+      {thread.pullRequest ? (
+        <ThreadPullRequest
+          projectId={thread.projectId}
+          number={thread.pullRequest.number}
+          known={details?.gitStatus?.pullRequest ?? details?.pullRequest?.imported}
+          onOpen={onOpenPullRequest}
+        />
       ) : null}
     </>
   );
@@ -148,36 +130,31 @@ export function ThreadHoverCard({
   shortcutThreads: readonly ThreadListRow[];
   repoNameOf: (projectId: string) => string;
 }) {
-  const popupRef = useRef<HTMLDivElement>(null);
   const switchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(switchTimerRef.current), []);
-
-  const switchUnlessPassingThrough = (row: Element) => {
-    switchTimerRef.current = setTimeout(() => {
-      switchTimerRef.current = undefined;
-      if (row.matches(":hover")) handle.open(row.id);
-      else if (!popupRef.current?.matches(":hover") && !document.querySelector("[data-slot='hover-card-trigger']:hover")) handle.close();
-    }, SWITCH_DELAY_MS);
-  };
 
   return (
     <HoverCard
       handle={handle}
       onOpenChange={(open, details) => {
-        if (!open && details.reason === "trigger-hover" && switchTimerRef.current !== undefined) {
+        const row = details.trigger;
+        const hovered = details.reason === "trigger-hover";
+        if (!open && hovered && switchTimerRef.current) {
           details.cancel();
           return;
         }
         clearTimeout(switchTimerRef.current);
         switchTimerRef.current = undefined;
-        if (!open) return;
-        const row = details.trigger;
-        if (disabled || row?.querySelector("[data-popup-open], input")) {
+        if (!open || !row) return;
+        if (disabled || row.querySelector("[data-popup-open], input")) {
           details.cancel();
-          if (handle.isOpen) handle.close();
-        } else if (row && handle.isOpen && details.reason === "trigger-hover") {
+          handle.close();
+        } else if (hovered && handle.isOpen) {
           details.cancel();
-          switchUnlessPassingThrough(row);
+          switchTimerRef.current = setTimeout(() => {
+            switchTimerRef.current = undefined;
+            if (row.matches(":hover")) handle.open(row.id);
+            else if (!document.querySelector("[data-slot^='hover-card']:hover")) handle.close();
+          }, SWITCH_DELAY_MS);
         }
       }}
     >
@@ -186,9 +163,8 @@ export function ThreadHoverCard({
         if (!thread) return null;
         const index = shortcutThreads.findIndex((candidate) => candidate.threadId === threadId);
         return (
-          <HoverCardContent ref={popupRef} side="right" align="start" sideOffset={10} className="w-[27rem] max-w-(--available-width) rounded-[var(--radius-xl)] px-4 py-3.5">
+          <HoverCardContent>
             <ThreadSummary
-              key={thread.threadId}
               thread={thread}
               repoName={repoNameOf(thread.projectId)}
               shortcut={index >= 0 && index < 9 ? `⌘${index + 1}` : undefined}

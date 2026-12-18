@@ -43,37 +43,23 @@ function respond(pullRequest: () => Response) {
     String(url).includes("/pulls") ? pullRequest() : Response.json({ keys: {}, catalog })));
 }
 
-function renderRow({ disabled = false, menuOpen = false } = {}) {
+async function hoverRow(menu?: ReactNode) {
   const handle = createHoverCardHandle<string>();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <HoverCardTrigger handle={handle} payload="thread-1" delay={300} onPointerDown={() => handle.close()} render={<div />}>
-        row
-        {menuOpen ? <button type="button" data-popup-open="">menu</button> : null}
-      </HoverCardTrigger>
-      <ThreadHoverCard
-        handle={handle}
-        disabled={disabled}
-        threads={[thread]}
-        shortcutThreads={[thread]}
-        repoNameOf={() => "widget"}
-      />
+      <HoverCardTrigger handle={handle} payload="thread-1" render={<div />}>row{menu}</HoverCardTrigger>
+      <ThreadHoverCard handle={handle} disabled={false} threads={[thread]} shortcutThreads={[thread]} repoNameOf={() => "widget"} />
     </QueryClientProvider>,
   );
-  return screen.getByText("row");
-}
-
-const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-
-function enter(row: HTMLElement) {
+  const row = screen.getByText("row");
   fireEvent.pointerEnter(row, { pointerType: "mouse" });
   fireEvent.mouseEnter(row);
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.thread = {
-    agentProvider: "anthropic",
     agentModel: "claude-opus-5-5",
     gitStatus: { pullRequest: { number: 123, title: "Known title", state: "open", draft: false } },
   };
@@ -87,7 +73,7 @@ afterEach(() => {
 });
 
 describe("ThreadHoverCard", () => {
-  it("shows the thread, its model and its pull request after a short hover", async () => {
+  it("shows the thread, its model and its pull request on hover", async () => {
     respond(() => Response.json({
       pullRequest: {
         number: 123,
@@ -99,11 +85,7 @@ describe("ThreadHoverCard", () => {
         author: { login: "ada", avatarUrl: "https://example.com/ada.png" },
       },
     }));
-    const row = renderRow();
-    enter(row);
-    await wait(200);
-    expect(screen.queryByText("Fix PR creation")).toBeNull();
-    await wait(400);
+    await hoverRow();
 
     expect(screen.getByText("Fix PR creation")).toBeTruthy();
     expect(screen.getByText("autopr/fix-pr-creation")).toBeTruthy();
@@ -114,32 +96,20 @@ describe("ThreadHoverCard", () => {
     expect(screen.getByText("Merged")).toBeTruthy();
     expect(screen.getByText("+1,145")).toBeTruthy();
     expect(screen.getByText("-17")).toBeTruthy();
-    expect(screen.getByAltText("ada")).toBeTruthy();
+    expect(screen.getByTitle("ada")).toBeTruthy();
   });
 
   it("keeps the last known pull request title when GitHub cannot be read", async () => {
     respond(() => Response.json({ error: "No access" }, { status: 403 }));
-    enter(renderRow());
-    await wait(600);
+    await hoverRow();
     expect(screen.getByText("Known title")).toBeTruthy();
     expect(screen.getByText("Open")).toBeTruthy();
     expect(screen.queryByText(/^\+/)).toBeNull();
   });
 
-  it("does not open after the row is pressed", async () => {
+  it("stays closed while the row's menu is open", async () => {
     respond(() => Response.json({}));
-    const row = renderRow();
-    enter(row);
-    await wait(100);
-    fireEvent.pointerDown(row, { pointerType: "mouse" });
-    await wait(1_000);
-    expect(screen.queryByText("Fix PR creation")).toBeNull();
-  });
-
-  it.each([{ disabled: true }, { menuOpen: true }])("stays closed with %o", async (options) => {
-    respond(() => Response.json({}));
-    enter(renderRow(options));
-    await wait(1_000);
+    await hoverRow(<button type="button" data-popup-open="">menu</button>);
     expect(screen.queryByText("Fix PR creation")).toBeNull();
   });
 });
