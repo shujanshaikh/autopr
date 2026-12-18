@@ -8,6 +8,7 @@ export class StepStream {
   private readonly calls = new Map<string, OpenCall>();
 
   write(chunk: UIMessageChunk): UIMessageChunk[] {
+    let next = chunk;
     switch (chunk.type) {
       case "start-step":
       case "finish-step":
@@ -16,12 +17,22 @@ export class StepStream {
       case "custom":
         return [];
       case "text-start":
+        this.blocks.set(chunk.id, "text-end");
+        break;
       case "reasoning-start":
-        this.blocks.set(chunk.id, chunk.type === "text-start" ? "text-end" : "reasoning-end");
+        this.blocks.set(chunk.id, "reasoning-end");
+        next = { type: "reasoning-start", id: chunk.id };
+        break;
+      case "reasoning-delta":
+        if (!chunk.delta) return [];
+        next = { type: "reasoning-delta", id: chunk.id, delta: chunk.delta };
         break;
       case "text-end":
+        this.blocks.delete(chunk.id);
+        break;
       case "reasoning-end":
         this.blocks.delete(chunk.id);
+        next = { type: "reasoning-end", id: chunk.id };
         break;
       case "tool-input-start":
         this.calls.set(chunk.toolCallId, { toolName: chunk.toolName, dynamic: chunk.dynamic, complete: false });
@@ -39,9 +50,9 @@ export class StepStream {
       default:
         break;
     }
-    if (this.started) return [chunk];
+    if (this.started) return [next];
     this.started = true;
-    return [{ type: "start-step" }, chunk];
+    return [{ type: "start-step" }, next];
   }
 
   close(unfinishedCall: (toolName: string) => string): UIMessageChunk[] {

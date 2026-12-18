@@ -43,11 +43,26 @@ export function deferToolOutputs(source: DeferredToolSource): TransformStream<UI
 
 type Delta = Extract<UIMessageChunk, { type: "text-delta" | "reasoning-delta" | "tool-input-delta" }>;
 
+export function stripReasoningMetadata(chunk: UIMessageChunk): UIMessageChunk | undefined {
+  switch (chunk.type) {
+    case "reasoning-start":
+      return chunk.providerMetadata === undefined ? chunk : { type: "reasoning-start", id: chunk.id };
+    case "reasoning-delta":
+      if (!chunk.delta) return undefined;
+      return chunk.providerMetadata === undefined ? chunk : { type: "reasoning-delta", id: chunk.id, delta: chunk.delta };
+    case "reasoning-end":
+      return chunk.providerMetadata === undefined ? chunk : { type: "reasoning-end", id: chunk.id };
+    default:
+      return chunk;
+  }
+}
+
 function deltaKey(chunk: UIMessageChunk): string | undefined {
   switch (chunk.type) {
     case "text-delta":
-    case "reasoning-delta":
       return chunk.providerMetadata ? undefined : `${chunk.type}:${chunk.id}`;
+    case "reasoning-delta":
+      return `${chunk.type}:${chunk.id}`;
     case "tool-input-delta":
       return `${chunk.type}:${chunk.toolCallId}`;
     default:
@@ -65,20 +80,22 @@ export function batchDeltas(windowMs = 50): TransformStream<UIMessageChunk, UIMe
   };
   return new TransformStream<UIMessageChunk, UIMessageChunk>({
     transform(chunk, controller) {
-      const key = deltaKey(chunk);
+      const next = stripReasoningMetadata(chunk);
+      if (!next) return;
+      const key = deltaKey(next);
       if (held && key === held.key) {
         const prior = held.chunk;
         held.chunk = prior.type === "tool-input-delta"
-          ? { ...prior, inputTextDelta: prior.inputTextDelta + (chunk as typeof prior).inputTextDelta }
-          : { ...prior, delta: prior.delta + (chunk as typeof prior).delta };
+          ? { ...prior, inputTextDelta: prior.inputTextDelta + (next as typeof prior).inputTextDelta }
+          : { ...prior, delta: prior.delta + (next as typeof prior).delta };
         return;
       }
       release(controller);
       if (key === undefined) {
-        controller.enqueue(chunk);
+        controller.enqueue(next);
         return;
       }
-      held = { key, chunk: chunk as Delta };
+      held = { key, chunk: next as Delta };
       timer = setTimeout(() => {
         try {
           release(controller);
@@ -104,10 +121,14 @@ export class AgentUIStream extends Context.Service<AgentUIStream, {
   pipe(stream: ReadableStream<UIMessageChunk>): Effect.Effect<void, AgentStreamError>;
 }>()("@autopr/web/trigger/streams/AgentUIStream") {
   static readonly layer = Layer.succeed(AgentUIStream, AgentUIStream.of({
-    append: (chunk) => Effect.tryPromise({
-      try: () => agentUIStream.append(chunk),
-      catch: (cause) => new AgentStreamError({ cause }),
-    }).pipe(Effect.asVoid, Effect.withSpan("AgentUIStream.append")),
+    append: (chunk) => {
+      const next = stripReasoningMetadata(chunk);
+      if (!next) return Effect.void;
+      return Effect.tryPromise({
+        try: () => agentUIStream.append(next),
+        catch: (cause) => new AgentStreamError({ cause }),
+      }).pipe(Effect.asVoid, Effect.withSpan("AgentUIStream.append"));
+    },
     pipe: (stream) => Effect.tryPromise({
       try: (signal) => agentUIStream.pipe(stream.pipeThrough(batchDeltas()), { signal }).waitUntilComplete(),
       catch: (cause) => new AgentStreamError({ cause }),

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
+  loadDiffPanel: vi.fn(),
   staleChunkReloadPending: false,
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
@@ -64,7 +65,14 @@ vi.mock("./thread-messages", () => ({
     </>
   ),
 }));
-vi.mock("./thread-diff-panel", () => ({ ThreadDiffPanel: () => null }));
+vi.mock("./thread-diff-panel", () => {
+  mocks.loadDiffPanel();
+  return {
+    ThreadDiffPanel: ({ open }: { open: boolean }) => (
+      <aside data-testid="lazy-diff-panel" data-open={String(open)} />
+    ),
+  };
+});
 vi.mock("#/components/ai-elements/pierre-diff-view", () => ({ usePierreDiffPreferences: () => ({ autoRefresh: true }) }));
 vi.mock("./thread-subagents", () => ({
   useThreadSubagents: () => undefined,
@@ -247,5 +255,22 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     await act(async () => finishUpload([image]));
     expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
     expect(mocks.composer.attachments.restore).toHaveBeenCalledWith([image]);
+  });
+
+  it("loads the changes panel on first open and keeps it mounted when closed", async () => {
+    const { rerender } = render(<ThreadChat {...props} diffPanelOpen={false} />);
+    await act(async () => {});
+
+    expect(mocks.loadDiffPanel).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("lazy-diff-panel")).toBeNull();
+
+    rerender(<ThreadChat {...props} diffPanelOpen />);
+    const panel = await screen.findByTestId("lazy-diff-panel");
+    expect(panel.getAttribute("data-open")).toBe("true");
+
+    rerender(<ThreadChat {...props} diffPanelOpen={false} />);
+    expect(screen.getByTestId("lazy-diff-panel")).toBe(panel);
+    expect(panel.getAttribute("data-open")).toBe("false");
+    expect(mocks.loadDiffPanel).toHaveBeenCalledTimes(1);
   });
 });

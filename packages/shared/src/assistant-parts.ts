@@ -1,4 +1,5 @@
 import type { UIMessage } from "ai";
+import { Predicate } from "effect";
 
 type Part = UIMessage["parts"][number];
 
@@ -69,6 +70,25 @@ function isPersistedPartMoreComplete(currentPart: Part | undefined, persistedPar
     && (("output" in persistedPart && !("output" in currentPart))
       || ("errorText" in persistedPart && !("errorText" in currentPart)))
   );
+}
+
+export function stripClientProviderMetadata(part: Part): Part {
+  if (part.type === "file") {
+    if (!("providerMetadata" in part)) return part;
+    const metadata = part.providerMetadata;
+    if (Predicate.isObject(metadata) && "autopr" in metadata && metadata.autopr !== undefined) {
+      if (Object.keys(metadata).length === 1) return part;
+      return { ...part, providerMetadata: { autopr: metadata.autopr } };
+    }
+    const cleaned: Record<string, unknown> = { ...part };
+    delete cleaned.providerMetadata;
+    return cleaned as Part;
+  }
+  if (!("providerMetadata" in part) && !("callProviderMetadata" in part)) return part;
+  const cleaned: Record<string, unknown> = { ...part };
+  delete cleaned.providerMetadata;
+  delete cleaned.callProviderMetadata;
+  return cleaned as Part;
 }
 
 export function mergePersistedAssistantParts(

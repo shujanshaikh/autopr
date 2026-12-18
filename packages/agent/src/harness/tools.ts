@@ -1,3 +1,4 @@
+import { PATCH_TOOL } from "@autopr/shared/patch";
 import { createSandboxTools, type ToolParameters } from "@opencoredev/sandbox-sdk/tools";
 import type { ToolSet } from "ai";
 import { Effect } from "effect";
@@ -11,7 +12,7 @@ import { makeFileLocks } from "./file-locks";
 import { machinePath, OUTPUT_BYTES } from "./guest";
 import { machineTool, ToolFailed, type MachineTool } from "./machine-tool";
 import type { HarnessModel } from "./model";
-import { applyPatchOperation, PATCH_TOOL } from "./patch";
+import { applyPatchOperation } from "./patch";
 import { readTool } from "./read-tool";
 import { writeTool } from "./write-tool";
 

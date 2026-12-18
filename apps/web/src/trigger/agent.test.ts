@@ -240,7 +240,7 @@ const stored = (messageId: string, role: "user" | "assistant", parts: unknown[],
 function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}) {
   const services = runServices((name) => {
     if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
-    if (name === "messages:listThreadFromAgent") return Effect.succeed({ threadId: "thread-1", title: "Widget", older: false, messages: rows });
+    if (name === "messages:listThreadFromAgent") return Effect.succeed(overrides[name] ?? { supportsLiveToolContent: true, threadId: "thread-1", title: "Widget", older: false, messages: rows });
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
     return name in overrides ? Effect.succeed(overrides[name]) : settled()(name, {});
   });
@@ -525,13 +525,31 @@ describe("streamAgentTurn", () => {
     );
     expect(streamedTool?.output).toEqual({
       ok: true,
-      text: "",
+      text: expect.stringContaining("saved reply"),
       deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-large" },
     });
 
     const savedBash = services.savedParts().find((part) => part.type === "tool-bash") as { output?: { ok: boolean; text: string } } | undefined;
     expect(savedBash?.output).toEqual({ ok: true, text: longOutput });
     expect(promptText(model, 1)).toContain(JSON.stringify(longOutput).slice(1, -1));
+  }));
+
+  it.live("streams full tool output when an older Convex deployment cannot look it up", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ text: "Finished after resume." });
+    const output = { ok: true, text: "saved result".repeat(300) };
+    const saved = [{ type: "tool-bash", state: "output-available", toolCallId: "old", input: { command: "ls" }, output }];
+    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", saved)];
+    const services = turnServices(session, rows, {
+      "messages:listThreadFromAgent": { threadId: "thread-1", title: "Widget", older: false, messages: rows },
+      "threads:handOverRunFromAgent": true,
+    });
+    yield* settleAgentRun(
+      payload().options,
+      { runId: "run-2", attempt: 1 },
+      streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"),
+    ).pipe(Effect.provide(services.layer));
+    expect(services.sent).toContainEqual(expect.objectContaining({ type: "tool-output-available", output }));
   }));
 
   it.live("defers large replayed machine tool outputs on handover while preserving full saved parts", () => Effect.gen(function* () {
@@ -558,7 +576,7 @@ describe("streamAgentTurn", () => {
     );
     expect(replayedTool?.output).toEqual({
       ok: true,
-      text: "",
+      text: expect.stringContaining("saved reply"),
       deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-prev" },
     });
 

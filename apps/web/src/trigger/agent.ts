@@ -282,6 +282,7 @@ const loadConversation = Effect.fn("loadConversation")(function* (options: Agent
   return {
     history,
     older: Boolean(found?.older),
+    deferOutputs: found?.supportsLiveToolContent === true,
     partial: resumableParts(assistant?.parts ?? []),
     metadata: assistant?.metadata,
   };
@@ -395,7 +396,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
         : undefined,
     ].filter(Boolean).join("\n\n") || undefined,
   });
-  return { model, tools, conversation, context, instructions, saveDrive, spent, partial: stored.partial, storedUsage };
+  return { model, tools, conversation, context, instructions, saveDrive, spent, partial: stored.partial, storedUsage, deferOutputs: stored.deferOutputs };
 });
 
 type PreparedTurn = Effect.Success<ReturnType<typeof prepareTurn>>;
@@ -461,9 +462,12 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   }).pipe(Effect.timeout("10 seconds"), Effect.ignore);
 
   const deferredSource = { threadId: options.threadId, messageId: options.assistantMessageId };
-  const replayed = replayChunks(prepared.partial.map((part) => deferMachineToolContent(part, deferredSource)));
+  const replayed = replayChunks(prepared.deferOutputs
+    ? prepared.partial.map((part) => deferMachineToolContent(part, deferredSource))
+    : prepared.partial);
+  const live = Stream.toReadableStream(turn.stream);
   const lost = yield* Effect.forEach(replayed, (chunk) => stream.append(chunk), { discard: true }).pipe(
-    Effect.andThen(stream.pipe(Stream.toReadableStream(turn.stream).pipeThrough(deferToolOutputs(deferredSource)))),
+    Effect.andThen(stream.pipe(prepared.deferOutputs ? live.pipeThrough(deferToolOutputs(deferredSource)) : live)),
     Effect.as(undefined),
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
     Effect.onInterrupt(() => saveStopped),

@@ -22,7 +22,7 @@ export const MACHINE_TOOLS: ReadonlySet<string> = new Set<AgentToolName>([
 ]);
 
 const MIN_DEFERRED_TOOL_CHARS = 2_000;
-const LIVE_DEFERRED_POLL_MS = 1_500;
+const INITIAL_DEFERRED_POLL_MS = 1_500;
 const LIVE_DEFERRED_MAX_RETRIES = 12;
 const SETTLED_DEFERRED_MAX_RETRIES = 4;
 
@@ -76,7 +76,7 @@ export function deferredToolRetry(failureCount: number, error: unknown, live: bo
 
 export function deferredToolRetryDelay(attempt: number, error: unknown): number {
   return error instanceof DeferredToolContentPendingError
-    ? LIVE_DEFERRED_POLL_MS
+    ? Math.min(INITIAL_DEFERRED_POLL_MS * 2 ** Math.floor(attempt / 3), 12_000)
     : Math.min(1_000 * 2 ** attempt, 30_000);
 }
 
@@ -90,7 +90,7 @@ export function deferMachineToolOutput(
   if (!output.ok || output.text.length < MIN_DEFERRED_TOOL_CHARS) return output;
   return {
     ok: true,
-    text: "",
+    text: source.piece === undefined ? "Full output will be available in the saved reply." : "",
     deferredContent: {
       threadId: source.threadId,
       messageId: source.messageId,

@@ -92,6 +92,7 @@ export const create = mutation({
     projectId: v.string(),
     title: v.optional(v.string()),
     baseBranch: v.optional(v.string()),
+    continueOnBranch: v.optional(v.boolean()),
     agentProvider: v.optional(requestedAgentProviderValidator),
     agentModel: v.optional(v.string()),
     agentReasoningEffort: v.optional(requestedReasoningEffortValidator),

@@ -52,6 +52,18 @@ describe("resolveThreadGitActions", () => {
     expect(result.actions.create_pr.reason).toContain("#42");
   });
 
+  it("commits and pushes straight to the base branch without offering a PR when the thread works on it", () => {
+    const dirty = resolveThreadGitActions(status({ currentBranch: "main", hasWorkingTreeChanges: true, aheadOfBaseCount: 0 }));
+    expect(dirty.primaryAction).toBe("commit_push");
+    expect(dirty.actions.commit_push.enabled).toBe(true);
+    expect(dirty.actions.commit_push_create_pr).toMatchObject({ enabled: false });
+
+    const committed = resolveThreadGitActions(status({ currentBranch: "main", aheadCount: 1, aheadOfBaseCount: 1, remoteHeadSha: "remote" }));
+    expect(committed.primaryAction).toBe("push");
+    expect(committed.actions.push_create_pr).toMatchObject({ enabled: false });
+    expect(committed.actions.create_pr).toMatchObject({ enabled: false });
+  });
+
   it("pushes a local-only feature branch that has no upstream", () => {
     const result = resolveThreadGitActions(status({
       hasUpstream: false,

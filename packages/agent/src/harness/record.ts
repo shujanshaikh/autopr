@@ -39,25 +39,28 @@ export class TurnRecorder {
       case "text-start":
       case "reasoning-start": {
         const type = chunk.type === "text-start" ? "text" : "reasoning";
-        const metadata = chunk.providerMetadata ? { providerMetadata: chunk.providerMetadata } : {};
+        const metadata = type === "text" && chunk.providerMetadata ? { providerMetadata: chunk.providerMetadata } : {};
         this.open.set(`${type}:${chunk.id}`, this.add({ type, text: "", state: "streaming", ...metadata }));
         break;
       }
       case "text-delta":
       case "reasoning-delta": {
-        const draft = this.open.get(`${chunk.type === "text-delta" ? "text" : "reasoning"}:${chunk.id}`);
+        const type = chunk.type === "text-delta" ? "text" : "reasoning";
+        const draft = this.open.get(`${type}:${chunk.id}`);
         if (!draft) return;
+        if (type === "reasoning" && !chunk.delta) return;
         draft.text = `${String(draft.text)}${chunk.delta}`;
-        if (chunk.providerMetadata) draft.providerMetadata = chunk.providerMetadata;
+        if (type === "text" && chunk.providerMetadata) draft.providerMetadata = chunk.providerMetadata;
         break;
       }
       case "text-end":
       case "reasoning-end": {
-        const key = `${chunk.type === "text-end" ? "text" : "reasoning"}:${chunk.id}`;
+        const type = chunk.type === "text-end" ? "text" : "reasoning";
+        const key = `${type}:${chunk.id}`;
         const draft = this.open.get(key);
         if (!draft) return;
         draft.state = "done";
-        if (chunk.providerMetadata) draft.providerMetadata = chunk.providerMetadata;
+        if (type === "text" && chunk.providerMetadata) draft.providerMetadata = chunk.providerMetadata;
         this.open.delete(key);
         break;
       }

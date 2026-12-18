@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
-import { APICallError, jsonSchema, readUIMessageStream, tool, type UIMessage } from "ai";
+import { APICallError, jsonSchema, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { Deferred, Duration, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, vi } from "vite-plus/test";
@@ -64,6 +65,88 @@ describe("startAgentLoop", () => {
 
     expect(types(turn)).toEqual(["step-start", "tool-bash", "step-start", "text"]);
     expect(JSON.parse(JSON.stringify(read?.parts))).toEqual(JSON.parse(JSON.stringify(turn.recorder.parts)));
+  }));
+
+  it.live("keeps reasoning provider metadata inside the active model loop while stripping it from recorded parts and the UI stream", () => Effect.gen(function* () {
+    const usage = {
+      inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
+      outputTokens: { total: 20, text: 10, reasoning: 10 },
+    };
+    type StreamResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"], readonly unknown[]>[number];
+    type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
+    const steps: StreamResult[] = [
+      {
+        stream: convertArrayToReadableStream<StreamPart>([
+          { type: "stream-start", warnings: [] },
+          { type: "reasoning-start", id: "0" },
+          { type: "reasoning-delta", id: "0", delta: "Planning." },
+          {
+            type: "reasoning-delta",
+            id: "0",
+            delta: "",
+            providerMetadata: { anthropic: { signature: "sig_secret_123" } },
+          },
+          { type: "reasoning-end", id: "0" },
+          {
+            type: "reasoning-start",
+            id: "rs_1:0",
+            providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } },
+          },
+          {
+            type: "reasoning-delta",
+            id: "rs_1:0",
+            delta: "Checking.",
+            providerMetadata: { openai: { itemId: "rs_1" } },
+          },
+          {
+            type: "reasoning-end",
+            id: "rs_1:0",
+            providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_blob_456" } },
+          },
+          { type: "tool-input-start", id: "call-1", toolName: "bash" },
+          { type: "tool-input-delta", id: "call-1", delta: "{\"command\":\"echo hi\"}" },
+          { type: "tool-input-end", id: "call-1" },
+          { type: "tool-call", toolCallId: "call-1", toolName: "bash", input: "{\"command\":\"echo hi\"}" },
+          { type: "finish", finishReason: { unified: "tool-calls", raw: "tool_use" }, usage },
+        ]),
+      },
+      {
+        stream: convertArrayToReadableStream<StreamPart>([
+          { type: "stream-start", warnings: [] },
+          { type: "text-start", id: "msg_1", providerMetadata: { openai: { itemId: "msg_1", phase: "final_answer" } } },
+          { type: "text-delta", id: "msg_1", delta: "Done." },
+          { type: "text-end", id: "msg_1", providerMetadata: { openai: { itemId: "msg_1", phase: "final_answer" } } },
+          { type: "finish", finishReason: { unified: "stop", raw: "end_turn" }, usage },
+        ]),
+      },
+    ];
+    let stepIndex = 0;
+    const model = new MockLanguageModelV4({ doStream: async () => steps[stepIndex++]! });
+    const turn = yield* start({ model: { model }, tools: yield* tools });
+    const chunks: UIMessageChunk[] = [];
+    yield* turn.stream.pipe(Stream.runForEach((chunk) => Effect.sync(() => void chunks.push(chunk))));
+    expect(yield* turn.end).toEqual({ status: "finished", reply: "Done." });
+
+    const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+    expect(secondPrompt).toContain("enc_blob_456");
+    expect(secondPrompt).toContain("sig_secret_123");
+
+    expect(JSON.stringify(turn.recorder.parts)).not.toContain("enc_blob_456");
+    expect(JSON.stringify(turn.recorder.parts)).not.toContain("sig_secret_123");
+    expect(JSON.stringify(chunks)).not.toContain("enc_blob_456");
+    expect(JSON.stringify(chunks)).not.toContain("sig_secret_123");
+    expect(chunks.filter((chunk) => chunk.type === "reasoning-delta")).toEqual([
+      { type: "reasoning-delta", id: "0", delta: "Planning." },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "Checking." },
+    ]);
+    expect(turn.recorder.parts).toContainEqual({ type: "reasoning", text: "Planning.", state: "done" });
+    expect(turn.recorder.parts).toContainEqual({ type: "reasoning", text: "Checking.", state: "done" });
+    expect(turn.recorder.parts).toContainEqual({
+      type: "text",
+      text: "Done.",
+      state: "done",
+      providerMetadata: { openai: { itemId: "msg_1", phase: "final_answer" } },
+    });
   }));
 
   it.live("only ever adds to the conversation it has sent, so reasoning and the prompt cache stay valid", () => Effect.gen(function* () {

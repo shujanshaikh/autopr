@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { keepSandboxAwake, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
 import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
@@ -34,7 +35,7 @@ const BASE_CHECK_BUDGET = Duration.seconds(30);
 const BASE_FETCH_COMMAND_SECONDS = 20;
 
 const fetchLatestBase = Effect.fnUntraced(function* (
-  project: Doc<"projects">,
+  project: ProjectRecord,
   sandboxId: string,
   workspace: { worktreePath: string; baseBranch: string },
 ) {
@@ -76,7 +77,7 @@ export const latestBaseNote = Effect.fn("latestBaseNote")(function* (params: { p
   );
 });
 
-const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects">, setupHash: string, claim: Claim) {
+const requestSetupSnapshot = Effect.fnUntraced(function* (project: ProjectRecord, setupHash: string, claim: Claim) {
   if (claim.baseBranch !== project.defaultBranch) return;
   if (!setupSnapshotStale(project, setupHash, yield* Clock.currentTimeMillis)) return;
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
@@ -94,7 +95,7 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: Doc<"projects
   }));
 });
 
-const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects">, thread: Doc<"threads">) {
+const prepareOwnedMachine = Effect.fnUntraced(function* (project: ProjectRecord, thread: Doc<"threads">) {
   const convex = yield* ConvexServer;
   const provisioned = yield* provisionThreadMachine(project.projectId, thread.threadId);
   if (provisioned.status === "ready") return { workspace: provisioned.workspace, note: undefined };
@@ -164,7 +165,7 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: Doc<"projects"
 });
 
 export function environmentContext(
-  project: Pick<Doc<"projects">, "sandboxEnvironmentVariables">,
+  project: Pick<ProjectRecord, "sandboxEnvironmentVariables">,
   thread: Pick<Doc<"threads">, "sandboxEnvironmentVariables">,
 ) {
   const names = [...new Set([...project.sandboxEnvironmentVariables ?? [], ...thread.sandboxEnvironmentVariables ?? []]
@@ -174,7 +175,7 @@ export function environmentContext(
     : undefined;
 }
 
-export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: Doc<"projects">, requested: Doc<"threads">) {
+export const prepareThreadMachine = Effect.fn("prepareThreadMachine")(function* (project: ProjectRecord, requested: Doc<"threads">) {
   const convex = yield* ConvexServer;
   const ownerId = machineOwnerId(requested);
   const initial = ownerId ? (yield* convex.query(api.threads.get, { threadId: ownerId })) ?? requested : requested;

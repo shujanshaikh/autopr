@@ -1,23 +1,23 @@
-import { it as effectIt } from "@effect/vitest";
 import type { UIMessage } from "ai";
 import type { PaginationResult } from "convex/server";
-import { Effect, Layer } from "effect";
-import { describe, expect, it } from "vite-plus/test";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { Doc } from "./_generated/dataModel";
-import { sha256Hex } from "./lib/agentPersistence";
-import { assistantPieceObjectKey } from "./lib/assistantPieces";
-import { fakeHttpClient } from "./lib/effect.test-helper";
+import { hashAgentPersistenceToken, sha256Hex } from "./lib/agentPersistence";
+import { fakeActionCtx } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { R2Storage } from "./lib/r2";
+import { r2 } from "./lib/r2";
 import {
   earlierTurnsCost,
+  getOwnedR2UrlsInternal,
+  hydrateAssistantParts,
   listAssistantPieceMessagesForHydrationInternal,
   listEarlierTurns,
   listLatestTurn,
   listRecentInternal,
+  listThreadForAgentInternal,
+  listThreadFromAgent,
   pageEarlierTurns,
-  readMessageToolContent,
   replayWithinBudget,
 } from "./messages";
 
@@ -143,77 +143,160 @@ describe("the history an agent's turn starts from", () => {
   });
 });
 
-describe("readMessageToolContent", () => {
-  const toolPart = (toolCallId: string, text: string) =>
-    ({ type: "tool-bash", toolCallId, state: "output-available", input: { command: "pnpm test" }, output: { ok: true, text } });
-
-  const makePiece = (parts: unknown[]) => Effect.gen(function* () {
-    const bytes = new TextEncoder().encode(JSON.stringify(parts));
-    const hash = yield* sha256Hex(bytes);
-    return { hash, bytes };
+describe("stripping non-UI provider metadata on browser hydration", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  const storageLayers = (blobs: ReadonlyMap<string, Uint8Array>, fetched: string[]) => Layer.mergeAll(
-    Layer.succeed(R2Storage, R2Storage.of({
-      url: (key) => Effect.succeed(`https://r2.test/${key}`),
-      store: () => Effect.void,
-      delete: () => Effect.void,
-    })),
-    fakeHttpClient((url) => {
-      const key = url.pathname.slice(1);
-      fetched.push(key);
-      const body = blobs.get(key);
-      return body
-        ? new Response(new Uint8Array(body), { status: 200 })
-        : new Response("not found", { status: 404 });
-    }),
-  );
+  const storedParts: UIMessage["parts"] = [
+    { type: "step-start" },
+    {
+      type: "reasoning",
+      text: "Inspecting code.",
+      state: "done",
+      providerMetadata: {
+        anthropic: { signature: "EqoBCkYIAxgCKkA_sig" },
+        openai: { itemId: "rs_1", reasoningEncryptedContent: "gAAAAAB_encrypted" },
+      },
+    },
+    {
+      type: "tool-apply_patch",
+      toolCallId: "call_1",
+      state: "output-available",
+      input: { callId: "call_1", operation: { type: "delete_file", path: "a.ts" } },
+      callProviderMetadata: { openai: { itemId: "apc_1" } },
+      output: { status: "completed", output: "Deleted a.ts." },
+    } as UIMessage["parts"][number],
+    {
+      type: "text",
+      text: "Patched it.",
+      state: "done",
+      providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } },
+    },
+    {
+      type: "file",
+      filename: "shot.png",
+      mediaType: "image/png",
+      url: "https://r2.old/shot.png",
+      providerMetadata: { autopr: { r2Key: "uploads/shot.png", size: 256 }, openai: { fileId: "f1" } },
+    },
+  ];
 
-  effectIt.effect("loads inline tool output without fetching R2 pieces when piece is omitted", () => Effect.gen(function* () {
-    const fetched: string[] = [];
-    const doc = {
-      ...message("a1", "assistant", 1),
-      parts: [toolPart("call-inline", "inline output")],
-      partsPieces: ["piece-old"],
-    } as unknown as Doc<"messages">;
+  const expectedClientParts: UIMessage["parts"] = [
+    { type: "step-start" },
+    { type: "reasoning", text: "Inspecting code.", state: "done" },
+    {
+      type: "tool-apply_patch",
+      toolCallId: "call_1",
+      state: "output-available",
+      input: { callId: "call_1", operation: { type: "delete_file", path: "a.ts" } },
+      output: { status: "completed", output: "Deleted a.ts." },
+    } as UIMessage["parts"][number],
+    { type: "text", text: "Patched it.", state: "done" },
+    {
+      type: "file",
+      filename: "shot.png",
+      mediaType: "image/png",
+      url: "https://r2.signed/uploads/shot.png",
+      providerMetadata: { autopr: { r2Key: "uploads/shot.png", size: 256 } },
+    },
+  ];
 
-    const result = yield* readMessageToolContent(doc, "call-inline").pipe(
-      Effect.provide(storageLayers(new Map(), fetched)),
-    );
+  it("strips non-UI provider metadata from inline messages returned by browser queries while keeping file autopr metadata", async () => {
+    vi.spyOn(r2, "getUrl").mockImplementation(async (key) => `https://r2.signed/${key}`);
+    const { db } = fakeDb({
+      projects: [{ projectId: "project-1", authorId: "owner" }],
+      threads: [{ threadId: "thread-1", projectId: "project-1", authorId: "owner" }],
+      uploadedImages: [{ key: "uploads/shot.png", authorId: "owner" }],
+      messages: [
+        { ...message("u1", "user", 1), parts: [{ type: "text", text: "Hi" }] },
+        { ...message("a1", "assistant", 1), parts: storedParts },
+        { ...message("u2", "user", 2), parts: [{ type: "text", text: "Next" }] },
+        { ...message("a2", "assistant", 2), parts: storedParts },
+      ],
+    });
+    const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
 
-    expect(result).toBe("inline output");
-    expect(fetched).toEqual([]);
-  }));
+    const earlier = await handlerOf(listEarlierTurns)(ctx, { threadId: "thread-1" }) as Array<{ messageId: string; parts: UIMessage["parts"] }>;
+    const paged = await handlerOf(pageEarlierTurns)(ctx, { threadId: "thread-1", paginationOpts: { numItems: 10, cursor: null } }) as PaginationResult<{ messageId: string; parts: UIMessage["parts"] }>;
+    const latest = await handlerOf(listLatestTurn)(ctx, { threadId: "thread-1" }) as Array<{ messageId: string; parts: UIMessage["parts"] }>;
 
-  effectIt.effect("searches R2 pieces newest-first when piece is omitted, skips rotated missing blobs, and returns null if unsaved", () => Effect.gen(function* () {
-    const fetched: string[] = [];
-    const first = yield* makePiece([toolPart("call-1", "first output")]);
-    const second = yield* makePiece([toolPart("call-2", "second output")]);
-    const doc = {
-      ...message("a1", "assistant", 1),
-      parts: [],
-      partsPieces: [first.hash, second.hash],
-      partsOpenPiece: "rotated-open-piece",
-    } as unknown as Doc<"messages">;
-    const blobs = new Map<string, Uint8Array>([
-      [assistantPieceObjectKey(doc, first.hash), first.bytes],
-      [assistantPieceObjectKey(doc, second.hash), second.bytes],
-    ]);
-    const layers = storageLayers(blobs, fetched);
+    expect(earlier.find((row) => row.messageId === "a1")?.parts).toEqual(expectedClientParts);
+    expect(paged.page.find((row) => row.messageId === "a1")?.parts).toEqual(expectedClientParts);
+    expect(latest.find((row) => row.messageId === "a2")?.parts).toEqual(expectedClientParts);
+  });
 
-    expect(yield* readMessageToolContent(doc, "call-2").pipe(Effect.provide(layers))).toBe("second output");
-    expect(fetched).toEqual([
-      assistantPieceObjectKey(doc, "rotated-open-piece"),
-      assistantPieceObjectKey(doc, second.hash),
-    ]);
+  it("strips non-UI provider metadata when hydrating historical R2 pieces for browsers while keeping text openai.phase for agent replay", async () => {
+    const pieceBytes = new TextEncoder().encode(JSON.stringify(storedParts));
+    const pieceHash = await Effect.runPromise(sha256Hex(pieceBytes));
+    const token = "agent-secret-token";
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken(token));
 
-    fetched.length = 0;
-    expect(yield* readMessageToolContent(doc, "call-1", first.hash).pipe(Effect.provide(layers))).toBe("first output");
-    expect(fetched).toEqual([assistantPieceObjectKey(doc, first.hash)]);
+    vi.spyOn(r2, "getUrl").mockImplementation(async (key) => `https://r2.signed/${key}`);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(pieceBytes, { status: 200 })));
 
-    fetched.length = 0;
-    expect(yield* readMessageToolContent(doc, "call-1", "stale-open-piece").pipe(Effect.provide(layers))).toBe("first output");
+    const { db } = fakeDb({
+      projects: [{ projectId: "project-1", authorId: "owner" }],
+      threads: [{
+        threadId: "thread-1",
+        projectId: "project-1",
+        authorId: "owner",
+        title: "Fix",
+        run: { status: "running", assistantMessageId: "a2", runId: "run-1", startedAt: 2 },
+      }],
+      uploadedImages: [{ key: "uploads/shot.png", authorId: "owner" }],
+      messages: [
+        { ...message("u1", "user", 1), parts: [{ type: "text", text: "Fix it" }] },
+        { ...message("a1", "assistant", 1), parts: [], partsPieces: [pieceHash] },
+        { ...message("u2", "user", 2), parts: [{ type: "text", text: "More" }] },
+        { ...message("a2", "assistant", 2), parts: [], agentPersistenceTokenHash: tokenHash },
+      ],
+    });
+    const queries: Record<string, (ctx: unknown, args: never) => unknown> = {
+      "messages:listAssistantPieceMessagesForHydrationInternal": handlerOf(listAssistantPieceMessagesForHydrationInternal),
+      "messages:getOwnedR2UrlsInternal": handlerOf(getOwnedR2UrlsInternal),
+      "messages:listThreadForAgentInternal": handlerOf(listThreadForAgentInternal),
+    };
+    const actionCtx = fakeActionCtx((name, args) => queries[name]!({ db }, args as never), "owner");
 
-    expect(yield* readMessageToolContent(doc, "call-unsaved").pipe(Effect.provide(layers))).toBeNull();
-  }));
+    const hydratedWeb = await handlerOf(hydrateAssistantParts)(actionCtx, {
+      threadId: "thread-1",
+      pieces: [{ messageId: "a1", piece: pieceHash }],
+      deferToolContent: true,
+    });
+    expect(hydratedWeb).toEqual([{
+      messageId: "a1",
+      piece: pieceHash,
+      parts: expectedClientParts,
+      unavailable: false,
+    }]);
+
+    const hydratedMobile = await handlerOf(hydrateAssistantParts)(actionCtx, {
+      threadId: "thread-1",
+      pieces: [{ messageId: "a1", piece: pieceHash }],
+    });
+    expect(hydratedMobile).toEqual([{
+      messageId: "a1",
+      piece: pieceHash,
+      parts: expectedClientParts,
+      unavailable: false,
+    }]);
+
+    const agentHistory = await handlerOf(listThreadFromAgent)(actionCtx, {
+      threadId: "thread-1",
+      assistantMessageId: "a2",
+      persistenceToken: token,
+      limit: 10,
+      replay: true,
+    }) as { messages: Array<{ messageId: string; parts: UIMessage["parts"] }> } | null;
+    const replayedAssistant = agentHistory?.messages.find((row) => row.messageId === "a1");
+    expect(replayedAssistant?.parts).toContainEqual({
+      type: "text",
+      text: "Patched it.",
+      state: "done",
+      providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } },
+    });
+    expect(replayedAssistant?.parts.some((part) => part.type === "reasoning")).toBe(false);
+  });
 });

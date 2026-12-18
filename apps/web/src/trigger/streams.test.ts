@@ -1,7 +1,7 @@
 import type { UIMessageChunk } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { batchDeltas, deferToolOutputs } from "#/trigger/streams";
+import { batchDeltas, stripReasoningMetadata } from "#/trigger/streams";
 
 async function batched(chunks: UIMessageChunk[], windowMs = 1_000) {
   const source = new ReadableStream<UIMessageChunk>({
@@ -12,18 +12,6 @@ async function batched(chunks: UIMessageChunk[], windowMs = 1_000) {
   });
   const received: UIMessageChunk[] = [];
   await source.pipeThrough(batchDeltas(windowMs)).pipeTo(new WritableStream({ write: (chunk) => { received.push(chunk); } }));
-  return received;
-}
-
-async function deferred(chunks: UIMessageChunk[], target = { threadId: "thread-1", messageId: "message-1" }) {
-  const source = new ReadableStream<UIMessageChunk>({
-    start(controller) {
-      for (const chunk of chunks) controller.enqueue(chunk);
-      controller.close();
-    },
-  });
-  const received: UIMessageChunk[] = [];
-  await source.pipeThrough(deferToolOutputs(target)).pipeTo(new WritableStream({ write: (chunk) => { received.push(chunk); } }));
   return received;
 }
 
@@ -55,17 +43,56 @@ describe("batchDeltas", () => {
     ]);
   });
 
-  it("never joins a delta that carries provider metadata", async () => {
-    const signed = { type: "reasoning-delta", id: "r1", delta: "", providerMetadata: { anthropic: { signature: "sig" } } } as const;
+  it("strips dead reasoning provider metadata so reasoning deltas coalesce properly", async () => {
     expect(await batched([
-      { type: "reasoning-delta", id: "r1", delta: "a" },
-      signed,
-      { type: "reasoning-delta", id: "r1", delta: "b" },
+      { type: "reasoning-start", id: "rs_1:0", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "Check", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "ing ", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "", providerMetadata: { anthropic: { signature: "sig" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "code.", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-end", id: "rs_1:0", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_blob" } } },
     ])).toEqual([
-      { type: "reasoning-delta", id: "r1", delta: "a" },
-      signed,
-      { type: "reasoning-delta", id: "r1", delta: "b" },
+      { type: "reasoning-start", id: "rs_1:0" },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "Checking code." },
+      { type: "reasoning-end", id: "rs_1:0" },
     ]);
+  });
+
+  it("never joins a text delta that carries provider metadata and preserves text metadata", async () => {
+    const annotated = { type: "text-delta", id: "t1", delta: "", providerMetadata: { openai: { phase: "commentary" } } } as const;
+    expect(await batched([
+      { type: "text-start", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+      { type: "text-delta", id: "t1", delta: "a" },
+      annotated,
+      { type: "text-delta", id: "t1", delta: "b" },
+      { type: "text-end", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+    ])).toEqual([
+      { type: "text-start", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+      { type: "text-delta", id: "t1", delta: "a" },
+      annotated,
+      { type: "text-delta", id: "t1", delta: "b" },
+      { type: "text-end", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+    ]);
+  });
+
+  it("drops empty reasoning deltas and strips redacted thinking metadata", () => {
+    expect(stripReasoningMetadata({
+      type: "reasoning-start",
+      id: "0",
+      providerMetadata: { anthropic: { redactedData: "redacted_blob" } },
+    })).toEqual({ type: "reasoning-start", id: "0" });
+    expect(stripReasoningMetadata({
+      type: "reasoning-delta",
+      id: "0",
+      delta: "",
+      providerMetadata: { anthropic: { signature: "sig" } },
+    })).toBeUndefined();
+    const textEnd: UIMessageChunk = {
+      type: "text-end",
+      id: "t1",
+      providerMetadata: { openai: { phase: "final_answer" } },
+    };
+    expect(stripReasoningMetadata(textEnd)).toBe(textEnd);
   });
 
   it("sends a held delta once the window passes, without waiting for the next chunk", async () => {
@@ -87,63 +114,5 @@ describe("batchDeltas", () => {
       { type: "text-delta", id: "t1", delta: "Hello" },
       { type: "text-delta", id: "t1", delta: " there" },
     ]);
-  });
-});
-
-describe("deferToolOutputs", () => {
-  const longOutput = "x".repeat(2_000);
-
-  it("replaces large successful machine tool outputs with a deferred stub without mutating source chunks", async () => {
-    const chunks: UIMessageChunk[] = [
-      { type: "tool-input-start", toolCallId: "call-read", toolName: "read" },
-      { type: "tool-input-available", toolCallId: "call-read", toolName: "read", input: { path: "src/app.ts" } },
-      { type: "tool-output-available", toolCallId: "call-read", output: { ok: true, text: longOutput } },
-      { type: "tool-input-available", toolCallId: "call-bash", toolName: "bash", input: { command: "pnpm test" }, dynamic: true },
-      { type: "tool-output-available", toolCallId: "call-bash", output: { ok: true, text: longOutput }, dynamic: true },
-    ];
-
-    const streamed = await deferred(chunks);
-
-    expect(streamed).toEqual([
-      chunks[0],
-      chunks[1],
-      {
-        type: "tool-output-available",
-        toolCallId: "call-read",
-        output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-read" } },
-      },
-      chunks[3],
-      {
-        type: "tool-output-available",
-        toolCallId: "call-bash",
-        dynamic: true,
-        output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-bash" } },
-      },
-    ]);
-    expect(chunks[2]).toEqual({ type: "tool-output-available", toolCallId: "call-read", output: { ok: true, text: longOutput } });
-    expect(chunks[4]).toEqual({ type: "tool-output-available", toolCallId: "call-bash", output: { ok: true, text: longOutput }, dynamic: true });
-  });
-
-  it("preserves short outputs, failed outputs, non-machine tools, and preliminary chunks", async () => {
-    const chunks: UIMessageChunk[] = [
-      { type: "tool-input-available", toolCallId: "call-short", toolName: "bash", input: { command: "ls" } },
-      { type: "tool-output-available", toolCallId: "call-short", output: { ok: true, text: "x".repeat(1_999) } },
-      { type: "tool-input-available", toolCallId: "call-fail", toolName: "bash", input: { command: "false" } },
-      { type: "tool-output-available", toolCallId: "call-fail", output: { ok: false, text: longOutput } },
-      { type: "tool-input-available", toolCallId: "call-other", toolName: "subagent_read", input: { subagent: "s1" } },
-      { type: "tool-output-available", toolCallId: "call-other", output: { ok: true, text: longOutput } },
-      { type: "tool-input-available", toolCallId: "call-prelim", toolName: "bash", input: { command: "pnpm build" } },
-      { type: "tool-output-available", toolCallId: "call-prelim", output: { ok: true, text: longOutput }, preliminary: true },
-      { type: "tool-output-available", toolCallId: "call-prelim", output: { ok: true, text: longOutput } },
-    ];
-
-    const streamed = await deferred(chunks);
-
-    expect(streamed.slice(0, 8)).toEqual(chunks.slice(0, 8));
-    expect(streamed[8]).toEqual({
-      type: "tool-output-available",
-      toolCallId: "call-prelim",
-      output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-prelim" } },
-    });
   });
 });

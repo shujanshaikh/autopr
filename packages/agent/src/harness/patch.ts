@@ -1,19 +1,34 @@
-import { applyFileDiff, createdFileContent, PatchError, type PatchOperation } from "@autopr/shared/patch";
+import { applyFileDiff, createdFileContent, PatchError, simplePatchSections, type PatchOperation } from "@autopr/shared/patch";
+import { SandboxError } from "@opencoredev/sandbox-sdk";
 import { Effect } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
 import { sdkCall } from "../sandbox/sdk-attach";
-import { machinePath } from "./guest";
+import { machinePath, runGuestScript } from "./guest";
 import { ToolFailed } from "./machine-tool";
-
-export const PATCH_TOOL = "apply_patch";
 
 export interface PatchResult {
   readonly status: "completed" | "failed";
   readonly output: string;
 }
 
-const patched = (operation: PatchOperation, content: () => string) => Effect.try({
+const EXACT_PATCH = String.raw`const original = new TextDecoder().decode(fs.readFileSync(input.path));
+const fallback = () => { say({}, "fallback"); process.exit(0); };
+if (original.includes("\r") || !original.endsWith("\n")) fallback();
+const lines = original.slice(0, -1).split("\n");
+let cursor = 0;
+for (const { before, after } of input.sections) {
+  const last = lines.length - before.length;
+  while (cursor <= last && !before.every((line, i) => lines[cursor + i] === line)) cursor++;
+  if (cursor > last) fallback();
+  lines.splice(cursor, before.length, ...after);
+  cursor += after.length;
+}
+fs.writeFileSync(input.path, lines.length ? lines.join("\n") + "\n" : "");
+say({}, "updated");
+`;
+
+const patched = <A>(operation: PatchOperation, content: () => A) => Effect.try({
   try: content,
   catch: (error) => new ToolFailed({
     message: error instanceof PatchError
@@ -31,10 +46,23 @@ const applyOperation = Effect.fnUntraced(function* (session: SandboxSession, ope
     yield* writeText(yield* patched(operation, () => createdFileContent(operation.diff)));
     return `Created ${operation.path}.`;
   }
-  if (!(yield* onMachine(() => files.exists(path)))) return yield* new ToolFailed({ message: `No file exists at ${operation.path}.` });
+  const stat = yield* onMachine(() => files.stat(path).catch((error: unknown) => {
+    if (error instanceof SandboxError && error.code === "file_not_found") return undefined;
+    throw error;
+  }));
+  if (!stat) return yield* new ToolFailed({ message: `No file exists at ${operation.path}.` });
   if (operation.type === "delete_file") {
     yield* onMachine(() => files.remove(path));
     return `Deleted ${operation.path}.`;
+  }
+  if (stat.type === "file" && stat.size > 4096 && session.sdk.provider && session.sdk.provider !== "memory" &&
+    Buffer.byteLength(operation.diff) < Math.min(stat.size / 2, 32_000)) {
+    const sections = yield* patched(operation, () => simplePatchSections(operation.diff));
+    if (sections?.length) {
+      const { body } = yield* runGuestScript(session, EXACT_PATCH, { path, sections }, { header: "{}", body: "fallback" });
+      if (body === "updated") return `Updated ${operation.path}.`;
+      if (body !== "fallback") return yield* new ToolFailed({ message: "Unexpected patch response." });
+    }
   }
   const current = new TextDecoder().decode(yield* onMachine(() => files.read(path, { as: "bytes" })));
   yield* writeText(yield* patched(operation, () => applyFileDiff(current, operation.diff)));
