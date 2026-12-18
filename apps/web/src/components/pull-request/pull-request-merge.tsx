@@ -4,7 +4,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
-import { ChevronDown, GitMerge } from "lucide-react";
+import { ChevronDown, GitMerge } from "@autopr/ui/components/icons";
 
 import type { GithubMergeMethod, GithubPullRequestDetail } from "#/lib/github-api";
 

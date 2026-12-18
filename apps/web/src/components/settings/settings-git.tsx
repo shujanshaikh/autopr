@@ -5,7 +5,7 @@ import {
   type UserPreferences,
 } from "@autopr/backend/convex/lib/userPreferences";
 import { Textarea } from "@autopr/ui/components/textarea";
-import { RotateCcw } from "lucide-react";
+import { RotateLeft } from "@autopr/ui/components/icons";
 import { useId, useState, type ReactNode } from "react";
 
 import { useUserPreferences } from "#/lib/user-preferences";
@@ -137,7 +137,7 @@ function GitSettingRow({
               title="Reset to default"
               className="inline-flex size-5 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <RotateCcw className="size-3.5" aria-hidden="true" />
+              <RotateLeft className="size-3.5" aria-hidden="true" />
             </button>
           ) : null}
         </div>

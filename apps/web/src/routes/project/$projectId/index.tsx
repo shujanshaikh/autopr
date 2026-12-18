@@ -12,14 +12,7 @@ import {
 } from "@autopr/ui/components/dropdown-menu";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import type { FileUIPart } from "ai";
-import {
-  ArrowUp,
-  CircleAlert,
-  ImagePlus,
-  Loader2,
-  Plus,
-  X,
-} from "lucide-react";
+import { ArrowUp, CircleAlert, Loader, PicturePlus, Plus, X } from "@autopr/ui/components/icons";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { nanoid } from "nanoid";
 import {
@@ -578,7 +571,7 @@ function ProjectUnavailable({ loading }: { loading: boolean }) {
       {loading ? (
         <div className="grid flex-1 place-items-center">
           <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
-            <Loader2 className="size-5 animate-spin text-primary/50" aria-hidden="true" />
+            <Loader className="size-5 animate-spin text-primary/50" aria-hidden="true" />
             <span className="font-mono text-xs tracking-wide">Loading project…</span>
           </div>
         </div>
@@ -637,7 +630,7 @@ function PromptImageStrip({
               aria-label="Image upload in progress"
               className="absolute inset-0 grid place-items-center bg-background/70"
             >
-              <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
+              <Loader className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
             </output>
           ) : null}
           {image.uploadState.status === "error" ? (
@@ -698,7 +691,7 @@ function ComposerControls({
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" sideOffset={6} className="w-60 p-1">
             <DropdownMenuItem onClick={onAddPhotos}>
-              <ImagePlus aria-hidden="true" />
+              <PicturePlus aria-hidden="true" />
               Add photos & videos
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -732,7 +725,7 @@ function ComposerControls({
         disabled={disabled}
         className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-primary text-primary-foreground shadow-none transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
       >
-        {isCreatingThread ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="size-4" aria-hidden="true" />}
+        {isCreatingThread ? <Loader className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="size-4" aria-hidden="true" />}
       </button>
     </div>
   );

@@ -1,4 +1,4 @@
-import { GitBranch, GitBranchPlus } from "lucide-react";
+import { GitBranch, GitBranchPlus } from "@autopr/ui/components/icons";
 
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
 

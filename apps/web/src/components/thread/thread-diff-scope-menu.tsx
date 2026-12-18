@@ -13,7 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/t
 import { cn } from "@autopr/ui/lib/utils";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import type { ThreadDiffCommit, ThreadDiffScope, ThreadDiffTurn } from "@autopr/shared/thread-diff";
-import { Check, ChevronDown, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, Refresh } from "@autopr/ui/components/icons";
 import type { ReactNode } from "react";
 
 export function threadDiffScopeLabel(scope: ThreadDiffScope, turns: ThreadDiffTurn[]) {
@@ -153,7 +153,7 @@ export function ThreadDiffRefreshButton({
             onClick={onRefresh}
             className="relative size-7 rounded-md text-muted-foreground hover:text-foreground disabled:opacity-40"
           >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <Refresh className="size-3.5" aria-hidden="true" />
             {outdated && !autoRefresh && !refreshing ? (
               <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[color:var(--project-selected-strong)]" aria-hidden="true" />
             ) : null}

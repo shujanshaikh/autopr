@@ -43,6 +43,28 @@
 }
 
 :root {
+  --file-amber: oklch(0.56 0.1 80);
+  --file-blue: oklch(0.56 0.11 250);
+  --file-cyan: oklch(0.56 0.09 210);
+  --file-gray: oklch(0.52 0 0);
+  --file-green: oklch(0.56 0.1 155);
+  --file-orange: oklch(0.56 0.11 50);
+  --file-purple: oklch(0.56 0.11 300);
+  --file-red: oklch(0.56 0.12 20);
+}
+
+.dark {
+  --file-amber: oklch(0.76 0.085 80);
+  --file-blue: oklch(0.76 0.085 250);
+  --file-cyan: oklch(0.76 0.075 210);
+  --file-gray: oklch(0.7 0 0);
+  --file-green: oklch(0.76 0.085 155);
+  --file-orange: oklch(0.76 0.085 50);
+  --file-purple: oklch(0.76 0.085 300);
+  --file-red: oklch(0.76 0.085 20);
+}
+
+:root {
   --ease-ui-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-ui-smooth: cubic-bezier(0.2, 0, 0, 1);
   --chat-text-scale: 1;

@@ -6,7 +6,7 @@ import {
 import { cn } from "@autopr/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useConvex } from "convex/react";
-import { Bot, File, MessageSquare, Pencil, Plus, Terminal, Users, Wrench, X, type LucideIcon } from "lucide-react";
+import { Bot, Chat, File, Pencil, Plus, Terminal, Users, Wrench, X, type IconComponent } from "@autopr/ui/components/icons";
 import type { ComponentProps, ReactNode } from "react";
 import { Fragment, isValidElement, useEffect, useRef, useState } from "react";
 import type { BundledLanguage } from "shiki";
@@ -263,7 +263,7 @@ export const stepRowClassName = cn(
   "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40",
 );
 
-export const stepIconClassName = "size-3.5 shrink-0 stroke-[1.5] text-muted-foreground/60";
+export const stepIconClassName = "size-3.5 shrink-0 text-muted-foreground/60";
 
 export const stepIndentClassName = "pl-6";
 
@@ -290,7 +290,7 @@ function StepFile({ path }: { path: string }) {
   );
 }
 
-const TOOL_ICONS: Record<string, LucideIcon> = {
+const TOOL_ICONS: Record<string, IconComponent> = {
   bash: Terminal,
   read: File,
   edit: Pencil,
@@ -299,10 +299,10 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   start_process: Terminal,
   stop_process: Terminal,
   process_logs: Terminal,
-  thread_read: MessageSquare,
+  thread_read: Chat,
 };
 
-function toolIcon(slug: string, state: ToolPart["state"], created: boolean | undefined): LucideIcon {
+function toolIcon(slug: string, state: ToolPart["state"], created: boolean | undefined): IconComponent {
   if (state === "output-error") return X;
   if (created) return Plus;
   if (slug.startsWith("subagent_")) return Bot;

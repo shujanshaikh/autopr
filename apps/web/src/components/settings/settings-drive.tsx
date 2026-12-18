@@ -16,17 +16,17 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import {
+  Book,
   ChevronRight,
   Download,
   FileText,
   Folder,
   History,
   MoreHorizontal,
-  RotateCcw,
-  ScrollText,
-  Trash2,
+  RotateLeft,
+  Trash,
   Upload,
-} from "lucide-react";
+} from "@autopr/ui/components/icons";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DriveFullNotice } from "./drive-full-notice";
@@ -104,7 +104,7 @@ export function SettingsDrive() {
         <DriveScopeSelect drive={drive} drives={overview?.drives} label={selected?.label} onSelect={selectDrive} />
         <span className="min-w-0 flex-1" />
         <button type="button" className={buttonClassName} onClick={() => setMode({ kind: "skill" })}>
-          <ScrollText className="size-3.5" aria-hidden="true" />
+          <Book className="size-3.5" aria-hidden="true" />
           New skill
         </button>
         <button
@@ -377,7 +377,7 @@ function DriveBrowser({
             label={name}
             detail={`${summary.count} ${summary.count === 1 ? "file" : "files"} · ${formatDriveBytes(summary.sizeBytes)}`}
             onOpen={() => onFolderChange(at(name))}
-            menu={[{ label: "Delete folder", icon: Trash2, destructive: true, onSelect: () => void removePath(at(name), true) }]}
+            menu={[{ label: "Delete folder", icon: Trash, destructive: true, onSelect: () => void removePath(at(name), true) }]}
           />
         ))}
         {entries.files.map((file) => {
@@ -385,7 +385,7 @@ function DriveBrowser({
           return (
             <DriveRow
               key={file.path}
-              icon={file.skillName ? <ScrollText className="size-4 text-muted-foreground" aria-hidden="true" /> : <FileText className="size-4 text-muted-foreground" aria-hidden="true" />}
+              icon={file.skillName ? <Book className="size-4 text-muted-foreground" aria-hidden="true" /> : <FileText className="size-4 text-muted-foreground" aria-hidden="true" />}
               label={name}
               detail={[
                 formatDriveBytes(file.sizeBytes),
@@ -395,7 +395,7 @@ function DriveBrowser({
               onOpen={() => onOpen(file.path)}
               menu={[
                 { label: "Download", icon: Download, onSelect: () => void download(file.path) },
-                { label: "Delete", icon: Trash2, destructive: true, onSelect: () => void removePath(file.path, false) },
+                { label: "Delete", icon: Trash, destructive: true, onSelect: () => void removePath(file.path, false) },
               ]}
             />
           );
@@ -416,7 +416,7 @@ function DriveRow({
   label: string;
   detail: string;
   onOpen: () => void;
-  menu: Array<{ label: string; icon: typeof Trash2; destructive?: boolean; onSelect: () => void }>;
+  menu: Array<{ label: string; icon: typeof Trash; destructive?: boolean; onSelect: () => void }>;
 }) {
   return (
     <div className="flex items-center gap-2 pr-2">
@@ -652,7 +652,7 @@ function DriveHistory({ drive, onError }: { drive: string; onError: (error: stri
               disabled={restoring !== undefined}
               onClick={() => void restoreVersion(version.versionId)}
             >
-              <RotateCcw className="size-3.5" aria-hidden="true" />
+              <RotateLeft className="size-3.5" aria-hidden="true" />
               {restoring === version.versionId ? "Restoring…" : "Restore"}
             </button>
           </div>

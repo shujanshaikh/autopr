@@ -8,7 +8,7 @@ import {
 } from "@autopr/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronDown, ChevronsUpDown, GitBranch, GitPullRequest, Loader2, Lock } from "lucide-react";
+import { ChevronDown, ChevronsUpDown, GitBranch, GitPullRequest, Loader, Lock } from "@autopr/ui/components/icons";
 import { useMemo, useState } from "react";
 
 import type { GithubOAuthBranch } from "#/lib/github-api";
@@ -119,7 +119,7 @@ export function BranchPicker({
             </CommandGroup>
             {isLoading ? (
               <p className="flex items-center gap-2 px-2.5 py-2 text-[13px] text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                <Loader className="size-3.5 animate-spin" aria-hidden="true" />
                 Loading branches
               </p>
             ) : null}

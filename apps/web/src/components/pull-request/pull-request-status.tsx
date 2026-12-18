@@ -1,5 +1,5 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
+import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "@autopr/ui/components/icons";
 
 const STATES = {
   open: { label: "Open", Icon: GitPullRequest, tone: "text-emerald-600 dark:text-emerald-400" },

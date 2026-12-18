@@ -5,7 +5,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
 import { cn } from "@autopr/ui/lib/utils"
 import { Button } from "@autopr/ui/components/button"
-import { XIcon } from "lucide-react"
+import { X } from "@autopr/ui/components/icons"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -81,7 +81,7 @@ function DialogContent({
               />
             }
           >
-            <XIcon
+            <X
             />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>

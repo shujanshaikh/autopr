@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@autopr/ui/components/dialog";
-import { Loader2, Trash2 } from "lucide-react";
+import { Loader, Trash } from "@autopr/ui/components/icons";
 
 interface DeleteDialogProps {
   open: boolean;
@@ -50,9 +50,9 @@ export function DeleteDialog({
             className="h-10 gap-2 px-5"
           >
             {isDeleting ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              <Loader className="size-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Trash2 className="size-4" aria-hidden="true" />
+              <Trash className="size-4" aria-hidden="true" />
             )}
             Delete project
           </Button>

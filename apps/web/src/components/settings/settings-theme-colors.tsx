@@ -1,5 +1,5 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useState } from "react";
 

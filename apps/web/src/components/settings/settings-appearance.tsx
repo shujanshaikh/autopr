@@ -5,7 +5,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import type { ComponentProps } from "react";
 

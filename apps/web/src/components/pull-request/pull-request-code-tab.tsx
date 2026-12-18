@@ -6,7 +6,7 @@ import {
 } from "@autopr/ui/components/dropdown-menu";
 import { Skeleton } from "@autopr/ui/components/skeleton";
 import { cn } from "@autopr/ui/lib/utils";
-import { Check, CheckCheck, ChevronDown, Columns2, ExternalLink, List, RefreshCw, TextWrap } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, Columns, ExternalLink, Rows, Refresh, TextWrap } from "@autopr/ui/components/icons";
 import { useMemo, useState } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
@@ -63,7 +63,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
       <div className="m-4 rounded-lg border border-destructive/30 bg-destructive/[0.04] p-4" role="alert">
         <p className="text-sm font-medium text-destructive">Could not load changed files</p>
         <p className="mt-1 text-xs text-muted-foreground">{query.error.message}</p>
-        <button type="button" onClick={() => void query.refetch()} className="mt-3 inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]"><RefreshCw className="size-3.5" aria-hidden="true" />Try again</button>
+        <button type="button" onClick={() => void query.refetch()} className="mt-3 inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-foreground hover:bg-[color:var(--project-panel-soft)]"><Refresh className="size-3.5" aria-hidden="true" />Try again</button>
       </div>
     );
   }
@@ -116,7 +116,7 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
         </DropdownMenu>
         <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
         <button type="button" onClick={() => setDiffStyle(diffStyle === "split" ? "unified" : "split")} aria-label={diffStyle === "split" ? "Switch to unified diff" : "Switch to split diff"} title={diffStyle === "split" ? "Unified diff" : "Split diff"} className={TOOL_BUTTON}>
-          {diffStyle === "split" ? <List className="size-3.5" aria-hidden="true" /> : <Columns2 className="size-3.5" aria-hidden="true" />}
+          {diffStyle === "split" ? <Rows className="size-3.5" aria-hidden="true" /> : <Columns className="size-3.5" aria-hidden="true" />}
         </button>
         <button type="button" onClick={() => setWordWrap(!wordWrap)} aria-pressed={wordWrap} aria-label="Toggle line wrapping" title="Wrap lines" className={cn(TOOL_BUTTON, wordWrap && "bg-[color:var(--project-panel-soft)] text-foreground")}>
           <TextWrap className="size-3.5" aria-hidden="true" />

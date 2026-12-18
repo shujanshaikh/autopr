@@ -8,7 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { cn } from "@autopr/ui/lib/utils";
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, CircleAlert, MoreHorizontal, Pencil, Trash2, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, CircleAlert, MoreHorizontal, Pencil, Trash, Undo } from "@autopr/ui/components/icons";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { PilotFace } from "#/components/pilot/pilot-face";
@@ -103,12 +103,12 @@ function PilotActionsMenu({
           {archived ? "Unarchive" : "Archive"}
         </DropdownMenuItem>
         <DropdownMenuItem className={MENU_ITEM} disabled={live} onClick={onDemote}>
-          <Undo2 className={MENU_ICON} />
+          <Undo className={MENU_ICON} />
           Demote to thread
         </DropdownMenuItem>
         <DropdownMenuSeparator className="mx-0 my-1" />
         <DropdownMenuItem className={MENU_ITEM} variant="destructive" onClick={onDelete}>
-          <Trash2 />
+          <Trash />
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>

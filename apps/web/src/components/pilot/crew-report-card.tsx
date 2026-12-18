@@ -1,7 +1,7 @@
 import type { CrewReportEntry } from "@autopr/shared/pilot";
 import { cn } from "@autopr/ui/lib/utils";
 import { Link, useParams } from "@tanstack/react-router";
-import { ChevronRight, GitPullRequest } from "lucide-react";
+import { ChevronRight, GitPullRequest } from "@autopr/ui/components/icons";
 import type { ReactNode } from "react";
 
 const STATUS: Record<string, { label: string; className: string }> = {

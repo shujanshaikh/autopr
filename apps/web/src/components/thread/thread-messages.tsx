@@ -17,7 +17,7 @@ import {
   isToolUIPart,
 } from "@autopr/shared/ui-message-parts";
 import type { UIMessage } from "ai";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Search } from "@autopr/ui/components/icons";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 
 import {

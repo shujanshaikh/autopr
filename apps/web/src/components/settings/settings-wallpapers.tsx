@@ -3,7 +3,7 @@ import type { WallpaperEffect } from "@autopr/backend/convex/lib/userPreferences
 import { MAX_WALLPAPER_BYTES, MAX_WALLPAPERS, WALLPAPER_ACCEPT } from "@autopr/backend/convex/lib/wallpapers";
 import { useUploadFile } from "@convex-dev/r2/react";
 import { useMutation, useQuery } from "convex/react";
-import { Ban, Trash2, Upload } from "lucide-react";
+import { Ban, Trash, Upload } from "@autopr/ui/components/icons";
 import { useRef, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -44,7 +44,7 @@ function WallpaperTile({ wallpaperKey, label, checked, onSelect, onDelete }: {
         onClick={onDelete}
         className="absolute top-1 right-1 inline-flex size-6 items-center justify-center rounded-md bg-background/85 text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover/wallpaper:opacity-100 pointer-coarse:opacity-100"
       >
-        <Trash2 className="size-3.5" aria-hidden="true" />
+        <Trash className="size-3.5" aria-hidden="true" />
       </button>
     </div>
   );

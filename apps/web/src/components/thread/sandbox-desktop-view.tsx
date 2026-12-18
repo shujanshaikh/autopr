@@ -1,6 +1,6 @@
 import type { SandboxStreamSurface } from "@autopr/agent/sandbox";
 import { cn } from "@autopr/ui/lib/utils";
-import { Globe, Monitor } from "lucide-react";
+import { Globe, Monitor } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 

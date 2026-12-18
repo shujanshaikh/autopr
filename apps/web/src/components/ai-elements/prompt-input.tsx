@@ -7,7 +7,7 @@ import {
 import { Spinner } from "@autopr/ui/components/spinner";
 import { cn } from "@autopr/ui/lib/utils";
 import type { ChatStatus, FileUIPart } from "ai";
-import { ArrowUpIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUp, Stop, X } from "@autopr/ui/components/icons";
 import { nanoid } from "nanoid";
 import type {
   ChangeEvent,
@@ -590,14 +590,14 @@ export const PromptInputSubmit = ({
 }: PromptInputSubmitProps) => {
   const isGenerating = status === "submitted" || status === "streaming";
 
-  let Icon = <ArrowUpIcon className="size-3.5" />;
+  let Icon = <ArrowUp className="size-3.5" />;
 
   if (status === "submitted") {
     Icon = <Spinner />;
   } else if (status === "streaming") {
-    Icon = <SquareIcon className="size-3.5" />;
+    Icon = <Stop className="size-3.5" />;
   } else if (status === "error") {
-    Icon = <XIcon className="size-3.5" />;
+    Icon = <X className="size-3.5" />;
   }
 
   const submitOrStopGeneration = useCallback<NonNullable<PromptInputSubmitProps["onClick"]>>(

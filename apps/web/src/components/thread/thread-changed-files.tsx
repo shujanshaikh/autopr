@@ -4,7 +4,7 @@ import {
   CollapsibleTrigger,
 } from "@autopr/ui/components/collapsible";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight, Loader } from "@autopr/ui/components/icons";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
 import type { ThreadChangedFileSummary } from "#/lib/thread-diff";
@@ -94,7 +94,7 @@ export function ThreadChangedFiles({
             const content = (
               <>
                 {loading ? (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin opacity-70" aria-hidden="true" />
+                  <Loader className="size-3.5 shrink-0 animate-spin opacity-70" aria-hidden="true" />
                 ) : (
                   <FileTypeIcon
                     file={file.file}

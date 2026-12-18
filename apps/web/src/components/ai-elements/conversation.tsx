@@ -9,7 +9,7 @@ import {
   useMessageScroller,
   useMessageScrollerVisibility,
 } from "@shadcn/react/message-scroller";
-import { ArrowDownIcon } from "lucide-react";
+import { ArrowDown } from "@autopr/ui/components/icons";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
@@ -198,7 +198,7 @@ export const ConversationScrollButton = ({
       )}
       {...props}
     >
-      <ArrowDownIcon className="size-3.5" aria-hidden="true" />
+      <ArrowDown className="size-3.5" aria-hidden="true" />
       Scroll to end
     </MessageScroller.Button>
   );

@@ -1,5 +1,5 @@
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
-import { ChevronRight, GitBranch, Loader2 } from "lucide-react";
+import { ChevronRight, GitBranch, Loader } from "@autopr/ui/components/icons";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import type { WorkspaceProject } from "#/components/workspace-sidebar";
 
@@ -34,7 +34,7 @@ export function SettingsProjects({ projects, onSelect }: SettingsProjectsProps) 
 
       {projects === undefined ? (
         <div className="flex min-h-28 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Loader2
+          <Loader
             className="size-4 animate-spin"
             aria-hidden="true"
           />
