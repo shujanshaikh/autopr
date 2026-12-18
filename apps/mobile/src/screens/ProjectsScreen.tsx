@@ -1,6 +1,6 @@
 import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectListRow } from "@autopr/backend/convex/lib/projectListRow";
 import { storedAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
@@ -44,7 +44,7 @@ const ThreadRow = memo(function ThreadRow({
   onOpen,
 }: {
   thread: ThreadListRow;
-  project: Doc<"projects"> | undefined;
+  project: ProjectListRow | undefined;
   onOpen: (projectId: string, threadId: string, title: string) => void;
 }) {
   const theme = useAppTheme();
