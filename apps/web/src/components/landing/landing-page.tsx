@@ -2,9 +2,9 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 
 import { AutoprIcon, AutoprWordmark } from "#/components/icons/autopr-logo";
 import { Mascot, useMascotEyes } from "#/components/landing/mascot";
+import { SOURCE_URL } from "#/lib/source-url";
 
 const signInHref = "/api/auth/sign-in?returnTo=%2Fdashboard";
-const sourceHref = "https://github.com/shujanshaikh/autopr";
 
 function landingSrcSet(name: string, widths: number[]) {
   return widths.map((width) => `/images/landing/${name}-${width}.avif ${width}w`).join(", ");
@@ -19,7 +19,7 @@ function Header() {
       </a>
       <nav className="lp-nav" aria-label="Primary">
         <a href="#how">How it works</a>
-        <a href={sourceHref}>GitHub</a>
+        <a href={SOURCE_URL}>GitHub</a>
         <a href={signInHref}>Sign in</a>
       </nav>
       <a href={signInHref} className="lp-btn lp-btn-white lp-btn-sm">
@@ -44,7 +44,7 @@ function Hero() {
         <a href={signInHref} className="lp-btn">
           Start with a repo
         </a>
-        <a href={sourceHref} className="lp-btn lp-btn-white">
+        <a href={SOURCE_URL} className="lp-btn lp-btn-white">
           Read the source
         </a>
       </div>
@@ -229,7 +229,7 @@ function Footer() {
         <div className="lp-footer-row">
           <p>Runs on your own Anthropic or OpenAI key. MIT licensed.</p>
           <nav aria-label="Footer">
-            <a href={sourceHref}>GitHub</a>
+            <a href={SOURCE_URL}>GitHub</a>
             <a href={signInHref}>Sign in</a>
           </nav>
         </div>
