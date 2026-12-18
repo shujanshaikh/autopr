@@ -7,11 +7,10 @@ import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/
 import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
-import { createCodexFetch, DEFAULT_CODEX_BASE_URL } from "@opencoredev/loginwithchatgpt-core";
 import { wrapLanguageModel, type Tool } from "ai";
 import { Effect, Option } from "effect";
 
-import { CHATGPT_RESOURCE, chatGPTModels, chatGPTSession, codexConfig, handleChatGPTLimit } from "#/lib/chatgpt-server";
+import { CHATGPT_RESOURCE, chatGPTModels, chatGPTSession, handleChatGPTLimit } from "#/lib/chatgpt-server";
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT, type ChatGPTSession } from "#/lib/harness-keys-server";
@@ -144,18 +143,10 @@ export function providerModel(selection: ModelSelection, apiKey: string, use: Mo
 
 const planModel = Effect.fnUntraced(function* (userId: string, session: ChatGPTSession, selection: ModelSelection) {
   const run = Effect.runPromiseWith(yield* Effect.context<WorkOSClient>());
-  const { id: sessionId, codexAccountId } = session;
-  const accessToken = async () => (await run(chatGPTSession(userId, sessionId))).accessToken;
-  const provider = createOpenAI(codexAccountId ? {
-    baseURL: DEFAULT_CODEX_BASE_URL,
-    apiKey: "login-with-chatgpt",
-    fetch: createCodexFetch({
-      config: codexConfig(120_000),
-      getAuth: async () => ({ accountId: codexAccountId, accessToken: await accessToken() }),
-    }),
-  } : {
+  const sessionId = session.id;
+  const provider = createOpenAI({
     baseURL: CHATGPT_RESOURCE,
-    apiKey: accessToken,
+    apiKey: async () => (await run(chatGPTSession(userId, sessionId))).accessToken,
     fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
   });
   const namespace = { name: "autopr", description: "Autopr coding tools" };

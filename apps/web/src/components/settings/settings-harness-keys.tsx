@@ -1,15 +1,15 @@
 import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@autopr/ui/components/dialog";
 import { Input } from "@autopr/ui/components/input";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
-import { ChatGPTLogin, CodexLimits } from "#/components/settings/chatgpt-device";
 import { CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
 import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessKeyHints, type HarnessStatus } from "#/lib/model-providers";
@@ -21,14 +21,13 @@ const KEY_PAGES: Record<AgentProvider, string> = {
 
 export function SettingsHarnessKeys() {
   const status = useHarnessStatus(true, 0);
-  const plan = status.data?.chatgpt;
   return (
     <section aria-label="Model connections" className="divide-y divide-border/70">
       {AGENT_PROVIDERS.map((provider) => (
         <div key={provider} className="space-y-4 py-6 first:pt-0">
           <HarnessKeyRow provider={provider} keys={status.data?.keys} loading={status.isPending} />
-          {provider === "openai" && plan ? (
-            <ChatGPTConnection device={Boolean(status.data?.chatgptDevice)} state={plan} keyHint={status.data?.keys.openai?.hint} />
+          {provider === "openai" && status.data && !status.isPlaceholderData ? (
+            <ChatGPTConnection status={status.data} />
           ) : null}
         </div>
       ))}
@@ -38,10 +37,36 @@ export function SettingsHarnessKeys() {
   );
 }
 
-function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state: NonNullable<HarnessStatus["chatgpt"]>; keyHint?: string }) {
+function ChatGPTLogin({ accounts, disabled, hint }: { accounts?: HarnessStatus["chatgptAccounts"]; disabled: boolean; hint: string }) {
+  const [selected, setSelected] = useState<string>();
+  const account = selected ?? accounts?.[0]?.clientId;
+  return (
+    <form method="post" action={account ? `/api/harness/chatgpt?account=${encodeURIComponent(account)}` : "/api/harness/chatgpt"}
+      className="space-y-3 text-[13px]">
+      {accounts?.length ? (
+        <select aria-label="ChatGPT account" className="max-w-full rounded-md border bg-background px-2 py-1.5"
+          value={account} onChange={(event) => setSelected(event.target.value)}>
+          {accounts.map(({ clientId, label }) => <option key={clientId} value={clientId}>{label}</option>)}
+          <option value="">Use another account or workspace</option>
+        </select>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button data-oai-siwc-button="" type="submit" disabled={disabled} className="h-9 bg-white px-4 text-black hover:bg-white/90">
+          <OpenAILogo className="size-4" /> Continue with ChatGPT
+        </Button>
+        <p className="text-muted-foreground">{hint}</p>
+      </div>
+    </form>
+  );
+}
+
+function ChatGPTConnection({ status }: { status: HarnessStatus }) {
+  const { chatgpt: state, chatgptLogin, chatgptAccount, chatgptAccounts } = status;
+  const keyHint = status.keys.openai?.hint;
   const queryClient = useQueryClient();
-  const failed = useRouterState({
-    select: (router) => new URLSearchParams(router.location.searchStr).get("chatgpt") === "failed",
+  const navigate = useNavigate();
+  const result = useRouterState({
+    select: (router) => new URLSearchParams(router.location.searchStr).get("chatgpt"),
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -57,8 +82,7 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
         const { revoked } = await fetchJson<{ revoked: boolean }>("/api/harness/chatgpt", {
           method: "DELETE", errorMessage: "Could not disconnect ChatGPT.",
         });
-        if (!revoked) setError(device ? "Disconnected here. Review active sessions in ChatGPT security settings."
-          : "Disconnected here. Remove Autopr in ChatGPT settings to finish revoking access.");
+        if (!revoked) setError("Disconnected here. Check ChatGPT settings to finish revoking access.");
       } else {
         await fetchJson("/api/harness/chatgpt", {
           method: "PATCH",
@@ -75,19 +99,38 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
     }
   }
 
+  if (!state) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null;
+
   return (
     <div className="space-y-4">
-      {state === "available" || state === "unavailable" ? (
-        <ChatGPTLogin device={device} disabled={busy} hint={hint} />
+      {result === "welcome" && state === "connected" ? (
+        <Dialog open onOpenChange={(open) => {
+          if (!open) void navigate({ to: ".", search: (prev) => ({ ...prev, chatgpt: undefined }), replace: true });
+        }}>
+          <DialogContent animated={false} showCloseButton={false}>
+            <DialogTitle>You’re using your ChatGPT plan</DialogTitle>
+            <DialogDescription>Eligible GPT runs and reviews use your plan or credits.</DialogDescription>
+            <DialogFooter className="items-center sm:justify-between">
+              <a className="underline underline-offset-4" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">Manage usage in ChatGPT</a>
+              <DialogClose render={<Button />}>Got it</DialogClose>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {chatgptLogin && (state === "available" || state === "unavailable") ? (
+        <ChatGPTLogin accounts={chatgptAccounts} disabled={busy} hint={hint} />
       ) : null}
       {state !== "available" ? (
         <div className="space-y-3 border-t border-border/70 pt-4 text-[13px]">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h3 className="text-sm font-medium">
-                {state === "limited" ? "ChatGPT paused" : state === "unavailable" ? "ChatGPT unavailable" : "ChatGPT connected"}
+                {!chatgptLogin || state === "unavailable" ? "ChatGPT unavailable" : state === "limited" ? "ChatGPT paused" : "ChatGPT connected"}
               </h3>
-              {state === "limited" ? (
+              {chatgptAccount ? <p className="break-all text-muted-foreground">{chatgptAccount}</p> : null}
+              {!chatgptLogin ? (
+                <p role="alert">Disconnect this old connection to use a new sign-in or API key.</p>
+              ) : state === "limited" ? (
                 <p role="alert">Usage limit reached. Check your plan or app limit before resuming.</p>
               ) : (
                 <p className="text-muted-foreground">
@@ -96,16 +139,15 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <a className="inline-flex items-center gap-1 underline underline-offset-4" href={device ? "https://chatgpt.com/codex/settings/usage" : CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">
+              <a className="inline-flex items-center gap-1 underline underline-offset-4" href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">
                 Manage usage <ArrowUpRight className="size-3.5" aria-hidden />
               </a>
-              {state === "limited" ? (
+              {chatgptLogin && state === "limited" ? (
                 <Button type="button" size="sm" disabled={busy} onClick={() => void change("chatgpt")}>Resume</Button>
               ) : null}
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void change("disconnect")}>Disconnect</Button>
             </div>
           </div>
-          {device ? <CodexLimits /> : null}
           {keyHint ? (
             <>
               <fieldset disabled={busy} className="flex flex-wrap gap-x-4 gap-y-2">
@@ -113,6 +155,7 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
                 {(["chatgpt", "key"] as const).map((source) => (
                   <label key={source} className="flex cursor-pointer items-center gap-2">
                     <input type="radio" className="size-4 accent-foreground" name="openai-source"
+                      disabled={source === "chatgpt" && !chatgptLogin}
                       checked={source === "key" ? usingKey : !usingKey} onChange={() => void change(source)} />
                     {source === "key" ? "OpenAI API key" : "ChatGPT plan"}
                   </label>
@@ -125,7 +168,10 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
           ) : null}
         </div>
       ) : null}
-      {failed || error ? (
+      {result === "consent" ? (
+        <p role="alert" className="text-sm">Plan access wasn’t granted. Continue with ChatGPT to enable it or use an API key.</p>
+      ) : null}
+      {result === "failed" || error ? (
         <p role="alert" className="text-sm text-destructive">{error ?? "ChatGPT wasn’t connected. Try again and allow access to your plan."}</p>
       ) : null}
     </div>

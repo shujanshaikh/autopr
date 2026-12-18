@@ -24,7 +24,6 @@
     "@autopr/shared": "workspace:*",
     "@autopr/ui": "workspace:*",
     "@convex-dev/r2": "^0.10.1",
-    "@opencoredev/loginwithchatgpt-core": "0.2.0",
     "@pierre/diffs": "^1.7.2",
     "@shadcn/react": "^0.1.0",
     "@streamdown/cjk": "^1.0.3",

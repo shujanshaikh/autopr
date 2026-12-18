@@ -9,7 +9,6 @@ import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
 import { Effect, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
-import { DEFAULT_CLIENT_ID } from "@opencoredev/loginwithchatgpt-core";
 import type { UIMessageChunk } from "ai";
 import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
 
@@ -350,7 +349,7 @@ describe("a turn against each provider's API", () => {
 
   }), 60_000);
 
-  for (const mode of ["website", "device"]) {
+  for (const mode of ["website", "local"]) {
     it.live(`streams tools on the ${mode} ChatGPT plan even with a saved OpenAI key`, () => Effect.gen(function* () {
       resetFakeVault();
       seen.length = 0;
@@ -359,22 +358,17 @@ describe("a turn against each provider's API", () => {
       yield* saveHarnessKey("owner", "openai", "sk-saved-0002").pipe(Effect.provide(fakeWorkOSLayer));
       yield* updateChatGPT("owner", () => Effect.succeed({
         id: "plan", subject: "subject",
-        ...(mode === "device" ? { clientId: DEFAULT_CLIENT_ID, codexAccountId: "workspace" } : { clientId: "oaiapp_test" }),
+        clientId: "oaiapp_test", ...(mode === "local" && { hostId: "urn:uuid:host" }),
         accessToken: "plan-token", refreshToken: "refresh-token", expiresAt: Date.now() + 3600000,
       })).pipe(Effect.provide(fakeWorkOSLayer));
       const request = globalThis.fetch;
-      vi.stubEnv("CHATGPT_CLIENT_ID", "oaiapp_test");
-      vi.stubEnv("CHATGPT_REDIRECT_URI", "https://app.test/api/harness/chatgpt");
+      vi.stubEnv("CHATGPT_CLIENT_ID", mode === "website" ? "oaiapp_test" : undefined);
+      vi.stubEnv("CHATGPT_REDIRECT_URI", mode === "website" ? "https://app.test/api/harness/chatgpt" : undefined);
+      vi.stubEnv("CHATGPT_CLIENT_SECRET", undefined);
+      vi.stubEnv("WORKOS_REDIRECT_URI", "http://127.0.0.1:3001/callback");
       vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
         expect(init.redirect).toBe("error");
-        if (mode === "device") {
-          const target = new URL(url);
-          expect(target.origin + target.pathname).toBe("https://chatgpt.com/backend-api/codex/responses");
-          expect(target.searchParams.has("client_version")).toBe(true);
-          expect(new Headers(init.headers).get("chatgpt-account-id")).toBe("workspace");
-        } else {
-          expect(String(url)).toBe("https://api.openai.com/v1/responses");
-        }
+        expect(String(url)).toBe("https://api.openai.com/v1/responses");
         return request(baseUrl + "/responses", init);
       });
       try {
