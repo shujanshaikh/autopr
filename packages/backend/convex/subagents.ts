@@ -86,16 +86,6 @@ export const tree = query({
   })),
 });
 
-export const getDraftPrompt = query({
-  args: { threadId: v.string() },
-  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    const identity = yield* currentIdentity;
-    const thread = identity ? yield* findOwnedThread(args.threadId, identity.subject) : null;
-    if (!thread?.subagent || thread.subagent.startedAt) return null;
-    return thread.subagent.prompt;
-  })),
-});
-
 export const draft = mutation({
   args: {
     parentThreadId: v.string(),
@@ -197,7 +187,7 @@ export const place = mutation({
         subagent: { ...thread.subagent, placement: "shared", machineThreadId: machineOwnerId(parent) ?? parent.threadId, startedAt: now },
         updatedAt: now,
       }));
-      return { prompt: thread.subagent.prompt };
+      return null;
     }
     const baseBranch = args.stackOnThreadId
       ? yield* stackBase(thread, args.stackOnThreadId)
@@ -213,7 +203,7 @@ export const place = mutation({
       gitStatusInvalidationReason: "worktree_created",
       updatedAt: now,
     }));
-    return { prompt: thread.subagent.prompt };
+    return null;
   })),
 });
 

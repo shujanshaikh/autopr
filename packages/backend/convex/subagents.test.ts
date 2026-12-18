@@ -7,7 +7,7 @@ import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
-import { draft, getDraftPrompt, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
+import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
 import { claimThreadMachineDeletionInternal, createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
 
 const drafted = handlerOf(draft);
@@ -71,55 +71,15 @@ describe("subagents", () => {
     await expect(message(ctx, child.threadId, "early")).rejects.toThrow(/Start this subagent/);
 
     await handlerOf(revise)(ctx, { threadId: child.threadId, prompt: "Only test the parser." });
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: child.threadId })).toBe("Only test the parser.");
-    expect(await placed(ctx, { threadId: child.threadId, placement: "shared" })).toEqual({ prompt: "Only test the parser." });
+    for (const query of [list, tree]) {
+      expect(await handlerOf(query)(ctx, { threadId: "parent" })).toMatchObject([{ status: "draft", prompt: "Only test the parser." }]);
+    }
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
     await expect(handlerOf(revise)(ctx, { threadId: child.threadId, prompt: "Too late" })).rejects.toThrow(/already started/);
     await message(ctx, child.threadId, "first");
-    const listed = await handlerOf(list)(ctx, { threadId: "parent" }) as Array<Record<string, unknown>>;
-    expect(listed).toMatchObject([{ status: "working" }]);
-    expect(listed[0]).not.toHaveProperty("prompt");
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: child.threadId })).toBeNull();
-  });
-
-  it("omits prompts from tree, list, and pendingReports while serving draft prompts on demand", async () => {
-    const { ctx } = context();
-    const draftPrompt = "Investigate the auth regression across packages/backend.";
-    const freshPrompt = "Add regression tests for the token refresh path.";
-    const sharedPrompt = "Audit the sidebar query payload size.";
-    const draftChildOne = await drafted(ctx, { parentThreadId: "parent", title: "Draft slice", prompt: draftPrompt }) as { threadId: string };
-    const freshChild = await drafted(ctx, { parentThreadId: "parent", title: "Fresh slice", prompt: freshPrompt }) as { threadId: string };
-    const sharedChild = await drafted(ctx, { parentThreadId: "parent", title: "Shared slice", prompt: sharedPrompt }) as { threadId: string };
-
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: draftChildOne.threadId })).toBe(draftPrompt);
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: "parent" })).toBeNull();
-    expect(await handlerOf(getDraftPrompt)(
-      { ...ctx, auth: { getUserIdentity: async () => ({ subject: "other-user" }) } },
-      { threadId: draftChildOne.threadId },
-    )).toBeNull();
-    expect(await handlerOf(getDraftPrompt)(
-      { ...ctx, auth: { getUserIdentity: async () => null } },
-      { threadId: draftChildOne.threadId },
-    )).toBeNull();
-
-    expect(await placed(ctx, { threadId: freshChild.threadId, placement: "fresh" })).toEqual({ prompt: freshPrompt });
-    expect(await placed(ctx, { threadId: sharedChild.threadId, placement: "shared" })).toEqual({ prompt: sharedPrompt });
-    await runTurn(ctx, freshChild.threadId, "fresh-done");
-    await message(ctx, sharedChild.threadId, "shared-working");
-
-    const listed = await handlerOf(list)(ctx, { threadId: "parent" }) as Array<Record<string, unknown>>;
-    const treed = await handlerOf(tree)(ctx, { threadId: "parent" }) as Array<Record<string, unknown>>;
-    const pending = await handlerOf(pendingReports)(ctx, { threadId: "parent" }) as { reports: Array<Record<string, unknown>> };
-
-    expect(listed.map((row) => row.status)).toEqual(["draft", "done", "working"]);
-    expect(treed.map((row) => row.status)).toEqual(["draft", "done", "working"]);
-    expect(pending.reports.map((row) => row.status)).toEqual(["done"]);
-    for (const row of [...listed, ...treed, ...pending.reports]) {
-      expect("prompt" in row).toBe(false);
+    for (const query of [list, tree]) {
+      expect(await handlerOf(query)(ctx, { threadId: "parent" })).toMatchObject([{ status: "working", prompt: "" }]);
     }
-
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: draftChildOne.threadId })).toBe(draftPrompt);
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: freshChild.threadId })).toBeNull();
-    expect(await handlerOf(getDraftPrompt)(ctx, { threadId: sharedChild.threadId })).toBeNull();
   });
 
   it("shares the parent's machine or gives the subagent its own branch from the parent's base", async () => {
