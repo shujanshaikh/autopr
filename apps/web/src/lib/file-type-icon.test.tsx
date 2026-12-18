@@ -1,83 +1,47 @@
-// @vitest-environment jsdom
+import { createFileTreeIconResolver, type FileTreeIcons } from "@pierre/trees";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vite-plus/test";
 
-import { cleanup, render, waitFor } from "@testing-library/react";
-import { getAllIcons, getIcon } from "material-file-icons";
-import { renderToString } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { FILE_ICONS, fileIconName, ICON_BY_EXTENSION, ICON_BY_NAME } from "./file-icons";
+import { FILE_TREE_ICONS } from "./file-tree-icons";
+import { FileTypeIcon } from "./file-type-icon";
 
-import * as lookup from "virtual:file-icons";
-import { FileTypeIcon, iconNameFor } from "./file-type-icon";
-
-afterEach(cleanup);
+const names = [
+  ...ICON_BY_NAME.keys(),
+  ...[...ICON_BY_EXTENSION.keys()].map((extension) => `file.${extension}`),
+  "README",
+  "archive.tar.gz",
+  "trailing.",
+  "constructor",
+  "x.__proto__",
+];
 
 describe("FileTypeIcon", () => {
-  it("renders an empty slot on the server so hydration matches", () => {
-    const html = renderToString(<FileTypeIcon file="src/app.tsx" className="size-3.5" />);
-    expect(html).toBe('<span aria-hidden="true" class="size-3.5"></span>');
+  it.each([
+    ["src/app.tsx", "react"],
+    ["src/button.spec.tsx", "test"],
+    ["types.d.ts", "typescript"],
+    ["vite.config.ts", "config"],
+    ["apps/web/package.json", "package"],
+    ["Dockerfile", "package"],
+    ["pnpm-lock.yaml", "lock"],
+    [".env.local", "environment"],
+    ["README.md", "markdown"],
+    ["LICENSE", "document"],
+    ["constructor", "file"],
+    ["notes.unknown", "file"],
+  ])("draws %s as %s", (path, icon) => {
+    expect(renderToStaticMarkup(<FileTypeIcon file={path} />)).toContain(`data-file-icon="${icon}"`);
   });
 
-  it("fills in the same icon material-file-icons picks for the file name", async () => {
-    const { container } = render(<FileTypeIcon file="apps/web/package.json" className="size-3.5" />);
-    const span = container.querySelector("span");
-    await waitFor(() => expect(span?.dataset.fileIcon).toBe(getIcon("package.json").name));
-    const expected = document.createElement("span");
-    expected.innerHTML = getIcon("package.json").svg;
-    expect(span?.innerHTML).toBe(expected.innerHTML);
-    expect(span?.className).toBe("size-3.5");
-  });
-
-  it("picks the same icon as material-file-icons for every name it knows", () => {
-    const names = [
-      "README",
-      "Makefile",
-      ".gitignore",
-      "archive.tar.gz",
-      "types.d.ts",
-      "button.spec.tsx",
-      "trailing.",
-      "constructor",
-      "object.toString",
-      "x.__proto__",
-    ];
-    for (const icon of getAllIcons()) {
-      for (const file of icon.files ?? []) names.push(file, file.toUpperCase(), `prefix-${file}`);
-      for (const extension of icon.extensions ?? []) {
-        names.push(`file.${extension}`, `FILE.${extension.toUpperCase()}`, `a.b.${extension}`, extension);
-      }
+  it("gives the Files tab the same icon for every name", () => {
+    const { resolveIcon } = createFileTreeIconResolver(FILE_TREE_ICONS as FileTreeIcons);
+    for (const name of names) {
+      expect(resolveIcon("file-tree-icon-file", `src/${name}`).name, name).toBe(`autopr-file-${fileIconName(name)}`);
     }
-    for (const name of names) expect(iconNameFor(name, lookup), name).toBe(getIcon(name).name);
   });
 
-  it("tries again on the next mount after the lookup or an icon fails to download", async () => {
-    let lookupAttempts = 0;
-    let svgAttempts = 0;
-    vi.resetModules();
-    vi.doMock("virtual:file-icons", async (importOriginal) => {
-      lookupAttempts += 1;
-      if (lookupAttempts === 1) throw new Error("network error");
-      const actual = await importOriginal<typeof lookup>();
-      return {
-        ...actual,
-        svgLoaders: new Proxy(actual.svgLoaders, {
-          get: (loaders, name: string) => () => {
-            svgAttempts += 1;
-            return svgAttempts === 1 ? Promise.reject(new Error("network error")) : loaders[name]();
-          },
-        }),
-      };
-    });
-    const { FileTypeIcon: FreshFileTypeIcon } = await import("./file-type-icon");
-
-    render(<FreshFileTypeIcon file="package.json" />);
-    await waitFor(() => expect(lookupAttempts).toBe(1));
-    cleanup();
-
-    render(<FreshFileTypeIcon file="package.json" />);
-    await waitFor(() => expect(svgAttempts).toBe(1));
-    cleanup();
-
-    const { container } = render(<FreshFileTypeIcon file="package.json" />);
-    await waitFor(() => expect(container.querySelector("span")?.dataset.fileIcon).toBe(getIcon("package.json").name));
-    vi.doUnmock("virtual:file-icons");
+  it("puts every icon in the Files tab sheet", () => {
+    for (const name of Object.keys(FILE_ICONS)) expect(FILE_TREE_ICONS.spriteSheet).toContain(`id="autopr-file-${name}"`);
   });
 });

@@ -131,7 +131,7 @@ export function ThreadPanelOverview({
                       title={file.file}
                       className="group flex h-9 w-full items-center gap-2.5 px-3 text-left transition-colors hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04] focus-visible:outline-none"
                     >
-                      <FileTypeIcon file={file.file} className="size-4 shrink-0 [&>svg]:size-4" />
+                      <FileTypeIcon file={file.file} className="size-4 shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-[13px]">
                         <span className={cn("text-foreground/90", file.status === "deleted" && "text-muted-foreground line-through")}>{name}</span>
                         {dir ? <span className="ml-2 text-muted-foreground/70">{dir}</span> : null}

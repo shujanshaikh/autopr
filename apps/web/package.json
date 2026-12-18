@@ -72,7 +72,6 @@
     "@vitejs/plugin-react": "^6.0.1",
     "babel-plugin-react-compiler": "^1.0.0",
     "jsdom": "^28.1.0",
-    "material-file-icons": "2.4.0",
     "react-grab": "^0.2.0",
     "trigger.dev": "4.9.7",
     "typescript": "catalog:",

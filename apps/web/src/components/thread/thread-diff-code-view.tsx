@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PierreDiffWorkerPool } from "#/components/ai-elements/pierre-diff-renderer";
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
+import { DIFF_ICON_CSS } from "#/lib/diff-icon-css";
 import { pathParts } from "#/lib/file-type-icon";
 import {
   createDiffPromptContext,
@@ -106,6 +107,7 @@ const CODE_VIEW_CSS = `
     opacity: 0.65;
   }
 }
+${DIFF_ICON_CSS}
 `;
 
 function getStickyList(codeViewRoot: HTMLDivElement) {

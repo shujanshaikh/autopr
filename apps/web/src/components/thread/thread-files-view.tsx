@@ -6,6 +6,7 @@ import { ChevronsDownUp, ChevronsUpDown, Refresh } from "@autopr/ui/components/i
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { FILE_TREE_ICONS } from "#/lib/file-tree-icons";
 import { useReadThreadDirectory, useThreadFiles } from "#/lib/thread-files-query";
 import type { ThreadFiles } from "#/lib/thread-files-server";
 import { useLatestRef } from "#/lib/use-latest-ref";
@@ -85,7 +86,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
     paths: [],
     density: "default",
     itemHeight: 28,
-    icons: "standard",
+    icons: FILE_TREE_ICONS,
     stickyFolders: true,
     flattenEmptyDirectories: true,
     fileTreeSearchMode: "hide-non-matches",
