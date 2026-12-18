@@ -64,7 +64,10 @@ export function useReadThreadDirectory(projectId: string, threadId: string) {
         ),
         staleTime: DIRECTORY_STALE_MS,
       }),
-      forget: () => queryClient.removeQueries({ queryKey }),
+      forget: () => {
+        queryClient.removeQueries({ queryKey });
+        void queryClient.invalidateQueries({ queryKey: ["thread", projectId, threadId, "file"] });
+      },
     };
   }, [projectId, queryClient, threadId]);
 }
