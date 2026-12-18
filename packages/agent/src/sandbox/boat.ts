@@ -6,6 +6,8 @@ import { LenientOptional } from "../internal/schema";
 import { BoatCredentials, liveBoatApiKey, type BoatApiKey, type BoatTokenSource } from "./boat-credentials";
 import {
   SandboxError,
+  SandboxFileNotFound,
+  SandboxFileTooLarge,
   SandboxProviderFailure,
   SandboxRefused,
   SandboxRuntimeNotStartedError,
@@ -47,6 +49,7 @@ const StreamResponse = Schema.Struct({
 
 export type SandboxStreamSurface = "desktop" | "browser";
 const HostResponse = Schema.Struct({ url: Schema.String });
+const FileResponse = Schema.Struct({ content: Schema.String });
 
 export type BoatMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -300,6 +303,26 @@ export const boatHostPort = Effect.fnUntraced(function* (sandboxId: string, port
   const api = yield* BoatApi;
   const response = yield* api.request("POST", "/sandboxes/{sandboxId}/host", { sandboxId, body: { port, localhost: true } });
   return (yield* decode(HostResponse, sandboxId, "hosted port")(response)).url;
+});
+
+export const boatReadFile = Effect.fnUntraced(function* (sandboxId: string, path: string) {
+  const api = yield* BoatApi;
+  const response = yield* api.request("GET", "/sandboxes/{sandboxId}/files", { sandboxId, query: { path, encoding: "base64" } }).pipe(
+    Effect.mapError((error) => {
+      switch (/\(HTTP (\d{3})\b/.exec(error.message)?.[1]) {
+        case "400":
+        case "404":
+          return new SandboxError({ sandboxId, reason: new SandboxFileNotFound({ message: "There is no file at this path." }) });
+        case "409":
+          return new SandboxError({ sandboxId, reason: new SandboxRuntimeNotStartedError() });
+        case "413":
+          return new SandboxError({ sandboxId, reason: new SandboxFileTooLarge({ message: "This file is over 5 MB." }) });
+        default:
+          return error;
+      }
+    }),
+  );
+  return new Uint8Array(Buffer.from((yield* decode(FileResponse, sandboxId, "file")(response)).content, "base64"));
 });
 
 export function boatHandle(api: BoatApi["Service"], box: SdkSandboxHandle, sandbox: BoatSandbox): SandboxHandle {

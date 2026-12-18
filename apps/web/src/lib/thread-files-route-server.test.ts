@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -36,13 +36,15 @@ vi.mock("convex/nextjs", async (importOriginal) => {
 vi.mock("@autopr/agent/sandbox", async (importOriginal) => {
   const original = await importOriginal<typeof import("@autopr/agent/sandbox")>();
   const { Effect, Layer } = await import("effect");
+  const whenAwake = <A>(value: () => A) => Effect.suspend(() => mocks.awake
+    ? Effect.succeed(value())
+    : Effect.fail(new original.SandboxError({ reason: new original.SandboxRuntimeNotStartedError("stopped") })));
   const sandbox = { id: "machine-1", keepAlive: Effect.void, attach: Effect.succeed({ run: mocks.run }) };
   return {
     ...original,
     SandboxLayer: Layer.mock(original.Sandboxes)({
-      inspect: () => Effect.suspend(() => mocks.awake
-        ? Effect.succeed(sandbox as never)
-        : Effect.fail(new original.SandboxError({ reason: new original.SandboxRuntimeNotStartedError("stopped") }))),
+      inspect: () => whenAwake(() => sandbox as never),
+      readFile: (_sandboxId, path) => whenAwake(() => new Uint8Array(readFileSync(path))),
     }),
   };
 });
@@ -81,7 +83,7 @@ beforeEach(() => {
   Object.assign(mocks, {
     signedIn: true,
     awake: true,
-      actions: [],
+    actions: [],
     thread: {
       threadId: "thread-1", projectId: "project-1", worktreeStatus: "ready", sandboxId: "machine-1",
       baseBranch: "main", featureBranch: "autopr/fix", worktreePath: root, headSha: "abc",
@@ -102,9 +104,12 @@ describe("thread files route", () => {
     expect(mocks.actions).toEqual([]);
   });
 
-  it("wakes a sleeping machine before reading", async () => {
+  it.each([
+    ["the tree", "", { files: ["docs/guide.md", "readme.md"] }],
+    ["a file", "?path=readme.md", { content: "hello\n" }],
+  ])("wakes a sleeping machine before reading %s", async (_name, search, body) => {
     mocks.awake = false;
-    expect(await get()).toMatchObject({ status: 200, body: { files: ["docs/guide.md", "readme.md"] } });
+    expect(await get(search)).toMatchObject({ status: 200, body });
     expect(mocks.actions).toEqual(["projectActions:refreshDesktopActivity", "projectActions:getSandboxRuntimeStatus"]);
   });
 

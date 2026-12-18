@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import { shellQuote } from "@autopr/agent/sandbox";
+import { Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { Effect } from "effect";
 
 import { ApiError } from "#/lib/api-route-server";
@@ -11,7 +11,6 @@ const MAX_FILES = 50_000;
 const MAX_IGNORED = 5_000;
 const MAX_FILE_BYTES = 1_000_000;
 const BINARY_SNIFF_BYTES = 8_000;
-const NOT_A_FILE_EXIT_CODE = 44;
 
 export type ThreadFiles = {
   files: string[];
@@ -27,7 +26,8 @@ export type ThreadFilesRead =
 
 export type ThreadFileContent =
   | { kind: "text"; content: string; size: number; truncated: boolean }
-  | { kind: "binary"; size: number };
+  | { kind: "binary"; size: number }
+  | { kind: "too-large" };
 
 const limit = (count: number) => `{ head -z -n ${count}; cat >/dev/null; }`;
 const records = (section: string) => section.split("\0").filter(Boolean);
@@ -91,25 +91,13 @@ export const readThreadDirectory = Effect.fn("readThreadDirectory")(function* (r
   return records(result.stdout).map((entry) => `${directory}${entry.slice(1)}${entry.startsWith("d") ? "/" : ""}`);
 });
 
-export const readThreadFile = Effect.fn("readThreadFile")(function* (repo: SandboxRepo, path: string) {
-  const result = yield* repo.run([
-    "set -e",
-    `file=${shellQuote(`./${path}`)}`,
-    `[ -f "$file" ] || exit ${NOT_A_FILE_EXIT_CODE}`,
-    "stat -Lc %s \"$file\"",
-    `if [ "$(head -c ${BINARY_SNIFF_BYTES} "$file" | LC_ALL=C tr -dc '\\000' | wc -c)" -gt 0 ]; then echo binary; exit 0; fi`,
-    "echo text",
-    `head -c ${MAX_FILE_BYTES} "$file"`,
-  ].join("\n"));
-  if (result.exitCode === NOT_A_FILE_EXIT_CODE) {
-    return yield* new ApiError({ status: 404, code: "THREAD_FILE_NOT_FOUND", message: "There is no file at this path." });
-  }
-  if (result.exitCode !== 0) {
-    return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the file." });
-  }
-  const sizeEnd = result.stdout.indexOf("\n");
-  const kindEnd = result.stdout.indexOf("\n", sizeEnd + 1);
-  const size = Number(result.stdout.slice(0, sizeEnd));
-  if (result.stdout.slice(sizeEnd + 1, kindEnd) === "binary") return { kind: "binary", size } satisfies ThreadFileContent;
-  return { kind: "text", content: result.stdout.slice(kindEnd + 1), size, truncated: size > MAX_FILE_BYTES } satisfies ThreadFileContent;
-});
+export const readThreadFile = Effect.fn("readThreadFile")(function* (sandboxId: string, path: string) {
+  const bytes = yield* Sandboxes.use((sandboxes) => sandboxes.readFile(sandboxId, path));
+  const size = bytes.byteLength;
+  if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { kind: "binary", size } satisfies ThreadFileContent;
+  const content = new TextDecoder().decode(bytes.subarray(0, MAX_FILE_BYTES));
+  return { kind: "text", content, size, truncated: size > MAX_FILE_BYTES } satisfies ThreadFileContent;
+}, Effect.catchReasons("SandboxError", {
+  SandboxFileNotFound: ({ message }) => Effect.fail(new ApiError({ status: 404, code: "THREAD_FILE_NOT_FOUND", message })),
+  SandboxFileTooLarge: () => Effect.succeed({ kind: "too-large" } satisfies ThreadFileContent),
+}));

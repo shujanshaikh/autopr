@@ -53,6 +53,7 @@ export function sandboxesWithSession(
     session: () => resolve,
     streamUrl: () => unsupported("streamUrl"),
     hostPort: () => unsupported("hostPort"),
+    readFile: () => unsupported("readFile"),
     ...overrides,
   }));
 }

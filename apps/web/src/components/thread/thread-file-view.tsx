@@ -116,6 +116,8 @@ export function ThreadFileView({ projectId, threadId, active, changeKey, path, o
         file.error
           ? <ThreadDiffErrorState title="Could not open the file" message={file.error.message} onRetry={file.refresh} />
           : <FileNotice>Opening file…</FileNotice>
+      ) : content.kind === "too-large" ? (
+        <FileNotice>This file is over 5 MB, so it is not shown here.</FileNotice>
       ) : content.kind === "binary" ? (
         <FileNotice>{`This is a binary file (${formatBytes(content.size)}), so there is no text to show.`}</FileNotice>
       ) : content.content === "" ? (

@@ -25,24 +25,25 @@ const read = Effect.fn("readThreadFilesRoute")(function* (params: ThreadParams) 
   const workspace = yield* resolveThreadWorkspace(thread);
   const { sandboxId } = yield* threadSandbox(thread);
 
-  return yield* Effect.gen(function* () {
-    const inspect = Sandboxes.use((sandboxes) => sandboxes.inspect(sandboxId));
-    const sandbox = yield* inspect.pipe(
-      Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", () => Effect.gen(function* () {
-        const convex = yield* ConvexServer;
-        yield* convex.action(api.projectActions.refreshDesktopActivity, params);
-        yield* convex.action(api.projectActions.getSandboxRuntimeStatus, params).pipe(Effect.ignore);
-        return yield* inspect;
-      })),
-    );
+  const body = Effect.gen(function* () {
+    if (query.path !== undefined) return yield* readThreadFile(sandboxId, `${workspace.worktreePath}/${query.path}`);
+    const sandbox = yield* Sandboxes.use((sandboxes) => sandboxes.inspect(sandboxId));
     const repo = yield* openInspectedSandboxRepo(sandbox, workspace.worktreePath);
-    const body = query.path !== undefined
-      ? yield* readThreadFile(repo, query.path)
-      : query.directory !== undefined
-        ? yield* readThreadDirectory(repo, query.directory)
-        : yield* readThreadFiles(repo, { baseBranch: resolveThreadBaseBranch(thread, project) ?? "", since: query.since });
-    return Response.json(body, { headers: NO_STORE_HEADERS });
-  }).pipe(orApiError({ status: 502, code: "THREAD_FILES_READ_FAILED", message: "Could not read files from this thread's machine." }));
+    return query.directory !== undefined
+      ? yield* readThreadDirectory(repo, query.directory)
+      : yield* readThreadFiles(repo, { baseBranch: resolveThreadBaseBranch(thread, project) ?? "", since: query.since });
+  });
+
+  return yield* body.pipe(
+    Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", () => Effect.gen(function* () {
+      const convex = yield* ConvexServer;
+      yield* convex.action(api.projectActions.refreshDesktopActivity, params);
+      yield* convex.action(api.projectActions.getSandboxRuntimeStatus, params).pipe(Effect.ignore);
+      return yield* body;
+    })),
+    Effect.map((result) => Response.json(result, { headers: NO_STORE_HEADERS })),
+    orApiError({ status: 502, code: "THREAD_FILES_READ_FAILED", message: "Could not read files from this thread's machine." }),
+  );
 });
 
 export const Route = createFileRoute("/api/project/$projectId/thread/$threadId/files")({

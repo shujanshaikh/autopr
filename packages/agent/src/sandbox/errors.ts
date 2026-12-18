@@ -39,7 +39,17 @@ export class SandboxProviderFailure extends Schema.TaggedError<SandboxProviderFa
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+export class SandboxFileNotFound extends Schema.TaggedError<SandboxFileNotFound>()("SandboxFileNotFound", {
+  message: Schema.String,
+}) {}
+
+export class SandboxFileTooLarge extends Schema.TaggedError<SandboxFileTooLarge>()("SandboxFileTooLarge", {
+  message: Schema.String,
+}) {}
+
 export const SandboxErrorReason = Schema.Union([
+  SandboxFileNotFound,
+  SandboxFileTooLarge,
   SandboxNotFound,
   SandboxRateLimited,
   SandboxRuntimeNotStartedError,

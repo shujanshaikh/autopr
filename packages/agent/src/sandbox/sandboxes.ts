@@ -7,6 +7,7 @@ import {
   type SandboxStreamSurface,
   boatHandle,
   boatHostPort,
+  boatReadFile,
   boatSandbox,
   boatState,
   boatStreamUrl,
@@ -48,6 +49,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
   session(options: SandboxSessionOptions): Effect.Effect<SandboxSession, SandboxError>;
   streamUrl(sandboxId: string, surface: SandboxStreamSurface): Effect.Effect<string, SandboxError>;
   hostPort(sandboxId: string, port: number): Effect.Effect<string, SandboxError>;
+  readFile(sandboxId: string, path: string): Effect.Effect<Uint8Array, SandboxError>;
 }>()("@autopr/agent/sandbox/Sandboxes") {
   static readonly layerNoDeps = Layer.effect(Sandboxes, Effect.gen(function* () {
     const api = yield* BoatApi;
@@ -120,6 +122,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
       session: (options) => session(options).pipe(Effect.withSpan("Sandboxes.session")),
       streamUrl: (sandboxId, surface) => withApi(boatStreamUrl(sandboxId, surface)).pipe(Effect.withSpan("Sandboxes.streamUrl")),
       hostPort: (sandboxId, port) => withApi(boatHostPort(sandboxId, port)).pipe(Effect.withSpan("Sandboxes.hostPort")),
+      readFile: (sandboxId, path) => withApi(boatReadFile(sandboxId, path)).pipe(Effect.withSpan("Sandboxes.readFile")),
     });
   }));
 

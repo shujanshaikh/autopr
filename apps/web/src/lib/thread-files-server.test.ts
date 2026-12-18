@@ -6,8 +6,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Sandboxes } from "@autopr/agent/sandbox";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
 import type { SandboxRepo } from "./sandbox-git-server";
 import { readThreadDirectory, readThreadFile, readThreadFiles } from "./thread-files-server";
@@ -144,36 +145,16 @@ describe("readThreadDirectory", () => {
 });
 
 describe("readThreadFile", () => {
-  it.effect("returns the exact text, whatever the file is called", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    const content = "  first\n\nit's \"quoted\" $HOME é\n\n";
-    write(path, "-odd dir/it's $HOME.ts", content);
+  const read = (bytes: Uint8Array) => readThreadFile("machine-1", "/home/user/widget/file").pipe(
+    Effect.provide(Layer.mock(Sandboxes)({ readFile: () => Effect.succeed(bytes) })),
+  );
 
-    const file = yield* readThreadFile(localRepo(path), "-odd dir/it's $HOME.ts");
-
-    assert.deepStrictEqual(file, { kind: "text", content, size: Buffer.byteLength(content), truncated: false });
-  }).pipe(Effect.scoped));
-
-  it.effect("does not send binary contents", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    write(path, "logo.png", new Uint8Array([137, 80, 78, 71, 0, 0, 1]));
-    assert.deepStrictEqual(yield* readThreadFile(localRepo(path), "logo.png"), { kind: "binary", size: 7 });
-  }).pipe(Effect.scoped));
-
-  it.effect("sends only the start of a very large file", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    write(path, "large.txt", "a".repeat(1_980_000));
-
-    const file = yield* readThreadFile(localRepo(path), "large.txt");
-
-    assert.deepStrictEqual(file, { kind: "text", content: "a".repeat(1_000_000), size: 1_980_000, truncated: true });
-  }).pipe(Effect.scoped));
-
-  it.effect("says when the path is missing or is a folder", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    for (const name of ["src/gone.ts", "src"]) {
-      const error = yield* Effect.flip(readThreadFile(localRepo(path), name));
-      assert.strictEqual(error._tag === "ApiError" && error.status, 404);
-    }
-  }).pipe(Effect.scoped));
+  it.effect("sends text, only the start of a very large file, and no binary contents", () => Effect.gen(function* () {
+    const text = new TextEncoder().encode("  first\n\né\n");
+    assert.deepStrictEqual(yield* read(text), { kind: "text", content: "  first\n\né\n", size: 12, truncated: false });
+    assert.deepStrictEqual(yield* read(new Uint8Array(1_980_000).fill(97)), {
+      kind: "text", content: "a".repeat(1_000_000), size: 1_980_000, truncated: true,
+    });
+    assert.deepStrictEqual(yield* read(new Uint8Array([137, 80, 78, 71, 0, 0, 1])), { kind: "binary", size: 7 });
+  }));
 });
