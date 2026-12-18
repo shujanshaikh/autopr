@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,7 +15,7 @@ import { bashTool, outputTail } from "./bash-tool";
 import { OUTPUT_BYTES, OUTPUT_LINES } from "./guest";
 import { machineTool } from "./machine-tool";
 
-const OUTPUT_DIR = "/tmp/autopr-output";
+vi.mock("node:crypto", { spy: true });
 
 interface RecordedWire {
   readonly calls: string[];
@@ -61,7 +62,13 @@ const makeHarness = (wrap: (provider: Provider) => Provider = (provider) => prov
   return { dir, run };
 });
 
-const savedFiles = () => new Set(existsSync(OUTPUT_DIR) ? readdirSync(OUTPUT_DIR) : []);
+function expectNoSavedOutput() {
+  const ids = vi.mocked(randomUUID).mock.results;
+  expect(ids.length).toBeGreaterThan(0);
+  for (const id of ids) {
+    if (id.type === "return") expect(existsSync(`/tmp/autopr-output/bash-${id.value}.log`)).toBe(false);
+  }
+}
 
 const waitForExit = (pid: number) => vi.waitFor(() => {
   expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
@@ -70,7 +77,7 @@ const waitForExit = (pid: number) => vi.waitFor(() => {
 describe("bashTool in-sandbox capture", () => {
   it.live("returns small output identically without calling files.write or leaving temp files", () => Effect.gen(function* () {
     const { dir, run } = yield* makeHarness();
-    const before = savedFiles();
+    vi.mocked(randomUUID).mockClear();
     try {
       expect(yield* run({ command: "printf 'alpha\\nbeta\\n'" })).toMatchObject({
         ok: true,
@@ -96,7 +103,7 @@ describe("bashTool in-sandbox capture", () => {
         calls: ["exec"],
         writeBytes: 0,
       });
-      expect([...savedFiles()].filter((name) => !before.has(name))).toEqual([]);
+      expectNoSavedOutput();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -191,7 +198,7 @@ describe("bashTool in-sandbox capture", () => {
   it.live("preserves non-zero exit codes, exit 124, stderr-only output, and oversized failing output", () => Effect.gen(function* () {
     const { dir, run } = yield* makeHarness();
     let savedPath: string | undefined;
-    const before = savedFiles();
+    vi.mocked(randomUUID).mockClear();
     try {
       expect(yield* run({ command: "echo 'only stderr' >&2; exit 2" })).toMatchObject({
         ok: false,
@@ -208,7 +215,7 @@ describe("bashTool in-sandbox capture", () => {
         calls: ["exec"],
         writeBytes: 0,
       });
-      expect([...savedFiles()].filter((name) => !before.has(name))).toEqual([]);
+      expectNoSavedOutput();
 
       const bigFail = yield* run({
         command: `node -e 'for (let i = 1; i <= 2500; i++) console.error("err-" + i); process.exitCode = 7;'`,
@@ -332,7 +339,7 @@ describe("bashTool in-sandbox capture", () => {
 
   it.live("stops promptly when aborted without leaving temp files behind", () => Effect.gen(function* () {
     const { dir, run } = yield* makeHarness();
-    const before = savedFiles();
+    vi.mocked(randomUUID).mockClear();
     const controller = new AbortController();
     const pidFile = join(dir, "child.pid");
     const timer = setInterval(() => {
@@ -346,7 +353,7 @@ describe("bashTool in-sandbox capture", () => {
       const pid = Number(readFileSync(pidFile, "utf8"));
       expect(pid).toBeGreaterThan(0);
       yield* Effect.promise(() => waitForExit(pid));
-      expect([...savedFiles()].filter((name) => !before.has(name))).toEqual([]);
+      expectNoSavedOutput();
     } finally {
       clearInterval(timer);
       rmSync(dir, { recursive: true, force: true });
