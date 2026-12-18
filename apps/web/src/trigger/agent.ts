@@ -1,5 +1,6 @@
 import {
   buildConversation,
+  contextLimit,
   harnessSystemPrompt,
   machineTools,
   ModelError,
@@ -417,6 +418,9 @@ const tokenTotals = Effect.fnUntraced(function* (prepared: PreparedTurn, usage: 
   };
 });
 
+const contextUsage = (prepared: PreparedTurn, usage: LoopUsage) =>
+  ({ totalTokens: usage.contextTokens, limit: contextLimit(prepared.model) });
+
 const finishedRun = (options: AgentTaskOptions, completedAt: number) => ({
   startedAt: options.startedAt,
   completedAt,
@@ -458,6 +462,7 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
     yield* Fiber.interrupt(saving);
     yield* save(sanitizeStoppedAssistantParts(recorder.parts), {
       usage: yield* tokens,
+      contextUsage: contextUsage(prepared, yield* turn.usage),
       run: finishedRun(options, yield* Clock.currentTimeMillis),
     });
   }).pipe(Effect.timeout("10 seconds"), Effect.ignore);
@@ -510,7 +515,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
     yield* save(lost ? resumableParts(recorder.parts) : recorder.parts, { usage: tokens, run: { startedAt: options.startedAt } });
     return yield* handOverTurn(payload, runId, lost);
   }
-  const metadata = { usage: tokens, contextUsage: { totalTokens: usage.contextTokens }, run: finishedRun(options, completedAt) };
+  const metadata = { usage: tokens, contextUsage: contextUsage(prepared, usage), run: finishedRun(options, completedAt) };
   const parts = sanitizeStoppedAssistantParts(recorder.parts);
   yield* save(parts, metadata, {
     metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens }),

@@ -4,6 +4,7 @@ import {
   formatRunCost,
   getAssistantRunCost,
   getAssistantRunUsage,
+  latestContextUsage,
   readAssistantRunMetadata,
   modelCostTotals,
   threadModelCost,
@@ -27,6 +28,20 @@ describe("threadModelCost", () => {
     expect(threadModelCost(modelCostTotals([]))).toEqual({ total: 0, unpricedTurns: 0 });
     expect(threadModelCost(modelCostTotals([{ role: "user" }, { role: "assistant" }]))).toEqual({ total: 0, unpricedTurns: 0 });
     expect(threadModelCost(modelCostTotals([turn({ inputTokens: 100 })]))).toBeUndefined();
+  });
+});
+
+describe("latestContextUsage", () => {
+  const reply = (contextUsage?: object) => ({ metadata: { usage: { totalTokens: 900_000 }, contextUsage } });
+
+  it("reads the newest reply that measured its context, not the tokens the turn was billed for", () => {
+    expect(latestContextUsage([
+      reply({ totalTokens: 40_000, limit: 200_000 }),
+      reply({ totalTokens: 60_000, limit: 183_616 }),
+      reply({ totalTokens: 0, limit: 200_000 }),
+      {},
+      reply(),
+    ])).toEqual({ tokens: 60_000, limit: 183_616 });
   });
 });
 

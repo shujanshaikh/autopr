@@ -1,4 +1,5 @@
 export { buildConversation, replayChunks, resumableParts, type Conversation, type TurnRequest } from "./harness/conversation";
+export { contextLimit } from "./harness/compaction";
 export type { HarnessModel, LoopUsage, ProviderOptions, ReasoningLevel } from "./harness/model";
 export { startAgentLoop, type AgentTurn, type LoopEnd, type LoopError } from "./harness/loop";
 export { ModelError } from "./harness/model-error";
