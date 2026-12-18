@@ -6,7 +6,6 @@ import { useEffect, useMemo, useState } from "react";
 
 import { PierreDiffWorkerPool } from "#/components/ai-elements/pierre-diff-renderer";
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
-import { FetchJsonError } from "#/lib/fetch-json";
 import { pathParts } from "#/lib/file-type-icon";
 import { stringHash } from "#/lib/thread-diff";
 import { useThreadFile } from "#/lib/thread-files-query";
@@ -86,8 +85,7 @@ export function ThreadFileView({ projectId, threadId, active, changeKey, path, o
 }) {
   const file = useThreadFile({ projectId, threadId, active, changeKey, path });
   const { name, dir } = pathParts(path);
-  const gone = file.error instanceof FetchJsonError && file.error.status === 404;
-  const content = gone ? undefined : file.data;
+  const content = file.error ? undefined : file.data;
 
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
