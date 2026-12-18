@@ -9,7 +9,6 @@ const subagent = (overrides: Partial<SubagentSummary> = {}): SubagentSummary => 
   title: "Fix login",
   status: "done",
   placement: "fresh",
-  prompt: "Fix the login bug.",
   provider: "openai",
   model: "gpt-6.2-sol",
   sandboxId: "machine-1",

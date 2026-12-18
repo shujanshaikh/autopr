@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { subagentLabel } from "@autopr/shared/subagent";
 import { Button } from "@autopr/ui/components/button";
 import { Link } from "@tanstack/react-router";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ExternalLink, GitBranch, GitPullRequest, Network } from "lucide-react";
 import { useState } from "react";
 
@@ -15,17 +15,17 @@ function placementLabel(subagent: ThreadSubagent) {
   return "Own machine";
 }
 
-function SubagentDraft({ subagent }: { subagent: ThreadSubagent }) {
+function SubagentDraftEditor({ threadId, savedPrompt }: { threadId: string; savedPrompt: string }) {
   const revise = useMutation(api.subagents.revise);
   const [editing, setEditing] = useState(false);
-  const [prompt, setPrompt] = useState(subagent.prompt);
+  const [prompt, setPrompt] = useState(savedPrompt);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
   const save = () => {
     setSaving(true);
     setError(undefined);
-    revise({ threadId: subagent.threadId, prompt }).then(
+    revise({ threadId, prompt }).then(
       () => setEditing(false),
       (cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not save the draft."),
     ).finally(() => setSaving(false));
@@ -46,20 +46,26 @@ function SubagentDraft({ subagent }: { subagent: ThreadSubagent }) {
           />
           {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => { setPrompt(subagent.prompt); setEditing(false); }}>Cancel</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setPrompt(savedPrompt); setEditing(false); }}>Cancel</Button>
             <Button type="button" size="sm" disabled={saving || !prompt.trim()} onClick={save}>Save draft</Button>
           </div>
         </div>
       ) : (
         <div className="rounded-[var(--radius-lg)] border border-border/70 bg-muted/20">
-          <pre className="whitespace-pre-wrap px-3.5 py-3 font-sans text-[13.5px] leading-[1.65] text-foreground [overflow-wrap:anywhere]">{subagent.prompt}</pre>
+          <pre className="whitespace-pre-wrap px-3.5 py-3 font-sans text-[13.5px] leading-[1.65] text-foreground [overflow-wrap:anywhere]">{savedPrompt}</pre>
           <div className="flex justify-end border-t border-border/50 px-2 py-1.5">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit prompt</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setPrompt(savedPrompt); setEditing(true); }}>Edit prompt</Button>
           </div>
         </div>
       )}
     </div>
   );
+}
+
+function SubagentDraft({ threadId }: { threadId: string }) {
+  const savedPrompt = useQuery(api.subagents.getDraftPrompt, { threadId });
+  if (savedPrompt === undefined || savedPrompt === null) return null;
+  return <SubagentDraftEditor key={savedPrompt} threadId={threadId} savedPrompt={savedPrompt} />;
 }
 
 export function SubagentView({
@@ -118,7 +124,7 @@ export function SubagentView({
       {subagent === null ? (
         <p className="p-5 text-sm text-muted-foreground">This subagent no longer exists.</p>
       ) : subagent === undefined ? null : subagent.status === "draft" ? (
-        <SubagentDraft key={subagent.prompt} subagent={subagent} />
+        <SubagentDraft key={subagent.threadId} threadId={subagent.threadId} />
       ) : (
         <SideThreadView projectId={projectId} threadId={link.threadId} missing="This subagent no longer exists." />
       )}

@@ -106,12 +106,12 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
       const convex = yield* ConvexServer;
       const subagent = yield* find(ref);
       const base = stackOn ? yield* find(stackOn) : undefined;
-      yield* convex.mutation(api.subagents.place, {
+      const { prompt } = yield* convex.mutation(api.subagents.place, {
         threadId: subagent.threadId,
         placement,
         ...(base ? { stackOnThreadId: base.threadId } : {}),
       });
-      const started = yield* Effect.result(sendToSubagent(parent, subagent, subagent.prompt));
+      const started = yield* Effect.result(sendToSubagent(parent, subagent, prompt));
       const placed = (yield* list).find((candidate) => candidate.threadId === subagent.threadId);
       const where = placementText(placement, placed, parent);
       return started._tag === "Success"
@@ -128,9 +128,13 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
     })),
 
     read: ({ subagent: ref, messages }) => run("Could not read the subagent.", Effect.gen(function* () {
+      const convex = yield* ConvexServer;
       const subagent = yield* find(ref);
-      if (subagent.status === "draft") return `${describeSubagent(subagent)}\n\nDraft prompt:\n${subagent.prompt}`;
-      const rows = yield* ConvexServer.use((convex) => convex.action(api.messages.listRecent, { threadId: subagent.threadId, limit: messages }));
+      if (subagent.status === "draft") {
+        const prompt = yield* convex.query(api.subagents.getDraftPrompt, { threadId: subagent.threadId });
+        if (prompt !== null) return `${describeSubagent(subagent)}\n\nDraft prompt:\n${prompt}`;
+      }
+      const rows = yield* convex.action(api.messages.listRecent, { threadId: subagent.threadId, limit: messages });
       return [describeSubagent(subagent), crewTranscript(rows)].join("\n\n");
     })),
 
