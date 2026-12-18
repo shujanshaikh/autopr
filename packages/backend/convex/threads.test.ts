@@ -187,6 +187,7 @@ describe("side threads", () => {
       messageId: "assistant-1", threadId: sideThreadId, projectId: "project-1", authorId: "owner",
       role: "assistant", agentPersistenceTokenHash: tokenHash,
     });
+    await ctx.db.patch(thread(sideThreadId)!._id, { run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 } });
 
     await handlerOf(markTaskTurnStartedInternal)(ctx, {
       threadId: sideThreadId, assistantMessageId: "assistant-1", tokenHash, runId: "run-1", sandboxId: "parent-machine",
@@ -279,10 +280,25 @@ describe("indexed API query paths", () => {
 describe("turns that outlive their worker", () => {
   const args = { threadId: "thread-1", assistantMessageId: "assistant-1" };
 
+  const reserved = { run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 } };
+
   it("records which message a run streams when the run starts", async () => {
-    const { ctx, tokenHash, thread } = await context();
-    await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" });
+    const { ctx, tokenHash, thread } = await context(reserved);
+    expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
     expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1" });
+    expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
+  });
+
+  it("tells a late worker not to run once a newer prompt took or finished the thread, and leaves that turn alone", async () => {
+    for (const run of [
+      { status: "queued", assistantMessageId: "assistant-2", expiresAt: Date.now() - 1 },
+      { status: "running", runId: "run-2", assistantMessageId: "assistant-2" },
+      undefined,
+    ]) {
+      const { ctx, tokenHash, thread } = await context({ run });
+      expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(false);
+      expect(thread().run).toEqual(run);
+    }
   });
 
   it("moves the run to the worker that takes over, and only from the run that owns the turn", async () => {
@@ -308,7 +324,7 @@ describe("turns that outlive their worker", () => {
 
   it("keeps the last failure on show until a new run starts", async () => {
     const issue = { runId: "run-2", message: "Failed", occurredAt: 1 };
-    const { ctx, tokenHash, thread } = await context({ lastRun: { runId: "run-2", issue } });
+    const { ctx, tokenHash, thread } = await context({ ...reserved, lastRun: { runId: "run-2", issue } });
     await markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
     expect(thread().lastRun).toEqual({ runId: "run-2", issue });
     await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-3", sandboxId: "thread-machine-1" });
@@ -345,6 +361,7 @@ describe("a run that reports after a newer run ended", () => {
   ]))("changes nothing: $name $when", async ({ report, run }) => {
     const { ctx, tokenHash, thread } = await context({ pilotThreadId: "pilot-1" });
     for (const [runId, assistantMessageId] of [["run-old", "assistant-1"], ["run-new", "assistant-2"]] as const) {
+      await ctx.db.patch(thread()._id, { run: { status: "queued", assistantMessageId, expiresAt: Date.now() + 60_000 } });
       await handlerOf(markRunStarted)(ctx, { threadId: "thread-1", runId, assistantMessageId });
       await markFinished(ctx, { threadId: "thread-1", runId });
     }
