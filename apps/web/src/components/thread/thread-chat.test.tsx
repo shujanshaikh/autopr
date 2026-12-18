@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     altEnterBehavior: "queue" | "interrupt";
   },
   pullRequestChecks: { data: undefined as undefined | { headSha: string; truncated: boolean; checks: Array<{ id: string; name: string; status: "success" | "failure" | "pending" | "neutral"; description: string; url: string | null }> } },
+  useThreadDiff: vi.fn((_options: unknown) => ({ diff: undefined, pending: false, refreshing: false, error: undefined, outdated: false, refresh: () => {} })),
 }));
 
 vi.mock("#/components/thread/use-deferred-chat", () => ({ useDeferredChat: () => mocks.chat }));
@@ -47,7 +48,7 @@ vi.mock("#/lib/user-preferences", () => ({
 }));
 vi.mock("#/lib/thread-git-status-query", () => ({
   useThreadGitStatus: () => ({}),
-  useThreadDiff: () => ({ diff: undefined, pending: false, refreshing: false, error: undefined, outdated: false, refresh: () => {} }),
+  useThreadDiff: (options: unknown) => mocks.useThreadDiff(options),
   resolveThreadBranchLabel: () => undefined,
 }));
 vi.mock("#/lib/project-pull-requests", () => ({
@@ -247,5 +248,64 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     await act(async () => finishUpload([image]));
     expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
     expect(mocks.composer.attachments.restore).toHaveBeenCalledWith([image]);
+  });
+});
+
+describe("ThreadChat branch diff gating", () => {
+  it("disables branchDiff fetching while the changes panel is closed and keeps the header count from gitStatus", () => {
+    const onDiffCountChange = vi.fn();
+    const thread = {
+      gitStatus: {
+        isRepo: true,
+        detachedHead: false,
+        baseBranch: "main",
+        hasWorkingTreeChanges: true,
+        changedFiles: [
+          { path: "src/a.ts", indexStatus: " ", workingTreeStatus: "M", additions: 4, deletions: 1 },
+          { path: "src/b.ts", indexStatus: "A", workingTreeStatus: " ", additions: 10, deletions: 0 },
+        ],
+        changedFilesTruncated: false,
+        hasRemote: true,
+        hasUpstream: true,
+        remoteStatus: "available",
+        aheadCount: 1,
+        behindCount: 0,
+        aheadOfBaseCount: 1,
+        diverged: false,
+        kind: "uncommitted",
+        checkedAt: 100,
+      },
+    } as ComponentProps<typeof ThreadChat>["thread"];
+
+    const { rerender } = render(
+      <ThreadChat
+        {...props}
+        thread={thread}
+        gitStatusEnabled
+        diffPanelOpen={false}
+        onDiffCountChange={onDiffCountChange}
+      />,
+    );
+
+    expect(mocks.useThreadDiff).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: false,
+      watching: false,
+    }));
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(2);
+
+    rerender(
+      <ThreadChat
+        {...props}
+        thread={thread}
+        gitStatusEnabled
+        diffPanelOpen
+        onDiffCountChange={onDiffCountChange}
+      />,
+    );
+
+    expect(mocks.useThreadDiff).toHaveBeenLastCalledWith(expect.objectContaining({
+      enabled: true,
+      watching: true,
+    }));
   });
 });
