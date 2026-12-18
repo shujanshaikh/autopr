@@ -1,11 +1,11 @@
 import { Button } from "@autopr/ui/components/button";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAuth } from "@workos/authkit-tanstack-react-start/client";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { OpenAILogo } from "#/components/icons/openai-logo";
-import type { DeviceChallenge, PlanWindow } from "#/lib/chatgpt-usage";
+import { formatPlanReset, PlanMeter, usePlanWindows } from "#/components/plan-limits";
+import type { DeviceChallenge } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
 import { HARNESS_STATUS_QUERY_KEY } from "#/lib/model-providers";
 
@@ -135,15 +135,7 @@ export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disa
 }
 
 export function CodexLimits() {
-  const userId = useAuth().user?.id;
-  const query = useQuery({
-    queryKey: [...HARNESS_STATUS_QUERY_KEY, userId, "codex-usage"],
-    queryFn: ({ signal }) => fetchJson<PlanWindow[]>("/api/harness/chatgpt?usage", { signal }),
-    enabled: Boolean(userId),
-    retry: false,
-    refetchInterval: 60_000,
-    gcTime: 0,
-  });
+  const query = usePlanWindows();
   if (query.isPending) return <p role="status">Checking limits…</p>;
   if (query.isError || !query.data.length) return <p className="text-muted-foreground">Remaining limits unavailable. Check usage in ChatGPT.</p>;
   return (
@@ -152,18 +144,12 @@ export function CodexLimits() {
         <div key={label} className="grid grid-cols-[auto_auto] items-center gap-x-3 gap-y-1">
           <dt>{label} left</dt>
           <dd className="flex items-center gap-2 tabular-nums">
-            <span aria-hidden className="flex h-3 gap-0.5">
-              {Array.from({ length: 10 }, (_, i) => (
-                <span key={i} className="w-1 rounded-[1px] bg-foreground/20">
-                  <span className="block h-full bg-foreground" style={{ width: `${Math.max(0, Math.min(100, remaining * 10 - i * 100))}%` }} />
-                </span>
-              ))}
-            </span>
+            <PlanMeter remaining={remaining} />
             {Number(remaining.toFixed(1))}%
           </dd>
           {resetAt ? (
             <dd className="col-span-2 text-xs text-muted-foreground">
-              Resets {new Date(resetAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+              {formatPlanReset(resetAt)}
             </dd>
           ) : null}
         </div>

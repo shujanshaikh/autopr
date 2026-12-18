@@ -10,7 +10,7 @@ import { useState, type FormEvent } from "react";
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { ChatGPTLogin, CodexLimits } from "#/components/settings/chatgpt-device";
-import { CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
+import { CHATGPT_USAGE_URL, CODEX_USAGE_URL } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
 import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessKeyHints, type HarnessStatus } from "#/lib/model-providers";
 
@@ -96,7 +96,7 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <a className="inline-flex items-center gap-1 underline underline-offset-4" href={device ? "https://chatgpt.com/codex/settings/usage" : CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">
+              <a className="inline-flex items-center gap-1 underline underline-offset-4" href={device ? CODEX_USAGE_URL : CHATGPT_USAGE_URL} target="_blank" rel="noreferrer">
                 Manage usage <ArrowUpRight className="size-3.5" aria-hidden />
               </a>
               {state === "limited" ? (

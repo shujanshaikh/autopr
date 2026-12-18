@@ -326,7 +326,7 @@ describe("streamAgentTurn", () => {
       ["step-start", undefined],
       ["text", "done"],
     ]);
-    expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60, cachedInputTokens: 120 }, run: { startedAt: 1_000 } });
+    expect(saved?.metadata).toMatchObject({ usage: { inputTokens: 300, outputTokens: 60, cachedInputTokens: 120 }, contextUsage: { totalTokens: 120, limit: expect.any(Number) }, run: { startedAt: 1_000 } });
     expect(saved?.metrics).toEqual([expect.objectContaining({
       role: "builder", provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high",
       modelCalls: 3, inputTokens: 300, outputTokens: 60, fileEdits: 1, toolErrors: 0,
@@ -461,7 +461,7 @@ describe("streamAgentTurn", () => {
     const names = services.convexNames();
     expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
     expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
-    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100, cost: { total: expect.closeTo(0.00164, 8) } }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
+    expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100, cost: { total: expect.closeTo(0.00164, 8) } }, contextUsage: { totalTokens: 120 }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
     expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
   }));
 

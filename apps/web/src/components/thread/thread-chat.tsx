@@ -68,6 +68,7 @@ import {
   useTaskRunResume,
   useThreadChatTransport,
 } from "#/components/thread/use-thread-chat-run";
+import { ComposerContextUsage, ComposerPlanUsage } from "#/components/thread/composer-usage";
 import { useDeferredChat } from "#/components/thread/use-deferred-chat";
 import {
   useMergePersistedMessages,
@@ -246,10 +247,10 @@ function ComposerEnvironmentStatus({
       className="inline-flex h-7 min-w-0 max-w-full shrink items-center gap-1.5 rounded-[var(--radius-md)] px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-wait"
     >
       <Sailboat className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-      <span className="shrink-0">Boat</span>
+      <span className="hidden shrink-0 @lg/composer:block">Boat</span>
       {label ? (
         <>
-          <span className="shrink-0 text-muted-foreground/45" aria-hidden="true">·</span>
+          <span className="hidden shrink-0 text-muted-foreground/45 @lg/composer:block" aria-hidden="true">·</span>
           <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "text-amber-600 dark:text-amber-400")}>
             {warning ? (
               <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -729,12 +730,16 @@ function ThreadChatModelPicker({ ready, model }: { ready: boolean; model: ModelS
 }
 
 function ThreadChatComposerStatus({
+  model,
+  messages,
   sideThread,
   thread,
   composerGitStatusQuery,
   composerGitStatus,
   modelPicker,
 }: {
+  model: ModelSelection;
+  messages: UIMessage[];
   modelPicker: ReactNode;
   sideThread: boolean;
   thread: ThreadDoc;
@@ -749,8 +754,9 @@ function ThreadChatComposerStatus({
   });
 
   return (
-    <div className="flex min-w-0 items-center gap-1 px-1 pt-1.5">
+    <div className="@container/composer flex min-w-0 items-center gap-1 px-1 pt-1.5">
       {modelPicker}
+      {model.selectedModel?.chatgpt ? <ComposerPlanUsage /> : null}
       {sideThread ? null : (
         <ComposerEnvironmentStatus
           branch={checkedOutBranch}
@@ -760,6 +766,7 @@ function ThreadChatComposerStatus({
           onRefresh={() => void composerGitStatusQuery.refetch()}
         />
       )}
+      <ComposerContextUsage messages={messages} />
     </div>
   );
 }
@@ -769,6 +776,7 @@ function ThreadChatComposerDock({
   threadId,
   thread,
   sideThread,
+  messages,
   pilotStart,
   status,
   busy,
@@ -796,6 +804,7 @@ function ThreadChatComposerDock({
   threadId: string;
   thread: ThreadDoc;
   sideThread: boolean;
+  messages: UIMessage[];
   pilotStart: boolean;
   status: ChatStatus;
   busy: boolean;
@@ -869,6 +878,8 @@ function ThreadChatComposerDock({
             onStop={stopGeneration}
           />
           <ThreadChatComposerStatus
+            model={model}
+            messages={messages}
             modelPicker={<ThreadChatModelPicker ready={ready} model={model} />}
             sideThread={sideThread}
             thread={thread}
@@ -1127,6 +1138,7 @@ function ThreadChatRuntime({
           threadId={threadId}
           thread={thread}
           sideThread={sideThread}
+          messages={messages}
           pilotStart={pilotStart}
           status={status}
           busy={busy}

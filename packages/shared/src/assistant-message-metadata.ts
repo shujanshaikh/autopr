@@ -12,7 +12,7 @@ type StoredTokenCost = StoredNumbers<(typeof TOKEN_COST_KEYS)[number]>;
 type StoredTokenUsage = StoredNumbers<(typeof TOKEN_USAGE_KEYS)[number]> & { cost?: StoredTokenCost };
 type StoredRun = StoredNumbers<(typeof RUN_KEYS)[number]>;
 
-type StoredMetadata = { usage?: StoredTokenUsage; contextUsage?: StoredTokenUsage; run?: StoredRun };
+type StoredMetadata = { usage?: StoredTokenUsage; contextUsage?: StoredTokenUsage; contextLimit?: number; run?: StoredRun };
 
 function storedNumbers<K extends string>(value: StoredRecord, keys: readonly K[]): StoredNumbers<K> {
   const numbers: StoredNumbers<K> = {};
@@ -39,6 +39,7 @@ function decodeMetadata(metadata: unknown): StoredMetadata | undefined {
   return {
     usage: usage && storedTokenUsage(usage),
     contextUsage: contextUsage && storedTokenUsage(contextUsage),
+    contextLimit: contextUsage && storedNumbers(contextUsage, ["limit"]).limit,
     run: run && storedNumbers(run, RUN_KEYS),
   };
 }
@@ -100,6 +101,19 @@ export function getAssistantRunCost(metadata: unknown): TokenCost | null {
   return value ? readTokenCost(value.usage?.cost) ?? readTokenCost(value.contextUsage?.cost) : null;
 }
 
+export type ContextUsage = { tokens: number; limit?: number };
+
+export function latestContextUsage(messages: ReadonlyArray<{ role: string; metadata?: unknown }>): ContextUsage | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== "assistant") continue;
+    const value = decodeMetadata(message.metadata);
+    const tokens = value?.contextUsage?.totalTokens;
+    if (tokens) return { tokens, limit: value.contextLimit };
+  }
+  return undefined;
+}
+
 export type ModelCostTotals = { total: number; pricedTurns: number; unpricedTurns: number };
 
 export function modelCostTotals(messages: ReadonlyArray<{ role: string; metadata?: unknown }>): ModelCostTotals {
@@ -156,7 +170,7 @@ export function formatTokens(value: number) {
   }
 
   if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
+    return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}K`;
   }
 
   return `${value}`;
