@@ -117,6 +117,8 @@ export function parseThreadDiffScope(value: string | undefined): ThreadDiffScope
   return undefined;
 }
 
+export const TURN_SNAPSHOT_REFS = "refs/autopr/turns";
+
 export function turnSnapshotRefPrefix(threadId: string) {
-  return `refs/autopr/turns/${threadId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  return `${TURN_SNAPSHOT_REFS}/${threadId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }

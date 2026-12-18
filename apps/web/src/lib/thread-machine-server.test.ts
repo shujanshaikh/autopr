@@ -6,6 +6,7 @@ vi.mock("@trigger.dev/sdk", () => ({
   tasks: { trigger: vi.fn(async () => ({ id: "run-1" })) },
 }));
 
+import { turnSnapshotCommand } from "@autopr/agent";
 import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { describe, expect, it } from "@effect/vitest";
@@ -414,5 +415,86 @@ describe("prepareThreadMachine", () => {
       expect(git(repo.path, "rev-parse HEAD")).toBe(local);
       expect(existsSync(join(repo.path, "draft.txt"))).toBe(true);
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("a forked thread's first checkout", () => {
+  beforeEach(() => resetFakeVault());
+
+  const forked = { forkedFrom: { threadId: "source", messageId: "a1", repliedAt: 1_000, branch: "autopr/source" } };
+  const read = (repo: ReturnType<typeof remote>, file: string) => readFileSync(join(repo.path, file), "utf8");
+  const snapshotTurn = (repo: ReturnType<typeof remote>, startedAt: number, threadId = "source") => {
+    const result = spawnSync("bash", ["-c", turnSnapshotCommand({ threadId, label: "turn" }, startedAt)], { cwd: repo.path, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(result.stderr);
+  };
+  const copiedMachine = () => {
+    const repo = remote();
+    git(repo.root, `clone -q --single-branch --branch main ${repo.origin} widget`);
+    git(repo.path, "checkout -q -b autopr/source && git config autopr.threadBranch autopr/source");
+    git(repo.path, "branch -q --set-upstream-to=origin/main");
+    writeFileSync(join(repo.path, "app.txt"), "first turn");
+    git(repo.path, "add . && git -c user.name=a -c user.email=a@a commit -q -m work");
+    return repo;
+  };
+  const prepare = (repo: ReturnType<typeof remote>) => {
+    const ready = harness(repo.path, { thread: forked });
+    return Effect.map(prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer)), (prepared) => ({ ...ready, prepared }));
+  };
+
+  it.effect("keeps the copied commits and uncommitted changes on the fork's own branch", () => {
+    const repo = copiedMachine();
+    const head = git(repo.path, "rev-parse HEAD");
+    writeFileSync(join(repo.path, "app.txt"), "edited");
+    writeFileSync(join(repo.path, "draft.txt"), "draft");
+    snapshotTurn(repo, 500);
+    return Effect.gen(function* () {
+      const { prepared, completion } = yield* prepare(repo);
+      expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
+      expect(git(repo.path, "rev-parse autopr/source")).toBe(head);
+      expect(completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: head });
+      expect(completion()?.upstreamBranch).toBeUndefined();
+      expect([read(repo, "app.txt"), read(repo, "draft.txt")]).toEqual(["edited", "draft"]);
+      expect(prepared.machineContext).toContain("Its uncommitted changes are here too");
+    });
+  });
+
+  it.effect("rewinds the files and commits to the moment the forked reply finished", () => {
+    const repo = copiedMachine();
+    const head = git(repo.path, "rev-parse HEAD");
+    writeFileSync(join(repo.path, "app.txt"), "before the fork point");
+    snapshotTurn(repo, 900);
+    writeFileSync(join(repo.path, "app.txt"), "at the fork point");
+    writeFileSync(join(repo.path, "draft.txt"), "draft");
+    snapshotTurn(repo, 2_000);
+    git(repo.path, "add . && git -c user.name=a -c user.email=a@a commit -q -m later");
+    writeFileSync(join(repo.path, "app.txt"), "much later");
+    writeFileSync(join(repo.path, "later.txt"), "later");
+    snapshotTurn(repo, 10_000, "side");
+    return Effect.gen(function* () {
+      const { prepared, completion } = yield* prepare(repo);
+      expect(completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: head });
+      expect([read(repo, "app.txt"), read(repo, "draft.txt")]).toEqual(["at the fork point", "draft"]);
+      expect(existsSync(join(repo.path, "later.txt"))).toBe(false);
+      expect(git(repo.path, "status --porcelain")).toBe("M app.txt\n?? draft.txt");
+      expect(prepared.machineContext).toContain("as they were after the last reply above");
+    });
+  });
+
+  it.effect("starts a fresh machine from the source's pushed branch, or from base when it was never pushed", () => {
+    const pushedRepo = remote();
+    git(pushedRepo.seed, "checkout -q -b autopr/source");
+    const pushed = pushedRepo.commit("work");
+    git(pushedRepo.seed, "push -q origin autopr/source");
+    const unpushed = remote();
+    return Effect.gen(function* () {
+      const fromBranch = yield* prepare(pushedRepo);
+      expect(fromBranch.completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: pushed });
+      expect(fromBranch.completion()?.upstreamBranch).toBeUndefined();
+      expect(fromBranch.prepared.machineContext).toContain("pushed branch autopr/source");
+
+      const fromBase = yield* prepare(unpushed);
+      expect(fromBase.completion()).toMatchObject({ headSha: git(unpushed.seed, "rev-parse HEAD") });
+      expect(fromBase.prepared.machineContext).toContain("starts from main without that work");
+    });
   });
 });

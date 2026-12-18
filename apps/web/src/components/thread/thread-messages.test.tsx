@@ -2,12 +2,19 @@
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { UIMessage } from "ai";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const preferences = vi.hoisted(() => ({ scrollMessagesToTop: false }));
 
 vi.mock("#/lib/user-preferences", () => ({
   useUserPreferences: () => ({ preferences, loaded: true, update: vi.fn() }),
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ params, children }: { params: { projectId: string; threadId: string }; children: ReactNode }) => (
+    <a href={`/project/${params.projectId}/thread/${params.threadId}`}>{children}</a>
+  ),
 }));
 
 import { ThreadMessages } from "./thread-messages";
@@ -196,5 +203,38 @@ describe("ThreadMessages sending a prompt", () => {
     await settle();
 
     expect(scrolledTo).toEqual([200 - 64]);
+  });
+});
+
+describe("forking from a reply", () => {
+  const renderFork = (props: Partial<Parameters<typeof ThreadMessages>[0]>) => render(
+    <ThreadMessages
+      messages={turn}
+      ready
+      awaitingAgentResponse={false}
+      onSubmitMessage={() => {}}
+      diffEntries={[]}
+      workspaceChangedFiles={[]}
+      {...props}
+    />,
+  );
+
+  it("forks at the reply that was clicked, and says when that failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onForkReply = vi.fn(async () => Promise.reject(new Error("offline")));
+    renderFork({ onForkReply });
+    fireEvent.click(screen.getByRole("button", { name: "Fork from this reply" }));
+    expect(onForkReply).toHaveBeenCalledExactlyOnceWith("assistant-1");
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not fork this thread");
+  });
+
+  it("offers no fork for a reply that is still running", () => {
+    renderFork({ onForkReply: vi.fn(), activeAssistantMessageId: "assistant-1" });
+    expect(screen.queryByRole("button", { name: "Fork from this reply" })).toBeNull();
+  });
+
+  it("links back to the source after the last copied reply", () => {
+    renderFork({ forkedFrom: { projectId: "project-1", threadId: "source", messageId: "assistant-1" } });
+    expect(screen.getByRole("link", { name: "this thread" }).getAttribute("href")).toBe("/project/project-1/thread/source");
   });
 });

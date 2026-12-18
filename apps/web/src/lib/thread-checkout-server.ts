@@ -3,6 +3,8 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
+import { awaitsForkedMachine } from "@autopr/backend/convex/lib/threadWorktree";
+import { TURN_SNAPSHOT_REFS } from "@autopr/shared/thread-diff";
 import { Effect, Option, type Redacted } from "effect";
 
 import { GithubApi } from "#/lib/github-api";
@@ -41,6 +43,35 @@ if [ "$from" = base ]; then
   esac
 fi`;
 
+const FIND_FORKED_BRANCH = `
+if [ -z "$(git config --get ${PREPARED_BRANCH})" ]; then
+  found=0
+  git ls-remote --exit-code --heads origin "refs/heads/$source" >/dev/null || found=$?
+  case "$found" in
+    0)
+      git fetch -q --no-tags --force origin "+refs/heads/$source:refs/remotes/origin/$source"
+      start="refs/remotes/origin/$source" from=source-branch ;;
+    2) ;;
+    *) exit "$found" ;;
+  esac
+fi`;
+
+const KEEP_FORKED_FILES = `
+if [ "$from" = base ] && [ -n "$(git config --get ${PREPARED_BRANCH})" ]; then
+  snapshot=$(git for-each-ref --format='%(refname:lstrip=4) %(refname)' ${TURN_SNAPSHOT_REFS} | sort -n | awk -v replied="$replied" '$1 > replied && !n++ { print $2 }')
+  if [ -n "$snapshot" ]; then
+    from=rewound
+    git checkout -q -f --no-track --ignore-other-worktrees -B "$feature" "$snapshot"
+    git clean -fdq
+    git reset -q "$snapshot^"
+  else
+    from=copied
+    git branch -q -f --no-track "$feature" HEAD
+    git symbolic-ref HEAD "refs/heads/$feature"
+  fi
+  git config ${PREPARED_BRANCH} "$feature"
+fi`;
+
 const FETCH_PULL_REQUEST = `
 cd "$path"
 if git remote get-url "$remote" >/dev/null 2>&1; then git remote set-url "$remote" "$head_url"; else git remote add "$remote" "$head_url"; fi
@@ -51,14 +82,14 @@ const RESUME = `
 if [ "$from" = resumed ]; then git checkout -q "$feature"; fi`;
 
 const START_BRANCH = `
-if [ "$from" != resumed ]; then
+case "$from" in resumed|copied|rewound) ;; *)
   if [ -n "$(git status --porcelain)" ]; then rm -f "$(git rev-parse --absolute-git-dir)/autopr-setup.done"; fi
   git reset -q --hard
   git clean -fdq
   git checkout -q --no-track --ignore-other-worktrees -B "$feature" "$start"
   if [ -n "$upstream" ]; then git branch -q --set-upstream-to="$upstream"; else git branch -q --unset-upstream 2>/dev/null || true; fi
-  git config ${PREPARED_BRANCH} "$feature"
-fi`;
+  git config ${PREPARED_BRANCH} "$feature" ;;
+esac`;
 
 const REPORT = `
 head=$(git rev-parse HEAD)
@@ -121,6 +152,20 @@ start="refs/remotes/origin/$base" upstream= from=base`;
     const [, from = "", headSha = "", setupHash = "", upstreamBranch] = report;
     return { from, headSha, setupHash, upstreamBranch: upstreamBranch || undefined };
   });
+
+  const fork = awaitsForkedMachine(thread);
+  if (fork) {
+    const source = assignments({ source: fork.branch ?? "", replied: String(fork.repliedAt) });
+    const checkedOut = yield* run(`${source}${SYNC_BASE}${FIND_FORKED_BRANCH}`, `${RESUME}${KEEP_FORKED_FILES}${START_BRANCH}`, token);
+    const copied = `The user forked this thread from another one, which keeps its own machine and branch. This machine is a copy of that machine, on the new branch ${featureBranch}; programs that were running there are not running here.`;
+    const notes: Record<string, string | undefined> = {
+      copied: `${copied} Its uncommitted changes are here too, including any made after the last reply above.`,
+      rewound: `${copied} The files are as they were after the last reply above, with that work's uncommitted changes.`,
+      "source-branch": `The user forked this thread from another one whose machine no longer exists, so this machine starts from that thread's pushed branch ${fork.branch}. Changes that were never pushed are missing, and the branch may include work from after the last reply above. Tell the user if that matters for this task.`,
+      base: `The user forked this thread from another one whose machine no longer exists and whose branch is not on origin, so this machine starts from ${baseBranch} without that work. Tell the user.`,
+    };
+    return { ...checkedOut, note: notes[checkedOut.from] };
+  }
 
   if (thread.pullRequest?.imported) {
     const checkedOut = yield* run(SYNC_BASE, RESUME, token);

@@ -5,17 +5,21 @@ import type { Doc } from "../_generated/dataModel";
 import { safeObjectKeySegment } from "./r2";
 
 type Parts = UIMessage["parts"];
-type PieceOwner = Pick<Doc<"messages">, "role" | "authorId" | "threadId" | "messageId" | "partsPieces" | "partsOpenPiece">;
+type PieceOwner = Pick<Doc<"messages">, "role" | "authorId" | "threadId" | "messageId" | "partsPieces" | "partsOpenPiece" | "partsOwner">;
 
 export const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 export const ASSISTANT_PIECE_MIN_BYTES = 8 * 1024;
 
+export const partsOwnerOf = ({ partsOwner, threadId, messageId }: Pick<PieceOwner, "partsOwner" | "threadId" | "messageId">) =>
+  partsOwner ?? { threadId, messageId };
+
 export function assistantPieceObjectKey(message: PieceOwner, piece: string) {
+  const owner = partsOwnerOf(message);
   return [
     "assistant-message-parts",
     safeObjectKeySegment(message.authorId),
-    safeObjectKeySegment(message.threadId),
-    safeObjectKeySegment(message.messageId),
+    safeObjectKeySegment(owner.threadId),
+    safeObjectKeySegment(owner.messageId),
     `${piece}.json`,
   ].join("/");
 }

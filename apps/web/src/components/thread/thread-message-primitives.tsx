@@ -7,7 +7,8 @@ import {
   DialogTrigger,
 } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
-import { Check, Copy } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Check, Copy, GitFork } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -91,6 +92,58 @@ export function UserMessageCopyButton({ text }: { text: string }) {
         </MessageAction>
       </MessageActions>
     </MessageFooter>
+  );
+}
+
+export function ForkReplyButton({ onFork }: { onFork: () => Promise<unknown> }) {
+  const [state, setState] = useState<"idle" | "forking" | "failed">("idle");
+
+  const fork = () => {
+    setState("forking");
+    onFork().catch((error) => {
+      console.error("Could not fork the thread", error);
+      setState("failed");
+    });
+  };
+
+  return (
+    <MessageFooter
+      className={cn(
+        "-mb-6 h-6 gap-1 p-0 opacity-0 transition-opacity duration-150 group-hover/reply:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
+        state !== "idle" && "opacity-100",
+      )}
+    >
+      <MessageActions>
+        <MessageAction
+          className="-ml-1.5 size-6"
+          disabled={state === "forking"}
+          onClick={fork}
+          tooltip="Fork from this reply"
+        >
+          <GitFork className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+        </MessageAction>
+      </MessageActions>
+      {state === "failed" ? <span role="alert" className="font-normal">Could not fork this thread. Try again.</span> : null}
+    </MessageFooter>
+  );
+}
+
+export function ForkedFromNotice({ projectId, threadId }: { projectId: string; threadId: string }) {
+  return (
+    <div className="mx-auto my-2 flex w-full max-w-4xl items-center gap-3 px-4 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border/60" />
+      <span>
+        Forked from{" "}
+        <Link
+          to="/project/$projectId/thread/$threadId"
+          params={{ projectId, threadId }}
+          className="text-foreground/80 underline underline-offset-2 hover:text-foreground"
+        >
+          this thread
+        </Link>
+      </span>
+      <span className="h-px flex-1 bg-border/60" />
+    </div>
   );
 }
 

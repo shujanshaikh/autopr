@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { vi } from "vite-plus/test";
 
-import { SandboxError, SandboxProviderFailure, type Sandboxes, type SdkSandboxHandle } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxNotFound, SandboxProviderFailure, type Sandboxes, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 
 import { actionContext, fakeActionCtx, fakeHandle, fakeSandboxes, mutationNames } from "./effect.test-helper";
 import { SandboxEnvironmentUpdates } from "./sandboxEnvironmentUpdates";
@@ -29,6 +29,7 @@ function setup(
     sandboxes?: Partial<Sandboxes["Service"]>;
     reservation?: object;
     recorded?: boolean;
+    forkSource?: { sandboxId: string };
     threads?: Record<string, object>;
   } = {},
 ) {
@@ -37,6 +38,7 @@ function setup(
       const threadId = args.threadId as string;
       return { project: { ...project, ...options.project }, thread: { ...thread, ...worktree, threadId, ...options.threads?.[threadId] } };
     }
+    if (name === "threads:forkSourceMachineInternal") return options.forkSource ?? null;
     if (name === "threads:reserveWorktreeInternal") return options.reservation ?? { acquired: true };
     if (name === "threads:recordThreadMachineInternal") return options.recorded ?? true;
     return true;
@@ -143,6 +145,57 @@ describe("thread machine provisioning", () => {
 
     expect(error).toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED" });
     expect(sync).toHaveBeenCalledOnce();
+  }));
+});
+
+describe("a forked thread's first machine", () => {
+  const forked = { createdAt: 500, forkedFrom: { threadId: "source", messageId: "a1", repliedAt: 1 } };
+  const forkSource = { sandboxId: "source-machine" };
+  const attached = (run: (command: string) => { exitCode: number }) => {
+    const write = vi.fn(async (_files: Record<string, string>) => {});
+    const sdk = {
+      files: { write },
+      run: async (command: string) => ({ stdout: "", stderr: "", output: "", timedOut: false, ...run(command) }),
+    } as unknown as SdkSandboxHandle;
+    return { write, handle: { ...machineHandle, attach: Effect.succeed(sdk) } };
+  };
+
+  it.effect("copies the source's machine and drops the source's variables before loading its own", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const copy = attached(ok);
+    const fork = vi.fn(() => Effect.succeed(copy.handle));
+    const { layer, sync } = setup(ok, forked, { forkSource, sandboxes: { create, fork } });
+    sync.mockImplementation(() => Effect.sync(() => expect(Object.values(copy.write.mock.calls[0]![0])[0]).toBe("{}")));
+
+    expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });
+
+    expect(fork).toHaveBeenCalledExactlyOnceWith("source-machine", { labels: { "autopr-project-id": "project-1" }, since: 500 });
+    expect(create).not.toHaveBeenCalled();
+    expect(sync).toHaveBeenCalledOnce();
+  }));
+
+  it.effect("boots a fresh machine when the source's is gone, and when the fork already had one", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const fork = vi.fn(() => Effect.fail(new SandboxError({ reason: new SandboxNotFound({ message: "gone" }) })));
+    yield* provision(setup(ok, forked, { forkSource, sandboxes: { create, fork } }).layer);
+    expect(fork).toHaveBeenCalledOnce();
+    yield* provision(setup(ok, { ...forked, headSha: "abc" }, { forkSource, sandboxes: { create, fork } }).layer);
+    yield* provision(setup(ok, forked, { sandboxes: { create, fork } }).layer);
+    expect(fork).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledTimes(3);
+  }));
+
+  it.effect("fails instead of starting from other code when the copy fails, and deletes a copy that kept the source's variables", () => Effect.gen(function* () {
+    const create = vi.fn(() => Effect.succeed(machineHandle));
+    const down = vi.fn(() => Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "down" }) })));
+    expect(yield* provision(setup(ok, forked, { forkSource, sandboxes: { create, fork: down } }).layer).pipe(Effect.flip))
+      .toMatchObject({ code: "THREAD_WORKTREE_PROVISION_FAILED", message: "down" });
+
+    const remove = vi.fn(() => Effect.void);
+    const copy = attached(() => ({ exitCode: 1 }));
+    yield* provision(setup(ok, forked, { forkSource, sandboxes: { create, fork: () => Effect.succeed(copy.handle), delete: remove } }).layer).pipe(Effect.flip);
+    expect(remove).toHaveBeenCalledExactlyOnceWith("thread-sandbox-1");
+    expect(create).not.toHaveBeenCalled();
   }));
 });
 

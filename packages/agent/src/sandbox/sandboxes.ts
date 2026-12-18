@@ -20,6 +20,7 @@ import {
 import { SandboxError, SandboxRuntimeNotStartedError } from "./errors";
 import type {
   CreateSandboxOptions,
+  ForkSandboxOptions,
   SandboxHandle,
   SandboxSession,
   SandboxSessionOptions,
@@ -37,7 +38,7 @@ export interface SandboxConnection {
 
 export class Sandboxes extends Context.Service<Sandboxes, {
   create(options: CreateSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
-  fork(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
+  fork(sandboxId: string, options?: ForkSandboxOptions): Effect.Effect<SandboxHandle, SandboxError>;
   snapshot(sandboxId: string, name: string): Effect.Effect<string, SandboxError>;
   deleteSnapshot(name: string): Effect.Effect<void, SandboxError>;
   start(sandboxId: string): Effect.Effect<SandboxHandle, SandboxError>;
@@ -104,7 +105,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
 
     return Sandboxes.of({
       create: (options) => create(options).pipe(Effect.withSpan("Sandboxes.create")),
-      fork: (sandboxId) => withApi(forkBoatSandbox(sandboxId)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
+      fork: (sandboxId, options = {}) => withApi(forkBoatSandbox(sandboxId, options)).pipe(Effect.flatMap(handleOrDestroy), Effect.withSpan("Sandboxes.fork")),
       snapshot: (sandboxId, name) => withApi(saveBoatSnapshot(sandboxId, name)).pipe(Effect.withSpan("Sandboxes.snapshot")),
       deleteSnapshot: (name) =>
         api.request("DELETE", "/saved-snapshots/{name}", { params: { name } }).pipe(

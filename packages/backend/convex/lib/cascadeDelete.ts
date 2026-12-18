@@ -1,10 +1,11 @@
 import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
-import { assistantPieceObjectKeys } from "./assistantPieces";
+import { assistantPieceObjectKeys, partsOwnerOf } from "./assistantPieces";
 import { pilotDrive, deleteDriveData, projectDrive } from "./drive";
 import { dbRead, dbWrite } from "./functions";
 import { deleteR2Objects } from "./r2";
+import { partsSharedWithForks } from "./threadFork";
 
 type OwnedRows = {
   messages: Doc<"messages">[];
@@ -50,10 +51,23 @@ export const deleteProjectData = Effect.fnUntraced(function* (project: Doc<"proj
   yield* deleteRows([...threads, ...environments, ...threadEnvironments, project]);
 });
 
+const unusedPieceKeys = Effect.fnUntraced(function* (deleted: Doc<"messages">) {
+  const keys = assistantPieceObjectKeys(deleted);
+  if (keys.length === 0) return keys;
+  const owner = partsOwnerOf(deleted);
+  if (yield* partsSharedWithForks(owner)) return [];
+  if (!deleted.partsOwner) return keys;
+  const original = yield* dbRead((db) => db
+    .query("messages")
+    .withIndex("by_thread_message_id", (q) => q.eq("threadId", owner.threadId).eq("messageId", owner.messageId))
+    .first());
+  return original ? [] : keys;
+});
+
 const deleteOwnedRows = Effect.fnUntraced(function* (rows: OwnedRows) {
+  yield* deleteRows([...rows.messages, ...rows.recordings, ...rows.gitOperations]);
   yield* deleteR2Objects([
-    ...rows.messages.flatMap((message) => assistantPieceObjectKeys(message)),
+    ...(yield* Effect.forEach(rows.messages, unusedPieceKeys, { concurrency: "unbounded" })).flat(),
     ...rows.recordings.flatMap((recording) => recording.r2Key ? [recording.r2Key] : []),
   ]);
-  yield* deleteRows([...rows.messages, ...rows.recordings, ...rows.gitOperations]);
 });

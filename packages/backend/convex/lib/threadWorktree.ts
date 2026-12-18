@@ -3,6 +3,17 @@ import { type Infer, v } from "convex/values";
 import type { BranchNaming } from "./userPreferences";
 
 export const workspaceModeValidator = v.union(v.literal("checkout"), v.literal("worktree"));
+
+export const threadForkValidator = v.object({
+  threadId: v.string(),
+  messageId: v.string(),
+  repliedAt: v.number(),
+  branch: v.optional(v.string()),
+});
+
+export const awaitsForkedMachine = (thread: { forkedFrom?: Infer<typeof threadForkValidator>; headSha?: string }) =>
+  thread.headSha ? undefined : thread.forkedFrom;
+
 export const worktreeStatusValidator = v.union(
   v.literal("pending"),
   v.literal("provisioning"),
