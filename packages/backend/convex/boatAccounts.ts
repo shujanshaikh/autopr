@@ -224,7 +224,10 @@ export const claimRefreshInternal = internalMutation({
     }
     const lease = account.refreshLease;
     if (lease && lease.id !== leaseId && lease.expiresAt > now) return { status: "busy" as const };
-    yield* dbWrite((db) => db.patch(account._id, { refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS } }));
+    const contested = lease !== undefined && lease.id !== leaseId && !lease.settled;
+    yield* dbWrite((db) => db.patch(account._id, {
+      refreshLease: { id: leaseId, expiresAt: now + BOAT_REFRESH_LEASE_MS, ...(contested ? { contested } : {}) },
+    }));
     return { status: "claimed" as const, refreshToken: tokens.refreshToken };
   })),
 });
@@ -241,12 +244,18 @@ export const saveRefreshedInternal = internalMutation({
 });
 
 export const forgetRevokedInternal = internalMutation({
-  args: { authorId: v.string(), refreshToken: v.string() },
-  returns: v.null(),
-  handler: (ctx, { authorId, refreshToken }) => runMutationHandler(ctx, Effect.gen(function* () {
+  args: { authorId: v.string(), refreshToken: v.string(), leaseId: v.string() },
+  returns: v.boolean(),
+  handler: (ctx, { authorId, refreshToken, leaseId }) => runMutationHandler(ctx, Effect.gen(function* () {
     const account = yield* findWithRefreshToken(authorId, refreshToken);
+    const lease = account?.refreshLease;
+    if (!account || lease?.id !== leaseId) return false;
+    if (lease.contested) {
+      yield* dbWrite((db) => db.patch(account._id, { refreshLease: { ...lease, settled: true } }));
+      return false;
+    }
     const updatedAt = yield* Clock.currentTimeMillis;
-    if (account) yield* dbWrite((db) => db.patch(account._id, { tokens: undefined, refreshLease: undefined, updatedAt }));
-    return null;
+    yield* dbWrite((db) => db.patch(account._id, { tokens: undefined, refreshLease: undefined, updatedAt }));
+    return true;
   })),
 });

@@ -16,17 +16,20 @@ export interface BoatAccessToken {
 }
 
 const disconnected = new BoatOAuthError({ message: "Boat is disconnected. Connect Boat again in Settings.", revoked: true });
+const renewedElsewhere = new BoatOAuthError({ message: "Boat refused a token another request may have just renewed. Try again.", revoked: false });
 
-const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: string, refreshToken: string) {
+const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: string, refreshToken: string, leaseId: string) {
   const tokens = yield* BoatOAuth.use((oauth) => oauth.refresh(refreshToken)).pipe(
     Effect.retry({ times: 1, while: (error) => !error.revoked }),
-    Effect.tapError((error) => error.revoked
-      ? Effect.logWarning("Boat revoked the user's connection").pipe(
-          Effect.andThen(runMutation(internal.boatAccounts.forgetRevokedInternal, { authorId, refreshToken })),
-          Effect.ignore,
+    Effect.catch((error) => error.revoked
+      ? runMutation(internal.boatAccounts.forgetRevokedInternal, { authorId, refreshToken, leaseId }).pipe(
+          Effect.orElseSucceed(() => true),
+          Effect.tap((forgotten) => Effect.logWarning(forgotten
+            ? "Boat revoked the user's connection"
+            : "Boat refused a refresh token another request may have renewed; keeping the connection")),
+          Effect.andThen((forgotten) => Effect.fail(forgotten ? disconnected : renewedElsewhere)),
         )
-      : Effect.logWarning("Could not refresh the user's Boat token", error)),
-    Effect.mapError((error) => error.revoked ? disconnected : error),
+      : Effect.logWarning("Could not refresh the user's Boat token", error).pipe(Effect.andThen(Effect.fail(error)))),
   );
   yield* runMutation(internal.boatAccounts.saveRefreshedInternal, { authorId, refreshToken, tokens });
   return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt } satisfies BoatAccessToken;
@@ -48,7 +51,7 @@ export const freshBoatToken = Effect.fn("BoatAccount.freshToken")(function* (
     case "fresh":
       return Option.some({ accessToken: claim.accessToken, expiresAt: claim.expiresAt });
     case "claimed":
-      return Option.some(yield* refreshClaimed(authorId, claim.refreshToken));
+      return Option.some(yield* refreshClaimed(authorId, claim.refreshToken, leaseId));
     case "busy":
       return yield* new BoatOAuthError({ message: "Timed out waiting for the Boat token to refresh.", revoked: false });
   }

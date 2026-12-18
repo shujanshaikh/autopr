@@ -99,7 +99,12 @@ export default defineSchema({
     })),
     login: v.optional(v.string()),
     email: v.optional(v.string()),
-    refreshLease: v.optional(v.object({ id: v.string(), expiresAt: v.number() })),
+    refreshLease: v.optional(v.object({
+      id: v.string(),
+      expiresAt: v.number(),
+      contested: v.optional(v.boolean()),
+      settled: v.optional(v.boolean()),
+    })),
     updatedAt: v.number(),
   }).index("by_author", ["authorId"]),
 

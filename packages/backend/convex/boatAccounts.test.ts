@@ -84,6 +84,32 @@ describe("Boat token refresh", () => {
     assert.strictEqual((yield* Effect.flip(ask)).message, "Boat is disconnected. Connect Boat again in Settings.");
   }));
 
+  it.effect("keeps the connection when Boat refuses a token an earlier, timed-out refresh may have renewed", () => Effect.gen(function* () {
+    const store = boatStore({ expiresAt: Date.now() - 1 });
+    store.account()!.refreshLease = { id: "earlier-worker", expiresAt: Date.now() - 1 };
+    const oauth = fakeBoatOAuth({ refresh: () => Effect.fail(new BoatOAuthError({ message: "invalid_grant", revoked: true })) });
+    const ask = freshBoatToken("owner").pipe(Effect.provide([store.context, oauth]));
+    const refused = yield* Effect.flip(ask);
+    assert.strictEqual(refused.message, "Boat refused a token another request may have just renewed. Try again.");
+    expect(store.account()?.tokens).toMatchObject({ refreshToken: "boatrt_old" });
+    expect(store.account()?.refreshLease).toMatchObject({ contested: true, settled: true });
+
+    yield* Effect.promise(async () => handlerOf(saveRefreshedInternal)({ db: store.db } as never, {
+      authorId: "owner", refreshToken: "boatrt_old", tokens: rotated,
+    }));
+    expect(store.account()?.tokens).toMatchObject({ refreshToken: "boatrt_new" });
+    assert.isUndefined(store.account()?.refreshLease);
+  }));
+
+  it.effect("disconnects once a refresh that took over a settled lease is refused too", () => Effect.gen(function* () {
+    const store = boatStore({ expiresAt: Date.now() - 1 });
+    store.account()!.refreshLease = { id: "earlier-worker", expiresAt: Date.now() - 1, contested: true, settled: true };
+    const oauth = fakeBoatOAuth({ refresh: () => Effect.fail(new BoatOAuthError({ message: "invalid_grant", revoked: true })) });
+    const refused = yield* Effect.flip(freshBoatToken("owner").pipe(Effect.provide([store.context, oauth])));
+    assert.strictEqual(refused.message, "Boat is disconnected. Connect Boat again in Settings.");
+    assert.isUndefined(store.account()?.tokens);
+  }));
+
   it.effect("sends an owner who disconnects back to the server's Boat key", () => Effect.gen(function* () {
     const store = boatStore({ expiresAt: Date.now() + 3_600_000 });
     const removed = yield* Effect.promise(async () => handlerOf(removeInternal)({ db: store.db } as never, { authorId: "owner" }));
