@@ -240,7 +240,8 @@ const stored = (messageId: string, role: "user" | "assistant", parts: unknown[],
 function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}) {
   const services = runServices((name) => {
     if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
-    if (name === "messages:listThreadFromAgent") return Effect.succeed(overrides[name] ?? { supportsLiveToolContent: true, threadId: "thread-1", title: "Widget", older: false, messages: rows });
+    if (name === "messages:listThreadFromAgent") return Effect.succeed(name in overrides ? overrides[name] : { supportsLiveToolContent: true, threadId: "thread-1", title: "Widget", older: false, messages: rows });
+    if (name === "threads:markTaskTurnStartedFromAgent") return Effect.succeed(name in overrides ? overrides[name] : true);
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
     return name in overrides ? Effect.succeed(overrides[name]) : settled()(name, {});
   });
@@ -462,6 +463,31 @@ describe("streamAgentTurn", () => {
     expect(names.lastIndexOf("messages:patchAssistantFromAgent")).toBe(names.length - 2);
     expect(services.saves().at(-1)?.metadata).toMatchObject({ usage: { inputTokens: 100, cost: { total: expect.closeTo(0.00164, 8) } }, run: { startedAt: 1_000, durationSeconds: expect.any(Number) } });
     expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
+  }));
+
+  it.live("does nothing when a newer prompt took the thread before this worker started", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const services = turnServices(session, earlier, { "threads:markTaskTurnStartedFromAgent": false });
+
+    yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
+
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(services.convexNames()).toEqual(["threads:markTaskTurnStartedFromAgent"]);
+    expect(services.chunks()).toEqual(["start"]);
+  }));
+
+  it.live("fails the turn instead of answering without the conversation when the thread moved on", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const services = turnServices(session, earlier, { "messages:listThreadFromAgent": null });
+
+    const exit = yield* Effect.exit(streamAgentTurn(payload(), "run-1").pipe(Effect.provide(services.layer)));
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(model.doStreamCalls).toHaveLength(0);
   }));
 
   it.live("does nothing on a replacement worker when the turn was stopped before it could take over", () => Effect.gen(function* () {

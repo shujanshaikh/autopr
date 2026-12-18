@@ -274,15 +274,16 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
 const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
   const found = yield* AgentConvex.use((convex) =>
     convex.action(api.messages.listThreadFromAgent, { ...grantArgs(options), limit: HISTORY_MESSAGES, replay: true }));
-  const rows = (found?.messages ?? []).map(toUIMessage);
+  if (!found) return yield* new AgentTurnFailed({ message: "The thread moved on before this turn could load its conversation." });
+  const rows = found.messages.map(toUIMessage);
   const current = rows.findIndex((row) => row.id === options.userMessageId);
   const history = (current >= 0 ? rows.slice(0, current) : rows)
     .filter((row) => row.id !== options.userMessageId && row.id !== options.assistantMessageId);
   const assistant = rows.find((row) => row.id === options.assistantMessageId);
   return {
     history,
-    older: Boolean(found?.older),
-    deferOutputs: found?.supportsLiveToolContent === true,
+    older: found.older,
+    deferOutputs: found.supportsLiveToolContent === true,
     partial: resumableParts(assistant?.parts ?? []),
     metadata: assistant?.metadata,
   };
@@ -493,7 +494,11 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
       return "handed-over" as const;
     }
   } else {
-    yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+    const owned = yield* convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId, sandboxId });
+    if (owned === false) {
+      yield* Effect.logInfo("Another turn took the thread before this worker started").pipe(Effect.annotateLogs({ runId }));
+      return "handed-over" as const;
+    }
   }
   const prepared = yield* prepareTurn(payload, runId, sandboxId);
   const { end, recorder, usage, save } = yield* runTurn(options, prepared, stopAt);
