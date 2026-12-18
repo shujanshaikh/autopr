@@ -333,8 +333,8 @@ export function ThreadMessages({
       return { message, messageKey: count === 0 ? message.id : `${message.id}-${count}` };
     });
   }, [displayedMessages]);
-  const [openedAtMessageId] = useState(() => displayedMessages.at(-1)?.id);
-  const lastSettledIndex = Math.max(0, displayedMessages.findIndex((message) => message.id === openedAtMessageId));
+  const [openedWithIds] = useState(() => new Set(displayedMessages.map((message) => message.id)));
+  const lastSettledIndex = Math.max(0, displayedMessages.findLastIndex((message) => openedWithIds.has(message.id)));
   const userMessageNavigation: Array<{ id: string; preview: string }> = [];
   for (const message of messages) {
     if (message.role === "user") {
@@ -350,7 +350,18 @@ export function ThreadMessages({
 
   return (
   <Conversation autoScroll={!scrollMessagesToTop} className="minimal-scrollbar h-full min-h-0">
-    <ConversationContent firstMessageId={displayedMessages[0]?.id} followEnd={!scrollMessagesToTop} className="px-(--chat-gutter) pb-[var(--composer-dock-height,10.5rem)]">
+    <ConversationContent
+      firstMessageId={displayedMessages[0]?.id}
+      followEnd={!scrollMessagesToTop}
+      className="px-(--chat-gutter) pb-[calc(var(--composer-dock-height,10.5rem)+2rem)]"
+      loadEarlier={earlierMessages?.more ? (
+        <ConversationLoadEarlier
+          loading={earlierMessages.loading}
+          failed={earlierMessages.failed}
+          onLoad={earlierMessages.load}
+        />
+      ) : null}
+    >
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
       : null}
@@ -605,7 +616,7 @@ export function ThreadMessages({
           key={messageKey}
           messageId={message.id}
           className={cn(messageIndex === 0 && displayedMessages === messages && "mt-auto")}
-          scrollAnchor={isUser && scrollMessagesToTop}
+          scrollAnchor={isUser && scrollMessagesToTop && messageIndex > lastSettledIndex}
         >
           <MessageGroup className="gap-0">
             <Message
@@ -709,14 +720,6 @@ export function ThreadMessages({
     ) : null}
   
     {awaitingAgentResponse || displayedMessages !== messages ? <AwaitingAgentIndicator startedAt={activeRunStartedAt} /> : null}
-    <div className="h-8 shrink-0" />
-    {earlierMessages?.more ? (
-      <ConversationLoadEarlier
-        loading={earlierMessages.loading}
-        failed={earlierMessages.failed}
-        onLoad={earlierMessages.load}
-      />
-    ) : null}
     </ConversationContent>
     <ConversationMessageNavigation messages={userMessageNavigation} />
     <ConversationScrollButton className="bottom-[calc(var(--composer-dock-height,10.5rem)+0.5rem)]" />

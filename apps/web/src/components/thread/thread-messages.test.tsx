@@ -159,3 +159,42 @@ describe("ThreadMessages earlier history", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("ThreadMessages sending a prompt", () => {
+  const chat = (messages: UIMessage[], awaitingAgentResponse: boolean) => (
+    <ThreadMessages
+      messages={messages}
+      ready
+      awaitingAgentResponse={awaitingAgentResponse}
+      onSubmitMessage={() => {}}
+      diffEntries={[]}
+      workspaceChangedFiles={[]}
+    />
+  );
+  const sent: UIMessage = { id: "user-2", role: "user", parts: [{ type: "text", text: "Next request" }] };
+  const reply: UIMessage = { id: "assistant-2", role: "assistant", parts: [{ type: "text", text: "On it." }] };
+
+  it("brings the new prompt to the top instead of jumping back to the first message", async () => {
+    preferences.scrollMessagesToTop = true;
+    const { rerender, container } = render(chat(turn, false));
+    const viewport = container.querySelector<HTMLElement>('[data-slot="conversation-viewport"]')!;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this === viewport) return new DOMRect(0, 0, 100, 300);
+      const index = [...viewport.querySelectorAll("[data-message-id]")].indexOf(this);
+      return new DOMRect(0, index * 100 - viewport.scrollTop, 100, index < 0 ? 0 : 100);
+    });
+    vi.spyOn(viewport, "clientHeight", "get").mockReturnValue(300);
+    viewport.scrollTop = 150;
+    const scrolledTo: Array<number | undefined> = [];
+    viewport.scrollTo = ((options: ScrollToOptions) => scrolledTo.push(options.top)) as typeof viewport.scrollTo;
+
+    const settle = () => act(async () => {});
+    rerender(chat([...turn, sent], true));
+    await settle();
+    expect(scrolledTo).toEqual([200 - 64]);
+    rerender(chat([...turn, sent, reply], false));
+    await settle();
+
+    expect(scrolledTo).toEqual([200 - 64]);
+  });
+});

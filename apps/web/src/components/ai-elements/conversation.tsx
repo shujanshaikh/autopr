@@ -10,7 +10,7 @@ import {
   useMessageScrollerVisibility,
 } from "@shadcn/react/message-scroller";
 import { ArrowDownIcon } from "lucide-react";
-import type { ComponentProps, RefObject } from "react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 export type ConversationProps = ComponentProps<typeof MessageScroller.Root> & {
@@ -73,12 +73,14 @@ export type ConversationContentProps = ComponentProps<
 > & {
   firstMessageId?: string;
   followEnd?: boolean;
+  loadEarlier?: ReactNode;
 };
 
 export const ConversationContent = ({
   className,
   firstMessageId,
   followEnd = false,
+  loadEarlier,
   ...props
 }: ConversationContentProps) => {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -88,7 +90,7 @@ export const ConversationContent = ({
     ref={viewportRef}
     data-slot="conversation-viewport"
     className={cn(
-      "h-full w-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain",
+      "relative h-full w-full min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain",
       followEnd && "[&:not([data-scrollable~=end])]:[overflow-anchor:none]",
     )}
   >
@@ -96,6 +98,7 @@ export const ConversationContent = ({
       className={cn("relative flex min-h-full w-full min-w-0 max-w-full flex-col gap-0", className)}
       {...props}
     />
+    {loadEarlier}
     <KeepPlaceOnPrepend
       firstMessageId={firstMessageId}
       viewportRef={viewportRef}
