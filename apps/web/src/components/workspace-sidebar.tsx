@@ -19,6 +19,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
+import { createHoverCardHandle, HoverCardTrigger, type HoverCardHandle } from "@autopr/ui/components/hover-card";
 import {
   Sidebar,
   SidebarContent,
@@ -84,6 +85,7 @@ import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { ModeToggle } from "#/components/mode-toggle";
+import { ThreadHoverCard } from "#/components/thread-hover-card";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
@@ -201,6 +203,7 @@ function PullRequestSignalBadge({ signal }: { signal: PullRequestSignal }) {
 
 type ThreadRowProps = {
   thread: WorkspaceThread;
+  hoverCard: HoverCardHandle<string>;
   project: WorkspaceProject | undefined;
   active: boolean;
   settled: boolean;
@@ -436,7 +439,6 @@ function ThreadOpenButton({
       type="button"
       aria-label={`Open ${unread ? "unread " : ""}thread ${thread.title ?? thread.threadId}`}
       aria-description={sandboxDescription}
-      title={sandboxDescription}
       onClick={onActivate}
       onPointerEnter={onPrefetch}
       onFocus={onPrefetch}
@@ -501,7 +503,7 @@ function ThreadActivityStatus({
   );
 }
 
-type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "active" | "shortcut" | "onActivate" | "onPrefetch"> & {
+type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "hoverCard" | "active" | "shortcut" | "onActivate" | "onPrefetch"> & {
   unread: boolean;
   repoName: string;
   sandboxDescription: string | undefined;
@@ -511,8 +513,25 @@ type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "active" | "shortcut
   onDoubleClick: (event: ReactMouseEvent) => void;
 };
 
+function ThreadRowItem({ thread, hoverCard, children }: Pick<ThreadRowProps, "thread" | "hoverCard"> & { children: ReactNode }) {
+  return (
+    <HoverCardTrigger
+      handle={hoverCard}
+      payload={thread.threadId}
+      delay={300}
+      closeDelay={100}
+      onPointerDown={() => hoverCard.close()}
+      render={<li />}
+      className="group/thread relative list-none"
+    >
+      {children}
+    </HoverCardTrigger>
+  );
+}
+
 function ShelvedThreadRow({
   thread,
+  hoverCard,
   active,
   snoozed,
   shortcut,
@@ -527,10 +546,10 @@ function ShelvedThreadRow({
   onDoubleClick,
 }: ThreadRowLayoutProps & { snoozed: boolean }) {
   return (
-    <li className="group/thread relative list-none">
+    <ThreadRowItem thread={thread} hoverCard={hoverCard}>
       <div
         className={cn(
-          "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+          "relative flex h-9 items-center gap-2 rounded-lg px-2.5 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground group-data-popup-open/thread:bg-sidebar-accent/60 group-data-popup-open/thread:text-sidebar-foreground",
           active && "bg-sidebar-accent text-sidebar-foreground",
         )}
       >
@@ -565,12 +584,13 @@ function ShelvedThreadRow({
           </span>
         </div>
       </div>
-    </li>
+    </ThreadRowItem>
   );
 }
 
 function ActiveThreadRow({
   thread,
+  hoverCard,
   active,
   pinned,
   shortcut,
@@ -586,13 +606,13 @@ function ActiveThreadRow({
 }: ThreadRowLayoutProps & { pinned: boolean }) {
   const { activity, pullRequestSignal } = thread;
   return (
-    <li className="group/thread relative list-none">
+    <ThreadRowItem thread={thread} hoverCard={hoverCard}>
       <div
         className={cn(
           "relative rounded-lg px-2.5 py-2 text-sidebar-foreground/70 transition-colors",
           active
             ? "bg-sidebar-accent text-sidebar-foreground"
-            : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+            : "hover:bg-sidebar-accent/60 hover:text-sidebar-foreground group-data-popup-open/thread:bg-sidebar-accent/60 group-data-popup-open/thread:text-sidebar-foreground",
         )}
       >
         {unread ? (
@@ -627,12 +647,13 @@ function ActiveThreadRow({
           {pullRequestLink}
         </div>
       </div>
-    </li>
+    </ThreadRowItem>
   );
 }
 
 function ThreadRow({
   thread,
+  hoverCard,
   project,
   active,
   settled,
@@ -742,6 +763,7 @@ function ThreadRow({
 
   const layoutProps = {
     thread,
+    hoverCard,
     active,
     shortcut,
     unread,
@@ -1270,6 +1292,7 @@ export function WorkspaceSidebar({
   const [pendingDeleteThread, setPendingDeleteThread] = useState<WorkspaceThread | null>(null);
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [hoverCard] = useState(() => createHoverCardHandle<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
   const snoozePresets = useMemo(
@@ -1595,6 +1618,7 @@ export function WorkspaceSidebar({
     <ThreadRow
       key={thread.threadId}
       thread={thread}
+      hoverCard={hoverCard}
       crew={options.crew}
       moveTargets={(threads ?? []).filter((pilot) =>
         pilot.pilot
@@ -1878,6 +1902,13 @@ export function WorkspaceSidebar({
         </SidebarFooter>
       </Sidebar>
 
+      <ThreadHoverCard
+        handle={hoverCard}
+        disabled={isMobile}
+        threads={threads ?? []}
+        shortcutThreads={visibleThreads}
+        repoNameOf={(projectId) => projectName(projectsById.get(projectId)?.repoFullName ?? "Project")}
+      />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
