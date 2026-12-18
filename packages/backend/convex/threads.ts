@@ -546,7 +546,7 @@ export const claimIdleThreadMachineDeletionInternal = internalMutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* machineThreadRow(args.threadId);
     const now = yield* Clock.currentTimeMillis;
-    if (!thread || thread.sandboxId !== args.sandboxId || activeRun(thread) || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince
+    if (!thread || thread.sandboxId !== args.sandboxId || isThreadBusy(thread, now) || (thread.sandboxLastActiveAt ?? 0) >= args.idleSince
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     yield* dbWrite((db) => db.patch(thread._id, {
       sandboxDeletionClaim: { attemptId: args.attemptId, expiresAt: now + THREAD_MACHINE_DELETION_LEASE_MS },
