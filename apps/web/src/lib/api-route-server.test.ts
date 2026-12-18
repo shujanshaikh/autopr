@@ -98,6 +98,7 @@ describe("API request boundaries", () => {
     );
     expect(first.status).toBe(200);
     expect(first.headers.get("cache-control")).toBe(PRIVATE_REVALIDATE_CACHE_CONTROL);
+    expect(first.headers.get("vary")).toBe("Cookie, Authorization, x-autopr-workos-access-token");
     const etag = first.headers.get("etag");
     expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);
     expect(await first.json()).toEqual(payload);
@@ -107,6 +108,7 @@ describe("API request boundaries", () => {
       cachedJsonResponse(payload),
     );
     expect(exact.status).toBe(304);
+    expect(exact.headers.get("vary")).toBe(first.headers.get("vary"));
     expect(exact.headers.get("etag")).toBe(etag);
     expect(exact.headers.get("cache-control")).toBe(PRIVATE_REVALIDATE_CACHE_CONTROL);
     expect(await exact.text()).toBe("");

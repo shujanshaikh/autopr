@@ -14,6 +14,7 @@ import { ConvexServer } from "#/lib/convex-server";
 import { redactGitDiagnostic } from "#/lib/git-diagnostics";
 import { GithubConnectionError } from "#/lib/github-api";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
+import { WORKOS_ACCESS_TOKEN_HEADER } from "#/lib/workos-access-token";
 import { Unauthorized } from "#/lib/workos-session";
 
 export const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
@@ -46,6 +47,7 @@ export const cachedJsonResponse = Effect.fnUntraced(function* (
   const responseHeaders = {
     "Cache-Control": cacheControl,
     ETag: etag,
+    Vary: `Cookie, Authorization, ${WORKOS_ACCESS_TOKEN_HEADER}`,
   };
   if (matchesIfNoneMatch(headers["if-none-match"], etag)) {
     return new Response(null, { status: 304, headers: responseHeaders });
