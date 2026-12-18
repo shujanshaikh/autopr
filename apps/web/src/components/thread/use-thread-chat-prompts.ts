@@ -15,7 +15,7 @@ import type { PromptInputMessage } from "#/components/ai-elements/prompt-input";
 import type { PromptImageUploadManager } from "#/components/thread/prompt-image-uploads";
 import type { QueuedPrompt } from "#/components/thread/thread-queued-messages";
 import { appendDiffPromptContexts, type DiffPromptContext } from "#/lib/thread-diff";
-import { staleChunkReloadPending } from "#/lib/stale-chunk-reload";
+import { reloadForStaleChunk, staleChunkReloadPending } from "#/lib/stale-chunk-reload";
 import {
   consumeThreadPromptHandoff,
   readThreadPromptHandoff,
@@ -299,7 +299,8 @@ export function useInitialPromptAutoSubmit({
     }
 
     const message = initialPromptMessage(handoff, fallbackPrompt);
-    submitMessage(message).catch(() => {
+    submitMessage(message).catch((error: unknown) => {
+      if (handoff) reloadForStaleChunk(error);
       if (staleChunkReloadPending()) {
         releaseThreadPromptHandoff(threadId, handoff, fallbackPrompt);
         return;

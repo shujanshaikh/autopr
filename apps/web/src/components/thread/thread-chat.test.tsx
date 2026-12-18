@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     stop: vi.fn(),
     clearError: vi.fn(),
   },
+  reloadForStaleChunk: vi.fn(),
   staleChunkReloadPending: false,
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
   mutation: vi.fn(),
@@ -37,7 +38,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("#/components/thread/use-deferred-chat", () => ({ useDeferredChat: () => mocks.chat }));
-vi.mock("#/lib/stale-chunk-reload", () => ({ staleChunkReloadPending: () => mocks.staleChunkReloadPending }));
+vi.mock("#/lib/stale-chunk-reload", () => ({ reloadForStaleChunk: mocks.reloadForStaleChunk, staleChunkReloadPending: () => mocks.staleChunkReloadPending }));
 vi.mock("@workos/authkit-tanstack-react-start/client", () => ({
   useAccessToken: () => ({ getAccessToken: mocks.getAccessToken }),
 }));
@@ -174,6 +175,15 @@ describe("ThreadChat follow-ups while the agent runs", () => {
     expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
   });
 
+  it("holds an ordinary prompt without reloading when the chat chunk is stale", async () => {
+    mocks.reloadForStaleChunk.mockClear();
+    mocks.chat.sendMessage.mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"));
+    render(<ThreadChat {...props} />);
+    await pressEnter();
+    expect(queuedText()).toContain("Follow up");
+    expect(mocks.reloadForStaleChunk).not.toHaveBeenCalled();
+  });
+
   it("keeps a queued message whose send fails and retries it on Send now", async () => {
     mocks.chat.status = "streaming";
     mocks.chat.sendMessage = vi.fn()
@@ -213,6 +223,7 @@ describe("ThreadChat follow-ups while the agent runs", () => {
 
     expect(mocks.chat.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: "Build the thing" });
     expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
+    expect(mocks.reloadForStaleChunk).toHaveBeenCalledWith(expect.any(Error));
     expect(window.sessionStorage.getItem("thread-prompt-handoff:thread-reload:submitted")).toBeNull();
     expect(JSON.parse(window.sessionStorage.getItem("thread-prompt-handoff:thread-reload") ?? "null"))
       .toEqual({ text: "Build the thing", files: [] });
