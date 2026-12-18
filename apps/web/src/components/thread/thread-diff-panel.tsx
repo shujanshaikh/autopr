@@ -5,11 +5,8 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
-import { PullRequestWorkspace } from "#/components/pull-request/pull-request-workspace";
 import { useViewedSet } from "#/lib/use-viewed-set";
-import { SandboxEnvironmentView } from "./sandbox-environment-view";
 import { SandboxStreamTab, type SandboxRuntimeStatus } from "./sandbox-stream-tab";
-import { SandboxTerminalView } from "./sandbox-terminal-view";
 import { SideThreadView } from "./side-thread-view";
 import { SubagentView } from "./subagent-view";
 import { ThreadDiffEmptyState, ThreadDiffErrorState, ThreadDiffLoadingList, ThreadPanelOverview } from "./thread-diff-panel-states";
@@ -36,6 +33,15 @@ import type { ThreadDiffEntry, ThreadDiffScope } from "@autopr/shared/thread-dif
 
 const loadCodeView = () => import("./thread-diff-code-view");
 const ThreadDiffCodeView = lazy(() => loadCodeView().then((module) => ({ default: module.ThreadDiffCodeView })));
+const PullRequestWorkspace = lazy(() =>
+  import("#/components/pull-request/pull-request-workspace").then((module) => ({ default: module.PullRequestWorkspace })),
+);
+const SandboxEnvironmentView = lazy(() =>
+  import("./sandbox-environment-view").then((module) => ({ default: module.SandboxEnvironmentView })),
+);
+const SandboxTerminalView = lazy(() =>
+  import("./sandbox-terminal-view").then((module) => ({ default: module.SandboxTerminalView })),
+);
 
 export type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel-tabs";
 
@@ -146,7 +152,7 @@ function usePanelTabs(
   const [visibleTabs, setVisibleTabs] = useState<ThreadDiffPanelVisibleTab[]>(() => [OVERVIEW_TAB, DIFF_TAB]);
   const [activeTabId, setActiveTabId] = useState(DIFF_TAB.id);
   const [handledDeepLink, setHandledDeepLink] = useState(deepLink);
-  const [handledPullRequestLink, setHandledPullRequestLink] = useState(pullRequestLink);
+  const [handledPullRequestLink, setHandledPullRequestLink] = useState<ThreadPullRequestLink>();
   const [handledSideThreadLink, setHandledSideThreadLink] = useState<ThreadSideThreadLink>();
   const [handledSubagentLink, setHandledSubagentLink] = useState<ThreadSubagentLink>();
   const [linkedPullRequest, setLinkedPullRequest] = useState(pullRequestLink);
@@ -255,6 +261,10 @@ type ThreadDiffTabBodyProps = {
   onAddPromptContext?: (context: DiffPromptContext) => void;
 };
 
+function PanelLoading({ children }: { children: string }) {
+  return <div role="status" className="grid flex-1 place-items-center text-xs text-muted-foreground">{children}</div>;
+}
+
 function ThreadDiffTabBody({ listState, diff, diffScope, entries, threadId, viewedEntryIds, deepLink, onViewedChange, onAddPromptContext }: ThreadDiffTabBodyProps) {
   const diffTurns = diff.diff?.turns ?? [];
   if (listState.showError) return <ThreadDiffErrorState message={diff.error?.message} onRetry={diff.refresh} />;
@@ -322,10 +332,6 @@ export function ThreadDiffPanel({
   const createSideThread = useMutation(api.threads.createSideThread);
   const subagents = useThreadSubagents(threadId, open);
 
-  useEffect(() => {
-    if (open) loadCodeView().catch(() => undefined);
-  }, [open]);
-
   const setEntryViewed = useCallback((entryId: string, viewed: boolean) => {
     setViewedEntryIds((current) => {
       const next = new Set(current);
@@ -369,6 +375,10 @@ export function ThreadDiffPanel({
   const totals = useMemo(() => diffTotals(entries), [entries]);
   const allEntriesViewed = entries.length > 0 && entries.every((entry) => viewedEntryIds.has(entry.id));
   const renderedActiveTab = mobileDiffOnly ? "diff" : activeTab;
+
+  useEffect(() => {
+    if (open && renderedActiveTab === "diff") loadCodeView().catch(() => undefined);
+  }, [open, renderedActiveTab]);
 
   const startResize = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -618,12 +628,14 @@ export function ThreadDiffPanel({
 
           return (
             <div key={terminalTab.id} className={cn("min-h-0 flex-1 overflow-hidden bg-background", isActiveTerminal ? "flex" : "hidden")}>
-              <SandboxTerminalView
-                projectId={projectId}
-                threadId={threadId}
-                active={open && isActiveTerminal}
-                agentRunning={agentRunning}
-              />
+              <Suspense fallback={<PanelLoading>Opening secure terminal…</PanelLoading>}>
+                <SandboxTerminalView
+                  projectId={projectId}
+                  threadId={threadId}
+                  active={open && isActiveTerminal}
+                  agentRunning={agentRunning}
+                />
+              </Suspense>
             </div>
           );
         })}
@@ -656,18 +668,24 @@ export function ThreadDiffPanel({
           </div>
         ))}
 
-        {renderedActiveTab === "environment" ? <SandboxEnvironmentView projectId={projectId} threadId={threadId} /> : null}
+        {renderedActiveTab === "environment" ? (
+          <Suspense fallback={<PanelLoading>Loading environment…</PanelLoading>}>
+            <SandboxEnvironmentView projectId={projectId} threadId={threadId} />
+          </Suspense>
+        ) : null}
 
         {renderedActiveTab === "pull-request" ? (
-          <PullRequestWorkspace
-            key={linkedPullRequest?.requestId ?? "pull-requests"}
-            initialPullRequestNumber={linkedPullRequest?.number}
-            projectId={projectId}
-            currentPullRequestNumber={pullRequestNumber}
-            onFixChecks={onFixPullRequestChecks}
-            fixChecksDisabled={fixPullRequestChecksDisabled}
-            variant="panel"
-          />
+          <Suspense fallback={<PanelLoading>Loading pull requests…</PanelLoading>}>
+            <PullRequestWorkspace
+              key={linkedPullRequest?.requestId ?? "pull-requests"}
+              initialPullRequestNumber={linkedPullRequest?.number}
+              projectId={projectId}
+              currentPullRequestNumber={pullRequestNumber}
+              onFixChecks={onFixPullRequestChecks}
+              fixChecksDisabled={fixPullRequestChecksDisabled}
+              variant="panel"
+            />
+          </Suspense>
         ) : renderedActiveTab === "diff" ? (
           <ThreadDiffTabBody
             listState={listState}
