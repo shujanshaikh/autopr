@@ -12,10 +12,12 @@ export type GithubAccountStatus =
 
 export const GITHUB_ACCOUNT_QUERY_KEY = ["github", "account"];
 
-export function useGithubAccount() {
+export function useGithubAccount(enabled = true) {
   return useQuery({
     queryKey: GITHUB_ACCOUNT_QUERY_KEY,
+    enabled,
     retry: false,
+    staleTime: 60_000,
     queryFn: () => fetchJson<GithubAccountStatus>("/api/github/account"),
   });
 }
@@ -45,6 +47,9 @@ export function SettingsGithub() {
     setError(undefined);
     try {
       await fetchJson("/api/github/account", { method: "DELETE" });
+      queryClient.removeQueries({ queryKey: ["github", "repositories"] });
+      queryClient.removeQueries({ queryKey: ["github", "branches"] });
+      queryClient.removeQueries({ queryKey: ["github", "installation"] });
       await queryClient.invalidateQueries({ queryKey: GITHUB_ACCOUNT_QUERY_KEY });
     } catch (disconnectError) {
       setError(disconnectError instanceof Error ? disconnectError.message : "Could not disconnect GitHub.");

@@ -471,11 +471,47 @@ const PULL_REQUEST_LIST_QUERY = `query($owner: String!, $repo: String!, $cursor:
   }
 }`;
 
+const RepositoryListBody = Schema.Struct({
+  data: Schema.NullOr(Schema.Struct({
+    viewer: Schema.NullOr(Schema.Struct({
+      repositories: Schema.Struct({
+        nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Struct({
+          databaseId: Schema.NullOr(Schema.Number),
+          name: Schema.String,
+          isPrivate: Schema.Boolean,
+          owner: Schema.Struct({ login: Schema.String }),
+          defaultBranchRef: Schema.NullOr(Schema.Struct({ name: Schema.String })),
+        })))),
+        pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
+      }),
+    })),
+  })),
+  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
+});
+
 const GITHUB_API = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const MAX_ITEMS = 500;
 const LISTING_PAGE_SIZE = 100;
+const MAX_LISTING_PAGES = MAX_ITEMS / LISTING_PAGE_SIZE;
 const MAX_PULL_REQUEST_DATA_PAGES = 5;
+
+const REPOSITORY_LIST_QUERY = `query($cursor: String) {
+  viewer {
+    repositories(
+      first: ${LISTING_PAGE_SIZE}
+      after: $cursor
+      affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      orderBy: { field: UPDATED_AT, direction: DESC }
+    ) {
+      nodes {
+        databaseId name isPrivate owner { login } defaultBranchRef { name }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 
 function parseLink(linkHeader: string | undefined, rel: "next" | "last"): string | undefined {
   for (const link of linkHeader?.split(",") ?? []) {
@@ -592,6 +628,7 @@ type Token = Redacted.Redacted<string>;
 export class GithubApi extends Context.Service<GithubApi, {
   repositories(token: Token): Effect.Effect<GithubRepositoryChoice[], GithubApiError | GithubRequestError>;
   repository(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthRepository, GithubApiError | GithubRequestError>;
+  branch(token: Token, owner: string, repo: string, name: string): Effect.Effect<GithubOAuthBranch | undefined, GithubApiError | GithubRequestError>;
   branches(token: Token, owner: string, repo: string): Effect.Effect<GithubOAuthBranch[], GithubApiError | GithubRequestError>;
   branchNamesStartingWith(token: Token, owner: string, repo: string, prefix: string): Effect.Effect<string[], GithubApiError | GithubRequestError>;
   resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
@@ -705,23 +742,66 @@ export class GithubApi extends Context.Service<GithubApi, {
     });
 
     const repositories = Effect.fn("GithubApi.repositories")(function* (token: Token) {
-      const repos = yield* listing(
-        token,
-        `${GITHUB_API}/user/repos?per_page=${LISTING_PAGE_SIZE}&sort=updated&affiliation=owner,collaborator,organization_member`,
-        RepositoryBody,
-      );
-      return repos.map((repo): GithubRepositoryChoice => ({
-        id: repo.id,
-        name: repo.name,
-        fullName: repo.full_name.toLowerCase(),
-        owner: repo.owner.login,
-        private: repo.private,
-        defaultBranch: repo.default_branch,
-      }));
+      const repos: GithubRepositoryChoice[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < MAX_LISTING_PAGES; page++) {
+        const response: { data: typeof RepositoryListBody.Type } = yield* json(
+          token,
+          HttpClientRequest.post(`${GITHUB_API}/graphql`).pipe(HttpClientRequest.bodyJsonUnsafe({
+            query: REPOSITORY_LIST_QUERY,
+            variables: { cursor },
+          })),
+          RepositoryListBody,
+        );
+        const viewer = response.data.data?.viewer;
+        if (!viewer || response.data.errors?.length || !viewer.repositories.nodes) {
+          return yield* new GithubApiError({
+            status: response.data.data && !viewer ? 404 : 502,
+            message: response.data.errors?.[0]?.message ?? "GitHub request failed.",
+          });
+        }
+        for (const repo of viewer.repositories.nodes) {
+          if (!repo || repo.databaseId === null) continue;
+          repos.push({
+            id: repo.databaseId,
+            name: repo.name,
+            fullName: `${repo.owner.login}/${repo.name}`.toLowerCase(),
+            owner: repo.owner.login,
+            private: repo.isPrivate,
+            defaultBranch: repo.defaultBranchRef?.name ?? "",
+          });
+        }
+        const { hasNextPage, endCursor } = viewer.repositories.pageInfo;
+        if (!hasNextPage) return repos;
+        if (!endCursor || endCursor === cursor) {
+          return yield* new GithubRequestError({ message: "GitHub returned an incomplete repository list. Try again." });
+        }
+        cursor = endCursor;
+      }
+      return yield* tooManyItems();
     });
 
     const repository = Effect.fn("GithubApi.repository")(function* (token: Token, owner: string, repo: string) {
       return normalizeRepository(yield* get(token, repoPath(owner, repo), RepositoryBody));
+    });
+
+    const branch = Effect.fn("GithubApi.branch")(function* (
+      token: Token,
+      owner: string,
+      repo: string,
+      name: string,
+    ) {
+      const found = yield* get(
+        token,
+        `${repoPath(owner, repo)}/branches/${encodeURIComponent(name)}`,
+        BranchBody,
+      ).pipe(
+        Effect.catchIf(
+          (error) => error._tag === "GithubApiError" && error.status === 404,
+          () => Effect.succeed(undefined),
+        ),
+      );
+      return found ? { name: found.name, sha: found.commit.sha, protected: found.protected } : undefined;
     });
 
     const branches = Effect.fn("GithubApi.branches")(function* (token: Token, owner: string, repo: string) {
@@ -1249,6 +1329,7 @@ export class GithubApi extends Context.Service<GithubApi, {
     return GithubApi.of({
       repositories,
       repository,
+      branch,
       branches,
       branchNamesStartingWith,
       resolvePullRequest,

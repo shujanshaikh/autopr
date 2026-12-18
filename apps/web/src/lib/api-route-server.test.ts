@@ -17,7 +17,7 @@ import { Effect } from "effect";
 import { Route as MobileAuthRoute } from "#/routes/api/mobile/auth";
 import { Route as HarnessStatusRoute } from "#/routes/api/harness/status";
 import { Route as ThreadRoute } from "#/routes/api/project/$projectId/thread/$threadId";
-import { loadThread, runRoute } from "./api-route-server";
+import { cachedJsonResponse, loadThread, PRIVATE_REVALIDATE_CACHE_CONTROL, runRoute } from "./api-route-server";
 
 beforeAll(() => vi.stubEnv("VITE_CONVEX_URL", "https://autopr-test.convex.cloud"));
 afterAll(() => vi.unstubAllEnvs());
@@ -88,5 +88,49 @@ describe("API request boundaries", () => {
       body: JSON.stringify({ action: "start", redirectUri: "autopr://other/callback" }),
     });
     expect(await handlers.POST?.({ request } as never)).toMatchObject({ status: 400 });
+  });
+
+  it("returns a weak ETag and answers 304 when If-None-Match matches", async () => {
+    const payload = { repositories: [{ id: 1, name: "widget" }] };
+    const first = await runRoute(
+      new Request("https://autopr.test/api/github/repositories"),
+      cachedJsonResponse(payload),
+    );
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("private, no-cache");
+    expect(first.headers.get("vary")).toBe("Cookie, Authorization, x-autopr-workos-access-token");
+    const etag = first.headers.get("etag");
+    expect(etag).toMatch(/^W\/"[A-Za-z0-9_-]+"$/);
+    expect(await first.json()).toEqual(payload);
+
+    const exact = await runRoute(
+      new Request("https://autopr.test/api/github/repositories", { headers: { "if-none-match": etag! } }),
+      cachedJsonResponse(payload),
+    );
+    expect(exact.status).toBe(304);
+    expect(exact.headers.get("vary")).toBe(first.headers.get("vary"));
+    expect(exact.headers.get("etag")).toBe(etag);
+    expect(exact.headers.get("cache-control")).toBe(PRIVATE_REVALIDATE_CACHE_CONTROL);
+    expect(await exact.text()).toBe("");
+
+    const strongTag = etag!.slice(2);
+    const listMatch = await runRoute(
+      new Request("https://autopr.test/api/github/repositories", { headers: { "if-none-match": `W/"other", ${strongTag}` } }),
+      cachedJsonResponse(payload),
+    );
+    expect(listMatch.status).toBe(304);
+
+    const wildcard = await runRoute(
+      new Request("https://autopr.test/api/github/repositories", { headers: { "if-none-match": "*" } }),
+      cachedJsonResponse(payload),
+    );
+    expect(wildcard.status).toBe(304);
+
+    const changed = await runRoute(
+      new Request("https://autopr.test/api/github/repositories", { headers: { "if-none-match": etag! } }),
+      cachedJsonResponse({ repositories: [{ id: 2, name: "other" }] }),
+    );
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get("etag")).not.toBe(etag);
   });
 });

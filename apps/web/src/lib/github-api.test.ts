@@ -392,3 +392,168 @@ describe("repository and branch listings", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("repositories via GraphQL", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const graphqlPage = (
+    nodes: Array<{
+      databaseId: number | null;
+      name: string;
+      isPrivate: boolean;
+      owner: { login: string };
+      defaultBranchRef: { name: string } | null;
+    } | null>,
+    endCursor: string | null,
+  ) =>
+    response({
+      data: {
+        viewer: {
+          repositories: {
+            nodes,
+            pageInfo: { hasNextPage: endCursor !== null, endCursor },
+          },
+        },
+      },
+    });
+
+  it("maps GraphQL viewer repositories across cursor pages with exact affiliations and ordering", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(graphqlPage([
+        {
+          databaseId: 101,
+          name: "Widget",
+          isPrivate: true,
+          owner: { login: "Acme" },
+          defaultBranchRef: { name: "main" },
+        },
+        null,
+        {
+          databaseId: null,
+          name: "Skipped",
+          isPrivate: false,
+          owner: { login: "Acme" },
+          defaultBranchRef: { name: "main" },
+        },
+      ], "cursor-1"))
+      .mockResolvedValueOnce(graphqlPage([
+        {
+          databaseId: 202,
+          name: "empty-repo",
+          isPrivate: false,
+          owner: { login: "octocat" },
+          defaultBranchRef: null,
+        },
+      ], null));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const repositories = await github((api, token) => api.repositories(token));
+
+    expect(repositories).toEqual([
+      {
+        id: 101,
+        name: "Widget",
+        fullName: "acme/widget",
+        owner: "Acme",
+        private: true,
+        defaultBranch: "main",
+      },
+      {
+        id: 202,
+        name: "empty-repo",
+        fullName: "octocat/empty-repo",
+        owner: "octocat",
+        private: false,
+        defaultBranch: "",
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.github.com/graphql");
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { query: string; variables: { cursor: string | null } };
+    expect(firstBody.variables).toEqual({ cursor: null });
+    expect(firstBody.query).toContain("affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]");
+    expect(firstBody.query).toContain("ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]");
+    expect(firstBody.query).toContain("orderBy: { field: UPDATED_AT, direction: DESC }");
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as { variables: { cursor: string | null } };
+    expect(secondBody.variables).toEqual({ cursor: "cursor-1" });
+  });
+
+  it("reports the repository limit instead of returning an incomplete fifth page", async () => {
+    let page = 0;
+    const fetchMock = vi.fn(async () => {
+      page += 1;
+      return graphqlPage([
+        {
+          databaseId: page,
+          name: `repo-${page}`,
+          isPrivate: false,
+          owner: { login: "acme" },
+          defaultBranchRef: { name: "main" },
+        },
+      ], `cursor-${page}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(github((api, token) => api.repositories(token))).rejects.toMatchObject({
+      _tag: "GithubRequestError",
+      message: expect.stringContaining("500"),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("rejects a partial repository list with a stalled cursor", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => graphqlPage([], "same-cursor")));
+    await expect(github((api, token) => api.repositories(token))).rejects.toMatchObject({
+      _tag: "GithubRequestError",
+      message: expect.stringContaining("incomplete"),
+    });
+  });
+
+  it("fails with GithubApiError when GraphQL returns errors without viewer data", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      data: null,
+      errors: [{ message: "API rate limit exceeded" }],
+    })));
+
+    await expect(github((api, token) => api.repositories(token))).rejects.toMatchObject({
+      _tag: "GithubApiError",
+      status: 502,
+      message: "API rate limit exceeded",
+    });
+  });
+});
+
+describe("single branch lookup", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("encodes slash and special characters in branch names", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => response({
+      name: "feat/foo/bar#1",
+      commit: { sha: "d".repeat(40) },
+      protected: true,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const branch = await github((api, token) => api.branch(token, "acme", "widget", "feat/foo/bar#1"));
+
+    expect(branch).toEqual({ name: "feat/foo/bar#1", sha: "d".repeat(40), protected: true });
+    const firstArg = fetchMock.mock.calls[0]?.[0];
+    const requestedUrl = typeof firstArg === "string" ? firstArg : firstArg instanceof URL ? firstArg.href : firstArg?.url;
+    expect(requestedUrl).toBe("https://api.github.com/repos/acme/widget/branches/feat%2Ffoo%2Fbar%231");
+  });
+
+  it("returns undefined on 404 without throwing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ message: "Branch not found" }, 404)));
+
+    await expect(github((api, token) => api.branch(token, "acme", "widget", "feat/deleted"))).resolves.toBeUndefined();
+  });
+
+  it("propagates non-404 GitHub API errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ message: "Forbidden" }, 403)));
+
+    await expect(github((api, token) => api.branch(token, "acme", "widget", "main"))).rejects.toMatchObject({
+      _tag: "GithubApiError",
+      status: 403,
+    });
+  });
+});
