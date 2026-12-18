@@ -1,3 +1,4 @@
+import { api } from "@autopr/backend/convex/_generated/api";
 import { isAutopilotWakeMetadata } from "@autopr/backend/convex/lib/autopilot";
 import {
   contextTokensFromUsage,
@@ -8,6 +9,15 @@ import {
   getAssistantRunUsage,
   readAssistantRunMetadata,
 } from "@autopr/shared/assistant-message-metadata";
+import {
+  DeferredToolContentPendingError,
+  deferredToolRetry,
+  deferredToolRetryDelay,
+  loadToolContentArgs,
+  type DeferredToolContent,
+} from "@autopr/shared/deferred-tool-content";
+import { useQuery } from "@tanstack/react-query";
+import { useConvex } from "convex/react";
 import * as Clipboard from "expo-clipboard";
 import {
   ChevronDown,
@@ -16,7 +26,7 @@ import {
   ExternalLink,
   FileText,
 } from "lucide-react-native";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
@@ -366,10 +376,60 @@ function ToolRowText({ part }: { part: ToolPartView }) {
   );
 }
 
-function ToolRow({ part }: { part: ToolPartView }) {
+function DeferredToolOutput({
+  deferred,
+  live,
+}: {
+  deferred: DeferredToolContent;
+  live: boolean;
+}) {
+  const theme = useAppTheme();
+  const convex = useConvex();
+  const { threadId, messageId, piece, toolCallId } = deferred;
+  const query = useQuery({
+    queryKey: ["tool-content", threadId, messageId, toolCallId],
+    queryFn: async () => {
+      const content = await convex.action(api.messages.loadToolContent, loadToolContentArgs(deferred));
+      if (content === null) {
+        if (piece === undefined) throw new DeferredToolContentPendingError();
+        throw new Error("This output is no longer available.");
+      }
+      return content;
+    },
+    staleTime: Infinity,
+    retry: (failureCount, error) => deferredToolRetry(failureCount, error, live),
+    retryDelay: deferredToolRetryDelay,
+  });
+
+  const { error, refetch } = query;
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const finished = wasLive.current && !live;
+    wasLive.current = live;
+    if (finished && error instanceof DeferredToolContentPendingError) {
+      void refetch();
+    }
+  }, [error, live, refetch]);
+
+  if (query.data !== undefined) {
+    return <RichMessageText compact value={`### Output\n\n${query.data.slice(0, 12_000)}`} />;
+  }
+  if (error) {
+    return (
+      <Pressable accessibilityRole="button" onPress={() => void refetch()}>
+        <Text style={[styles.detailBody, { color: theme.muted }]}>
+          {live && error instanceof DeferredToolContentPendingError ? error.message : "Could not load this output."} Tap to try again.
+        </Text>
+      </Pressable>
+    );
+  }
+  return <Shimmer style={[styles.detailBody, { color: theme.muted }]}>Loading output</Shimmer>;
+}
+
+function ToolRow({ part, live }: { part: ToolPartView; live: boolean }) {
   const theme = useAppTheme();
   const [open, setOpen] = useState(false);
-  const canExpand = Boolean(part.details);
+  const canExpand = Boolean(part.details || part.deferredContent);
 
   return (
     <View style={styles.workItem}>
@@ -383,9 +443,10 @@ function ToolRow({ part }: { part: ToolPartView }) {
         {canExpand ? <Disclosure open={open} /> : <View style={styles.workChevronSpace} />}
         <ToolRowText part={part} />
       </Pressable>
-      {part.details && open ? (
+      {canExpand && open ? (
         <View style={[styles.toolDetails, { backgroundColor: theme.code, borderColor: theme.codeLine }]}>
-          <RichMessageText compact value={part.details} />
+          {part.details ? <RichMessageText compact value={part.details} /> : null}
+          {part.deferredContent ? <DeferredToolOutput deferred={part.deferredContent} live={live} /> : null}
         </View>
       ) : null}
     </View>
@@ -495,7 +556,7 @@ function WorkLogItems({ activities, live }: { activities: Activity[]; live: bool
         if (activity.kind === "explore") {
           return <ExploreRow key={key} parts={activity.parts} />;
         }
-        return <ToolRow key={key} part={activity.part} />;
+        return <ToolRow key={key} live={live} part={activity.part} />;
       })}
     </View>
   );
@@ -777,7 +838,7 @@ const styles = StyleSheet.create({
   exploreItem: { minHeight: 19, flexDirection: "row", alignItems: "center", gap: 6 },
   exploreName: { flexShrink: 0, fontFamily: "DMSans_500Medium", fontSize: 10 },
   exploreSummary: { flexShrink: 1, fontFamily: "DMSans_400Regular", fontSize: 9 },
-  toolDetails: { borderWidth: 1, borderRadius: 8, padding: 9, marginTop: 5, marginLeft: 19 },
+  toolDetails: { borderWidth: 1, borderRadius: 8, padding: 9, marginTop: 5, marginLeft: 19, gap: 8 },
   fileCard: { minHeight: 48, borderRadius: 9, borderWidth: 1, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 9 },
   fileName: { flex: 1, fontFamily: "DMSans_500Medium", fontSize: 11 },
 });

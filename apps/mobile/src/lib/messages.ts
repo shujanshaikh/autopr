@@ -1,4 +1,5 @@
 import { Predicate } from "effect";
+import { deferredToolContent, type DeferredToolContent } from "@autopr/shared/deferred-tool-content";
 import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
 import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import type { UIMessage } from "ai";
@@ -19,6 +20,7 @@ export type MessagePartView =
       streaming: boolean;
       explore: boolean;
       details?: string;
+      deferredContent?: DeferredToolContent;
       failed: boolean;
     };
 
@@ -54,7 +56,7 @@ function readableToolDetails(input: unknown, output: unknown, errorText: unknown
   if (input !== undefined) {
     sections.push(`### Input\n\n\`\`\`json\n${stringify(input)}\n\`\`\``);
   }
-  if (output !== undefined) {
+  if (output !== undefined && !deferredToolContent(output)) {
     const outputContent = contentFromOutput(output);
     sections.push(outputContent
       ? `### Output\n\n${outputContent}`
@@ -102,6 +104,7 @@ export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
         streaming,
         failed,
       });
+      const deferredContent = deferredToolContent(value.output);
       return [{
         kind: "tool",
         name: header.slug,
@@ -112,6 +115,7 @@ export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
         streaming,
         explore: header.explore,
         details: readableToolDetails(value.input, value.output, errorText),
+        ...(deferredContent ? { deferredContent } : {}),
         failed,
       }];
     }

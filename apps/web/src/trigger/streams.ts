@@ -1,3 +1,4 @@
+import { deferMachineToolOutput, type DeferredToolSource } from "@autopr/shared/deferred-tool-content";
 import { streams } from "@trigger.dev/sdk";
 import type { UIMessageChunk } from "ai";
 import { Context, Effect, Layer, Schema } from "effect";
@@ -5,6 +6,40 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { AGENT_STREAM_ID } from "#/lib/trigger-agent-contract";
 
 export const agentUIStream = streams.define<UIMessageChunk>({ id: AGENT_STREAM_ID });
+
+export function createToolOutputDeferrer(source: DeferredToolSource): (chunk: UIMessageChunk) => UIMessageChunk {
+  const toolNames = new Map<string, string>();
+  return (chunk) => {
+    switch (chunk.type) {
+      case "tool-input-start":
+      case "tool-input-available":
+        toolNames.set(chunk.toolCallId, chunk.toolName);
+        return chunk;
+      case "tool-input-error":
+      case "tool-output-error":
+        toolNames.delete(chunk.toolCallId);
+        return chunk;
+      case "tool-output-available": {
+        const toolName = toolNames.get(chunk.toolCallId);
+        if (!chunk.preliminary) toolNames.delete(chunk.toolCallId);
+        if (!toolName || chunk.preliminary) return chunk;
+        const output = deferMachineToolOutput(toolName, chunk.toolCallId, chunk.output, source);
+        return output === chunk.output ? chunk : { ...chunk, output };
+      }
+      default:
+        return chunk;
+    }
+  };
+}
+
+export function deferToolOutputs(source: DeferredToolSource): TransformStream<UIMessageChunk, UIMessageChunk> {
+  const defer = createToolOutputDeferrer(source);
+  return new TransformStream<UIMessageChunk, UIMessageChunk>({
+    transform(chunk, controller) {
+      controller.enqueue(defer(chunk));
+    },
+  });
+}
 
 type Delta = Extract<UIMessageChunk, { type: "text-delta" | "reasoning-delta" | "tool-input-delta" }>;
 

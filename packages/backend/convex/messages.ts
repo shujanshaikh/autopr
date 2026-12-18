@@ -415,7 +415,7 @@ type AgentHistory = { threadId: string; title: string; older: boolean; messages:
 
 export const listThreadFromAgent = action({
   args: { ...agentHistoryArgs, persistenceToken: v.string(), replay: v.optional(v.boolean()) },
-  handler: (ctx, { persistenceToken, replay, ...args }): Promise<AgentHistory | null> =>
+  handler: (ctx, { persistenceToken, replay, ...args }): Promise<(AgentHistory & { supportsLiveToolContent: true }) | null> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const tokenHash = yield* hashAgentPersistenceToken(persistenceToken);
       const found: (Omit<AgentHistory, "messages"> & { authorId: string; messages: MessageDoc[] }) | null = yield* runQuery(
@@ -442,6 +442,7 @@ export const listThreadFromAgent = action({
         threadId: found.threadId,
         title: found.title,
         older: found.older,
+        supportsLiveToolContent: true as const,
         messages: newestFirst.reverse().map(({ message, parts }): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts, urls) })),
       };
     })),
@@ -512,11 +513,41 @@ export const hydrateAssistantParts = action({
     })),
 });
 
+const findToolContentInPieces = Effect.fnUntraced(function* (message: MessageDoc, toolCallId: string) {
+  const pieces = assistantPieces(message);
+  for (let index = pieces.length - 1; index >= 0; index -= 1) {
+    const parts = yield* readAssistantPiece(message, pieces[index]!).pipe(
+      Effect.catchTag("AssistantPartsBlobError", (error) =>
+        error.problem === "not_found" ? Effect.succeed(undefined) : Effect.fail(error)),
+    );
+    if (!parts) continue;
+    const found = machineToolContent(parts, toolCallId);
+    if (found !== undefined) return found;
+  }
+  return null;
+});
+
+export const readMessageToolContent = Effect.fnUntraced(function* (
+  message: MessageDoc,
+  toolCallId: string,
+  piece?: string,
+) {
+  if (piece !== undefined && assistantPieces(message).includes(piece)) {
+    const parts = yield* readAssistantPiece(message, piece);
+    return machineToolContent(parts, toolCallId) ?? null;
+  }
+
+  const inline = machineToolContent(message.parts as UIMessage["parts"], toolCallId);
+  if (inline !== undefined) return inline;
+
+  return yield* findToolContentInPieces(message, toolCallId);
+});
+
 export const loadToolContent = action({
   args: {
     threadId: v.string(),
     messageId: v.string(),
-    piece: v.string(),
+    piece: v.optional(v.string()),
     toolCallId: v.string(),
   },
   handler: (ctx, args): Promise<string | null> =>
@@ -529,10 +560,9 @@ export const loadToolContent = action({
         { authorId: identity.subject, threadId: args.threadId, messageIds: [args.messageId] },
       );
       const message = messages?.[0];
-      if (!message || !assistantPieces(message).includes(args.piece)) return null;
+      if (!message) return null;
 
-      const parts = yield* readAssistantPiece(message, args.piece);
-      return machineToolContent(parts, args.toolCallId) ?? null;
+      return yield* readMessageToolContent(message, args.toolCallId, args.piece);
     })),
 });
 

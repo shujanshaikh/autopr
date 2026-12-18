@@ -8,11 +8,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useConvex } from "convex/react";
 import { Bot, File, MessageSquare, Pencil, Plus, Terminal, Users, Wrench, X, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { Fragment, isValidElement, useState } from "react";
+import { Fragment, isValidElement, useEffect, useRef, useState } from "react";
 import type { BundledLanguage } from "shiki";
 
 import { api } from "@autopr/backend/convex/_generated/api";
-import { deferredToolContent, type DeferredToolContent } from "@autopr/shared/deferred-tool-content";
+import {
+  deferredToolContent,
+  DeferredToolContentPendingError,
+  deferredToolRetry,
+  deferredToolRetryDelay,
+  loadToolContentArgs,
+  type DeferredToolContent,
+} from "@autopr/shared/deferred-tool-content";
 import { fileToolInput, type FileToolInput } from "@autopr/shared/machine-tool-parts";
 import {
   commandFromInput,
@@ -167,30 +174,46 @@ function DeferredContentDetailsBody({
   slug,
   details,
   deferred,
+  live = false,
 }: {
   slug: string;
   details: Record<string, unknown>;
   deferred: DeferredToolContent;
+  live?: boolean;
 }) {
   const convex = useConvex();
   const { threadId, messageId, piece, toolCallId } = deferred;
   const query = useQuery({
-    queryKey: ["tool-content", threadId, messageId, piece, toolCallId],
+    queryKey: ["tool-content", threadId, messageId, toolCallId],
     queryFn: async () => {
-      const content = await convex.action(api.messages.loadToolContent, { threadId, messageId, piece, toolCallId });
-      if (content === null) throw new Error("This output is no longer available.");
+      const content = await convex.action(api.messages.loadToolContent, loadToolContentArgs(deferred));
+      if (content === null) {
+        if (piece === undefined) throw new DeferredToolContentPendingError();
+        throw new Error("This output is no longer available.");
+      }
       return content;
     },
     staleTime: Infinity,
-    retry: 1,
+    retry: (failureCount, error) => deferredToolRetry(failureCount, error, live),
+    retryDelay: deferredToolRetryDelay,
   });
 
+  const { error, refetch } = query;
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const finished = wasLive.current && !live;
+    wasLive.current = live;
+    if (finished && error instanceof DeferredToolContentPendingError) {
+      void refetch();
+    }
+  }, [error, live, refetch]);
+
   if (query.data !== undefined) return <ContentDetailsBody slug={slug} content={query.data} details={details} />;
-  if (query.error) {
+  if (error) {
     return (
       <div role="alert" className="font-sans text-[12px] leading-relaxed text-muted-foreground">
-        Could not load this output.{" "}
-        <button type="button" onClick={() => void query.refetch()} className="text-foreground underline underline-offset-4">
+        {live && error instanceof DeferredToolContentPendingError ? error.message : "Could not load this output."}{" "}
+        <button type="button" onClick={() => void refetch()} className="text-foreground underline underline-offset-4">
           Try again
         </button>
       </div>
@@ -529,6 +552,7 @@ export type ToolOutputProps = ComponentProps<"div"> & {
   output: ToolPart["output"];
   errorText: ToolPart["errorText"];
   slug: string;
+  live?: boolean;
 };
 
 function toolOutputToneClassName(slug: string, errorText: ToolPart["errorText"]) {
@@ -540,7 +564,8 @@ function ToolOutputBody({
   output,
   errorText,
   slug,
-}: Pick<ToolOutputProps, "output" | "errorText" | "slug">) {
+  live,
+}: Pick<ToolOutputProps, "output" | "errorText" | "slug" | "live">) {
   if (errorText) {
     return (
       <pre className="max-h-[min(40vh,320px)] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-destructive/85">
@@ -553,8 +578,8 @@ function ToolOutputBody({
   }
   if (isContentDetailsOutput(output)) {
     const deferred = deferredToolContent(output);
-    if (deferred) {
-      return <DeferredContentDetailsBody slug={slug} details={output.details} deferred={deferred} />;
+    if (deferred && !isToolDiffPayload(output.details.diff)) {
+      return <DeferredContentDetailsBody slug={slug} details={output.details} deferred={deferred} live={live} />;
     }
     return (
       <ContentDetailsBody
@@ -586,6 +611,7 @@ export const ToolOutput = ({
   output,
   errorText,
   slug,
+  live,
   ...props
 }: ToolOutputProps) => {
   if (!(output || errorText) && toolKind(slug) !== "command") {
@@ -612,6 +638,7 @@ export const ToolOutput = ({
           output={output}
           errorText={errorText}
           slug={slug}
+          live={live}
         />
       </div>
     </div>
