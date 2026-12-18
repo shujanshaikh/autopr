@@ -10,6 +10,7 @@ import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE, MAX_BRANCH_LENGTH, res
 export interface NewThread {
   title?: string;
   baseBranch?: string;
+  continueOnBranch?: boolean;
   agentProvider?: AgentProvider;
   agentModel?: string;
   agentReasoningEffort?: ReasoningEffort;
@@ -35,8 +36,10 @@ export const insertNewThread = Effect.fnUntraced(function* (authorId: string, pr
   ) {
     return yield* new ClientError({ code: "INVALID_AGENT_MODEL_SELECTION" });
   }
-  const baseBranch = args.baseBranch?.trim() || resolveThreadBaseBranch({}, project);
-  if (baseBranch && baseBranch.length > MAX_BRANCH_LENGTH) return yield* new ClientError({ code: "INVALID_BASE_BRANCH" });
+  const chosenBranch = args.baseBranch?.trim() || resolveThreadBaseBranch({}, project);
+  if (chosenBranch && chosenBranch.length > MAX_BRANCH_LENGTH) return yield* new ClientError({ code: "INVALID_BASE_BRANCH" });
+  const existingBranch = args.continueOnBranch ? chosenBranch : undefined;
+  const baseBranch = existingBranch ? project.defaultBranch ?? existingBranch : chosenBranch;
 
   yield* dbWrite((db) => db.insert("threads", {
     threadId,
@@ -50,7 +53,8 @@ export const insertNewThread = Effect.fnUntraced(function* (authorId: string, pr
     createdAt: now,
     updatedAt: now,
     baseBranch,
-    featureBranch: createThreadFeatureBranch(title, threadId),
+    featureBranch: existingBranch ?? createThreadFeatureBranch(title, threadId),
+    ...(existingBranch ? { upstreamBranch: `origin/${existingBranch}` } : {}),
     worktreeStatus: "pending",
     worktreeUpdatedAt: now,
     gitStatusInvalidatedAt: now,

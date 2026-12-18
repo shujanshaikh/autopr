@@ -6,10 +6,11 @@ import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { ArrowUp, ExternalLink, Loader2 } from "lucide-react";
-import { useState, type ComponentProps, type FormEvent } from "react";
+import { useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
 import { BranchPicker } from "#/components/branch-picker";
+import { BranchModeToggle } from "#/components/new-thread/branch-mode-toggle";
 import { ModelConnectionNotice } from "#/components/model-connection-notice";
 import { EnvironmentPicker } from "#/components/new-thread/environment-picker";
 import { NewThreadCanvas } from "#/components/new-thread/new-thread-canvas";
@@ -39,6 +40,7 @@ export function NewRepositoryComposer() {
   const reasoningEfforts = selectedModel?.reasoningEfforts ?? [];
   const reasoningEffort = selectAgentReasoningEffort(selectedModel, reasoningChoice);
   const [branchChoice, setBranchChoice] = useState<{ repository: string; branch: string }>();
+  const [continueOnBranch, setContinueOnBranch] = useState(false);
   const branchesQuery = useGithubBranches(repository, isAuthenticated);
   const branches = branchesQuery.data?.branches ?? EMPTY_BRANCHES;
   const installationQuery = useGithubInstallation(repository, isAuthenticated);
@@ -66,6 +68,7 @@ export function NewRepositoryComposer() {
         projectId,
         title: DEFAULT_THREAD_TITLE,
         baseBranch: branch,
+        continueOnBranch,
         agentProvider: selectedModel?.provider,
         agentModel: selectedModel?.modelId,
         agentReasoningEffort: reasoningEffort,
@@ -139,6 +142,14 @@ export function NewRepositoryComposer() {
         selectedModel={selectedModel}
         onModelChange={setModelChoice}
         reasoning={{ efforts: reasoningEfforts, value: reasoningEffort, onValueChange: setReasoningChoice }}
+        branchMode={(
+          <BranchModeToggle
+            branch={branch}
+            continueOnBranch={continueOnBranch}
+            disabled={!repository}
+            onChange={setContinueOnBranch}
+          />
+        )}
         checkingAccess={installationQuery.isPending}
         canSend={canSend}
       />
@@ -275,6 +286,7 @@ function ComposerForm({
   selectedModel,
   onModelChange,
   reasoning,
+  branchMode,
   checkingAccess,
   canSend,
 }: {
@@ -287,6 +299,7 @@ function ComposerForm({
   selectedModel: ReturnType<typeof selectAgentModel>;
   onModelChange: (key: string) => void;
   reasoning: ComponentProps<typeof AgentModelPicker>["reasoning"];
+  branchMode: ReactNode;
   checkingAccess: boolean;
   canSend: boolean;
 }) {
@@ -309,15 +322,18 @@ function ComposerForm({
         />
       </div>
       <div className="flex items-center gap-2 px-2 pb-2 pt-1">
-        <AgentModelPicker
-          models={models}
-          value={selectedModel ? agentModelKey(selectedModel) : ""}
-          onValueChange={onModelChange}
-          compact
-          triggerClassName="mr-auto max-w-[15rem]"
-          disabled={!repository || models.length === 0}
-          reasoning={reasoning}
-        />
+        <div className="mr-auto flex min-w-0 items-center gap-0.5">
+          <AgentModelPicker
+            models={models}
+            value={selectedModel ? agentModelKey(selectedModel) : ""}
+            onValueChange={onModelChange}
+            compact
+            triggerClassName="max-w-[15rem]"
+            disabled={!repository || models.length === 0}
+            reasoning={reasoning}
+          />
+          {branchMode}
+        </div>
         {repository && checkingAccess ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3 animate-spin" aria-hidden="true" />

@@ -26,6 +26,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { BoatLogo } from "#/components/icons/boat-logo";
+import { GitHubLogo } from "#/components/icons/github-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -44,6 +45,7 @@ import { SettingsDrive } from "./settings-drive";
 import { SettingsGit } from "./settings-git";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
 import { SettingsHarnessKeys } from "./settings-harness-keys";
+import { SettingsProject } from "./settings-project";
 import { SettingsProjects } from "./settings-projects";
 import { SandboxAccountSettings, SandboxCleanupSettings } from "./settings-sandboxes";
 import { SettingsSelect } from "./settings-select";
@@ -54,7 +56,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo;
+  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
 }
 
 const SETTINGS_TABS = [
@@ -65,6 +67,14 @@ const SETTINGS_TABS = [
     description: "Appearance, interface, input, and your account.",
     keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
     icon: Settings2,
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    group: "Account",
+    description: "The GitHub account the agent works as, and the repositories it can reach.",
+    keywords: "github connect disconnect reconnect sign in account app install repositories repos access push pull requests",
+    icon: GitHubLogo,
   },
   {
     id: "models",
@@ -102,8 +112,8 @@ const SETTINGS_TABS = [
     id: "projects",
     label: "Projects",
     group: "Workspace",
-    description: "Your repositories and their sandboxes.",
-    keywords: "repositories sandboxes overview",
+    description: "Your repositories, their defaults for new threads, and their environment variables.",
+    keywords: "repositories sandboxes overview project settings environment variables env secrets model reasoning subagents defaults",
     icon: FolderGit2,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
@@ -343,8 +353,6 @@ function GeneralSettings() {
 
       <InterfaceAndInputSettings />
 
-      <SettingsGithub />
-
       <SettingsSection title="Account">
         <SettingsRow label={displayName || "Signed in"} description={user?.email ?? "Your WorkOS account."} />
         <SettingsRow label="Sign out" description="End your session on this device.">
@@ -475,6 +483,7 @@ function InterfaceAndInputSettings() {
 
 function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
+  if (activeTab === "github") return <SettingsGithub />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;
   if (activeTab === "sandboxes") return <SandboxSettings />;
@@ -484,9 +493,11 @@ function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
 
 function ProjectSettings() {
   const projects = useQuery(api.projects.list, {});
+  const [projectId, setProjectId] = useState<string>();
+  if (projectId) return <SettingsProject projectId={projectId} onBack={() => setProjectId(undefined)} />;
   return (
     <section aria-label="Projects" className="flex flex-col gap-4">
-      <SettingsProjects projects={projects} />
+      <SettingsProjects projects={projects} onSelect={setProjectId} />
     </section>
   );
 }

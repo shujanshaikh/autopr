@@ -1,3 +1,5 @@
+export const PATCH_TOOL = "apply_patch";
+
 export type PatchOperation =
   | { readonly type: "create_file"; readonly path: string; readonly diff: string }
   | { readonly type: "update_file"; readonly path: string; readonly diff: string }
@@ -62,6 +64,12 @@ const sides = (section: Section) => ({
   before: section.lines.filter((line) => line.kind !== "+").map((line) => line.text),
   after: section.lines.filter((line) => line.kind !== "-").map((line) => line.text),
 });
+
+export function simplePatchSections(diff: string) {
+  const parsed = sections(diff);
+  if (parsed.some((section) => section.anchors.length || section.endOfFile)) return;
+  return parsed.map(sides);
+}
 
 export function patchHunks(diff: string): PatchHunk[] {
   return sections(diff).map((section) => {

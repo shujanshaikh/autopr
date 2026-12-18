@@ -3,13 +3,13 @@ import { cn } from "@autopr/ui/lib/utils";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, GitPullRequest, Plus, RefreshCw, Search, X } from "lucide-react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import type { GithubPullRequestListItem } from "#/lib/github-api";
-import { prefetchProjectPullRequest, useProjectPullRequests } from "#/lib/project-pull-requests";
+import { useProjectPullRequests } from "#/lib/project-pull-requests";
 import { pullRequestState } from "#/lib/pull-request-review";
 import { PullRequestDetail } from "./pull-request-detail";
 import { PullRequestStatus } from "./pull-request-status";
@@ -38,16 +38,12 @@ function PullAvatar({ pull }: { pull: GithubPullRequestListItem }) {
   );
 }
 
-function PullRow({ pull, selected, onSelect, onIntent }: { pull: GithubPullRequestListItem; selected: boolean; onSelect: () => void; onIntent: () => void }) {
-  const intentTimer = useRef<number>(undefined);
+function PullRow({ pull, selected, onSelect }: { pull: GithubPullRequestListItem; selected: boolean; onSelect: () => void }) {
   return (
     <button
       type="button"
       aria-current={selected ? "true" : undefined}
       onClick={onSelect}
-      onPointerEnter={() => { intentTimer.current = window.setTimeout(onIntent, 80); }}
-      onPointerLeave={() => window.clearTimeout(intentTimer.current)}
-      onFocus={onIntent}
       title={`${pull.title}\n${pull.user} · ${pull.headRef} → ${pull.baseRef}`}
       className={cn(
         "grid h-11 w-full grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-md px-3 text-left transition-colors",
@@ -100,7 +96,6 @@ function PullList({
   onQuery,
   onCloseSearch,
   onSelect,
-  onIntent,
 }: {
   pulls: GithubPullRequestListItem[];
   repoFullName?: string;
@@ -112,7 +107,6 @@ function PullList({
   onQuery: (query: string) => void;
   onCloseSearch: () => void;
   onSelect: (pull: GithubPullRequestListItem) => void;
-  onIntent: (pull: GithubPullRequestListItem) => void;
 }) {
   const [groupOpen, setGroupOpen] = useState(true);
   const counts = useMemo(() => {
@@ -178,7 +172,7 @@ function PullList({
         </button>
         {groupOpen ? (
           visible.length > 0
-            ? visible.map((pull) => <PullRow key={pull.id} pull={pull} selected={pull.number === selectedNumber} onSelect={() => onSelect(pull)} onIntent={() => onIntent(pull)} />)
+            ? visible.map((pull) => <PullRow key={pull.id} pull={pull} selected={pull.number === selectedNumber} onSelect={() => onSelect(pull)} />)
             : <EmptyList filtered={pulls.length > 0} />
         ) : null}
       </div>
@@ -366,7 +360,8 @@ export function PullRequestWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const { selectedNumber, selectPullRequest } = usePullRequestSelection(initialPullRequestNumber, currentPullRequestNumber, onSelectPullRequest);
   const [openReference, setOpenReference] = useState<string>();
-  const listQuery = useProjectPullRequests(projectId);
+  const panelShowingDetail = variant === "panel" && selectedNumber !== undefined;
+  const listQuery = useProjectPullRequests(projectId, !panelShowingDetail);
   const pulls = listQuery.data?.pulls ?? EMPTY_PULLS;
   const detailFetches = useIsFetching({
     queryKey: ["project", projectId, "pull", selectedNumber],
@@ -383,8 +378,6 @@ export function PullRequestWorkspace({
     setSearch("");
     setSearchOpen(false);
   };
-  const panelShowingDetail = variant === "panel" && selectedNumber !== undefined;
-
   const list = (
     <ListState isPending={listQuery.isPending} error={listQuery.error} onRetry={refresh}>
       <PullList
@@ -398,7 +391,6 @@ export function PullRequestWorkspace({
         onQuery={setSearch}
         onCloseSearch={closeSearch}
         onSelect={(pull) => selectPullRequest(pull.number)}
-        onIntent={(pull) => prefetchProjectPullRequest(queryClient, projectId, pull.number)}
       />
     </ListState>
   );

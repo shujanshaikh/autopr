@@ -3,6 +3,7 @@ import { MAX_SUBAGENT_DEPTH, subagentDepth, type SubagentPlacement } from "@auto
 import { Schema } from "effect";
 import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 
 import type { ThreadPullRequestCiContext } from "#/lib/pull-request-ci";
 
@@ -43,7 +44,7 @@ export interface ThreadRunContext {
 }
 
 export function buildThreadRunContext(options: {
-  project: Doc<"projects">;
+  project: ProjectRecord;
   thread: Doc<"threads">;
   workspace: { worktreePath: string; featureBranch: string; baseBranch?: string };
   sandbox: { sandboxId: string };

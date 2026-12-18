@@ -1,11 +1,7 @@
-import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_PROJECT_SETTINGS, type ProjectSettings, storedModelSelection } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import { Switch } from "@autopr/ui/components/switch";
 import type { ModelScore, RoleScorecard } from "@autopr/backend/convex/lib/modelScorecard";
-import { useMutation, useQuery } from "convex/react";
-import { Settings } from "lucide-react";
 import { useState } from "react";
 
 import { AgentModelPicker } from "#/components/agent-model-picker";
@@ -17,45 +13,6 @@ import {
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
 
-export function ProjectAgentSettings({ projectId, repoFullName, settings, models }: {
-  projectId: string;
-  repoFullName: string;
-  settings?: ProjectSettings;
-  models: readonly AgentModelOption[];
-}) {
-  const [open, setOpen] = useState(false);
-  const updateSettings = useMutation(api.projects.updateAgentSettings);
-  const scorecards = useQuery(api.agentMetrics.scorecards, open ? {} : "skip");
-  return (
-    <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-        <Settings className="size-3.5" aria-hidden="true" />
-        Project settings
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent animated={false} className="flex max-h-[min(90svh,42rem)] flex-col gap-0 overflow-hidden rounded-xl bg-background p-0 sm:max-w-lg">
-          <div className="shrink-0 px-5 pt-5 pr-12">
-            <DialogTitle className="text-base font-medium tracking-tight text-foreground">Project settings</DialogTitle>
-            <p className="mt-0.5 truncate font-mono text-[11.5px] text-muted-foreground">{repoFullName}</p>
-            <DialogDescription className="mt-2 text-[13px]">
-              Defaults for new threads. Existing threads keep their settings.
-            </DialogDescription>
-          </div>
-          {open && <ProjectAgentSettingsForm
-            settings={settings}
-            models={models}
-            scorecards={scorecards}
-            onSave={async (next) => {
-              await updateSettings({ projectId, settings: next });
-              setOpen(false);
-            }}
-          />}
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
 export function ProjectAgentSettingsForm({ settings, models, scorecards, onSave }: {
   settings?: ProjectSettings;
   models: readonly AgentModelOption[];
@@ -65,12 +22,21 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, onSave 
   const [draft, setDraft] = useState(settings ?? DEFAULT_PROJECT_SETTINGS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [saved, setSaved] = useState(false);
+
+  function edit(next: ProjectSettings) {
+    setDraft(next);
+    setSaved(false);
+  }
 
   async function save(next: ProjectSettings | null) {
     setSaving(true);
     setError(undefined);
+    setSaved(false);
     try {
       await onSave(next);
+      setDraft(next ?? DEFAULT_PROJECT_SETTINGS);
+      setSaved(true);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save project settings.");
     } finally {
@@ -79,25 +45,26 @@ export function ProjectAgentSettingsForm({ settings, models, scorecards, onSave 
   }
 
   return (
-    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => {
+    <form className="flex flex-col gap-8" onSubmit={(event) => {
       event.preventDefault();
       void save(draft);
     }}>
-      <div className="minimal-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5">
-        <SettingsSection title="Model">
-          <BuildingModelRows model={draft.model} models={models} disabled={saving}
-            scorecard={scorecards?.builder}
-            onChange={(model) => setDraft({ ...draft, model })} />
-        </SettingsSection>
-        <SettingsSection title="Agent">
-          <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
-            checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => setDraft({ ...draft, subAgentsEnabled })} />
-        </SettingsSection>
-        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border/70 px-5 py-3">
+      <SettingsSection title="Model">
+        <BuildingModelRows model={draft.model} models={models} disabled={saving}
+          scorecard={scorecards?.builder}
+          onChange={(model) => edit({ ...draft, model })} />
+      </SettingsSection>
+      <SettingsSection title="Agent">
+        <SettingToggle label="Subagents" description="Let the agent delegate work to additional agents."
+          checked={draft.subAgentsEnabled} disabled={saving} onChange={(subAgentsEnabled) => edit({ ...draft, subAgentsEnabled })} />
+      </SettingsSection>
+      <div className="-mt-4 flex flex-wrap items-center justify-between gap-3">
         <Button type="button" variant="ghost" size="sm" disabled={saving || !settings} onClick={() => void save(null)}>Reset defaults</Button>
-        <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving…" : "Save settings"}</Button>
+        <div className="flex items-center gap-3">
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          {saved && <p role="status" className="text-xs text-muted-foreground">Saved</p>}
+          <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving…" : "Save settings"}</Button>
+        </div>
       </div>
     </form>
   );

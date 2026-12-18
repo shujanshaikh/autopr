@@ -137,4 +137,79 @@ describe("resuming a turn on a new worker", () => {
     expect(record(replayChunks(saved))).toEqual(saved);
     expect(JSON.stringify(messages([], saved))).toContain("Invalid input.");
   });
+
+  it("omits dead reasoning provider metadata from recorded parts, resumed parts, and replayed chunks while keeping text phase", () => {
+    const recorder = new TurnRecorder();
+    recorder.apply({ type: "start-step" });
+    recorder.apply({
+      type: "reasoning-start",
+      id: "r1",
+      providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_start" } },
+    });
+    recorder.apply({
+      type: "reasoning-delta",
+      id: "r1",
+      delta: "Check ",
+      providerMetadata: { openai: { itemId: "rs_1" } },
+    });
+    const beforeSignature = recorder.version;
+    recorder.apply({
+      type: "reasoning-delta",
+      id: "r1",
+      delta: "",
+      providerMetadata: { anthropic: { signature: "sig_abc" } },
+    });
+    expect(recorder.version).toBe(beforeSignature);
+    recorder.apply({ type: "reasoning-delta", id: "r1", delta: "tests." });
+    recorder.apply({
+      type: "reasoning-end",
+      id: "r1",
+      providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_end" } },
+    });
+    recorder.apply({
+      type: "text-start",
+      id: "t1",
+      providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } },
+    });
+    recorder.apply({ type: "text-delta", id: "t1", delta: "Running tests." });
+    recorder.apply({
+      type: "text-end",
+      id: "t1",
+      providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } },
+    });
+
+    expect(recorder.parts).toEqual([
+      { type: "step-start" },
+      { type: "reasoning", text: "Check tests.", state: "done" },
+      { type: "text", text: "Running tests.", state: "done", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+    ]);
+
+    const legacy: Part[] = [
+      { type: "step-start" },
+      {
+        type: "reasoning",
+        text: "Legacy thought.",
+        state: "streaming",
+        providerMetadata: { anthropic: { signature: "legacy_sig" } },
+      },
+      {
+        type: "text",
+        text: "Still working.",
+        state: "streaming",
+        providerMetadata: { openai: { itemId: "msg_2", phase: "commentary" } },
+      },
+    ];
+    expect(resumableParts(legacy)).toEqual([
+      { type: "step-start" },
+      { type: "reasoning", text: "Legacy thought.", state: "done" },
+      { type: "text", text: "Still working.", state: "done", providerMetadata: { openai: { itemId: "msg_2", phase: "commentary" } } },
+    ]);
+    const replayed = replayChunks(legacy);
+    expect(JSON.stringify(replayed)).not.toContain("legacy_sig");
+    expect(replayed).toContainEqual({
+      type: "text-end",
+      id: "replay-2",
+      providerMetadata: { openai: { itemId: "msg_2", phase: "commentary" } },
+    });
+  });
 });

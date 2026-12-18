@@ -1,5 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectListRow } from "@autopr/backend/convex/lib/projectListRow";
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "convex/react";
@@ -77,7 +77,7 @@ const ProjectRow = memo(function ProjectRow({
   first,
   onOpen,
 }: {
-  project: Doc<"projects">;
+  project: ProjectListRow;
   first: boolean;
   onOpen: (projectId: string, title: string) => void;
 }) {
