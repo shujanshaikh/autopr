@@ -94,7 +94,12 @@ describe("a tool output left out of the thread load", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_000);
     });
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50_000);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("Output is still saving.");
+    expect(action).toHaveBeenCalledTimes(13);
 
     action.mockResolvedValueOnce("saved at end of turn");
     rerender(

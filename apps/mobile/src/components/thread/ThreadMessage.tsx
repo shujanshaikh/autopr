@@ -418,7 +418,7 @@ function DeferredToolOutput({
     return (
       <Pressable accessibilityRole="button" onPress={() => void refetch()}>
         <Text style={[styles.detailBody, { color: theme.muted }]}>
-          Could not load this output. Tap to try again.
+          {live && error instanceof DeferredToolContentPendingError ? error.message : "Could not load this output."} Tap to try again.
         </Text>
       </Pressable>
     );

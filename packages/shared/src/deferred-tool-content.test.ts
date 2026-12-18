@@ -85,7 +85,9 @@ describe("deferred tool retry policy", () => {
     expect(deferredToolRetry(4, pending, false)).toBe(false);
     expect(deferredToolRetry(0, failed, true)).toBe(true);
     expect(deferredToolRetry(1, failed, true)).toBe(false);
-    expect(deferredToolRetryDelay(3, pending)).toBe(1_500);
+    expect(deferredToolRetryDelay(0, pending)).toBe(1_500);
+    expect(deferredToolRetryDelay(3, pending)).toBe(3_000);
+    expect(deferredToolRetryDelay(11, pending)).toBe(12_000);
     expect(deferredToolRetryDelay(0, failed)).toBe(1_000);
   });
 });

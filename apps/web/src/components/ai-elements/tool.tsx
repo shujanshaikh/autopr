@@ -212,7 +212,7 @@ function DeferredContentDetailsBody({
   if (error) {
     return (
       <div role="alert" className="font-sans text-[12px] leading-relaxed text-muted-foreground">
-        Could not load this output.{" "}
+        {live && error instanceof DeferredToolContentPendingError ? error.message : "Could not load this output."}{" "}
         <button type="button" onClick={() => void refetch()} className="text-foreground underline underline-offset-4">
           Try again
         </button>
