@@ -754,13 +754,13 @@ export class GithubApi extends Context.Service<GithubApi, {
           RepositoryListBody,
         );
         const viewer = response.data.data?.viewer;
-        if (!viewer) {
+        if (!viewer || response.data.errors?.length || !viewer.repositories.nodes) {
           return yield* new GithubApiError({
-            status: response.data.data ? 404 : 502,
+            status: response.data.data && !viewer ? 404 : 502,
             message: response.data.errors?.[0]?.message ?? "GitHub request failed.",
           });
         }
-        for (const repo of viewer.repositories.nodes ?? []) {
+        for (const repo of viewer.repositories.nodes) {
           if (!repo || repo.databaseId === null) continue;
           repos.push({
             id: repo.databaseId,
@@ -772,10 +772,13 @@ export class GithubApi extends Context.Service<GithubApi, {
           });
         }
         const { hasNextPage, endCursor } = viewer.repositories.pageInfo;
-        if (!hasNextPage || !endCursor || endCursor === cursor) break;
+        if (!hasNextPage) return repos;
+        if (!endCursor || endCursor === cursor) {
+          return yield* new GithubRequestError({ message: "GitHub returned an incomplete repository list. Try again." });
+        }
         cursor = endCursor;
       }
-      return repos;
+      return yield* tooManyItems();
     });
 
     const repository = Effect.fn("GithubApi.repository")(function* (token: Token, owner: string, repo: string) {

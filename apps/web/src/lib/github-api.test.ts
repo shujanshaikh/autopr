@@ -478,7 +478,7 @@ describe("repositories via GraphQL", () => {
     expect(secondBody.variables).toEqual({ cursor: "cursor-1" });
   });
 
-  it("caps GraphQL repository pagination at 5 pages", async () => {
+  it("reports the repository limit instead of returning an incomplete fifth page", async () => {
     let page = 0;
     const fetchMock = vi.fn(async () => {
       page += 1;
@@ -494,10 +494,19 @@ describe("repositories via GraphQL", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const repositories = await github((api, token) => api.repositories(token));
-
+    await expect(github((api, token) => api.repositories(token))).rejects.toMatchObject({
+      _tag: "GithubRequestError",
+      message: expect.stringContaining("500"),
+    });
     expect(fetchMock).toHaveBeenCalledTimes(5);
-    expect(repositories.map((repo) => repo.name)).toEqual(["repo-1", "repo-2", "repo-3", "repo-4", "repo-5"]);
+  });
+
+  it("rejects a partial repository list with a stalled cursor", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => graphqlPage([], "same-cursor")));
+    await expect(github((api, token) => api.repositories(token))).rejects.toMatchObject({
+      _tag: "GithubRequestError",
+      message: expect.stringContaining("incomplete"),
+    });
   });
 
   it("fails with GithubApiError when GraphQL returns errors without viewer data", async () => {
