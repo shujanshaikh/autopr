@@ -160,7 +160,11 @@ const killTree = (root) => {
   send(-root, "SIGKILL");
   for (const pid of all) send(pid, "SIGKILL");
 };
-const child = spawn("bash", ["-c", input.command], { cwd: process.cwd(), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+const guarded = '(read -r <&3 || kill -KILL -- -$$) >/dev/null 2>&1 & exec 3<&-; exec bash -c "$1"';
+const child = spawn("bash", ["-c", guarded, "bash", input.command], { env, detached: true, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+const guard = child.stdio[3];
+guard.on("error", () => {});
+guard.unref();
 child.stdout.on("data", add);
 child.stderr.on("data", add);
 const onSignal = () => { killTree(child.pid); process.exit(143); };
@@ -206,6 +210,11 @@ child.on("error", (error) => {
   add(Buffer.from(String(error && error.message ? error.message : error) + "\n"));
   finish(127, null);
 });
+let open = 3;
+const releaseGuard = () => { if (--open === 0) guard.end("done\n"); };
+child.once("exit", releaseGuard);
+child.stdout.once("close", releaseGuard);
+child.stderr.once("close", releaseGuard);
 child.on("close", (code, signal) => finish(code, signal));
 `;
 

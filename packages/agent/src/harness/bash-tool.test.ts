@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { it } from "@effect/vitest";
 import type { Provider } from "@opencoredev/sandbox-sdk/provider";
 import { Effect } from "effect";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 
 import { bashProvider } from "../sandbox/sdk-attach";
 import { hostProvider, hostSession } from "../test/host";
@@ -62,6 +62,10 @@ const makeHarness = (wrap: (provider: Provider) => Provider = (provider) => prov
 });
 
 const savedFiles = () => new Set(existsSync(OUTPUT_DIR) ? readdirSync(OUTPUT_DIR) : []);
+
+const waitForExit = (pid: number) => vi.waitFor(() => {
+  expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
+});
 
 describe("bashTool in-sandbox capture", () => {
   it.live("returns small output identically without calling files.write or leaving temp files", () => Effect.gen(function* () {
@@ -298,17 +302,7 @@ describe("bashTool in-sandbox capture", () => {
       expect(match).not.toBeNull();
       backgroundPid = Number(match![1]);
       expect(Number.isInteger(backgroundPid) && backgroundPid > 0).toBe(true);
-      let alive = true;
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        try {
-          process.kill(backgroundPid, 0);
-        } catch {
-          alive = false;
-          break;
-        }
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 25)));
-      }
-      expect(alive).toBe(false);
+      yield* Effect.promise(() => waitForExit(backgroundPid!));
     } finally {
       if (backgroundPid) {
         try {
@@ -323,15 +317,21 @@ describe("bashTool in-sandbox capture", () => {
     const { dir, run } = yield* makeHarness();
     const before = savedFiles();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 150);
+    const pidFile = join(dir, "child.pid");
+    const timer = setInterval(() => {
+      if (existsSync(pidFile)) controller.abort();
+    }, 20);
     const started = Date.now();
     try {
-      const outcome = yield* run({ command: "echo running; sleep 20", timeout: 30 }, controller.signal).pipe(Effect.exit);
+      const outcome = yield* run({ command: "sleep 20 & echo $! > child.pid", timeout: 30 }, controller.signal).pipe(Effect.exit);
       expect(Date.now() - started).toBeLessThan(2_000);
       expect(outcome._tag).toBe("Failure");
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      expect(pid).toBeGreaterThan(0);
+      yield* Effect.promise(() => waitForExit(pid));
       expect([...savedFiles()].filter((name) => !before.has(name))).toEqual([]);
     } finally {
-      clearTimeout(timer);
+      clearInterval(timer);
       rmSync(dir, { recursive: true, force: true });
     }
   }));
