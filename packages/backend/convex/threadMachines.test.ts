@@ -164,6 +164,15 @@ describe("thread machine state", () => {
     expect(thread()).toMatchObject({ sandboxId: "machine-1" });
   });
 
+  it("does not delete an idle machine whose thread just queued a turn", async () => {
+    const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
+    const queued = { status: "queued", assistantMessageId: "reply", expiresAt: Date.now() + 60_000 };
+    const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1, run: queued }]);
+    expect(await handlerOf(claimIdleThreadMachineDeletionInternal)(ctx, { threadId: "thread-1", sandboxId: "machine-1", idleSince, attemptId: "cleanup-1" })).toBe(false);
+    expect(thread()).toMatchObject({ sandboxId: "machine-1" });
+    expect(thread().sandboxDeletionClaim).toBeUndefined();
+  });
+
   it("keeps an idle machine discoverable until provider deletion succeeds", async () => {
     const idleSince = Date.now() - THREAD_MACHINE_IDLE_DELETE_MS;
     const { ctx, thread } = await context([{ ...machineThread, sandboxLastActiveAt: idleSince - 1 }]);
