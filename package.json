@@ -11,7 +11,7 @@
     "build": "turbo build",
     "deploy:vercel": "pnpm --filter @autopr/backend run deploy:vercel",
     "check-types": "turbo check-types",
-    "check": "vp check",
+    "check": "vp check && pnpm --filter @autopr/backend check-types",
     "test": "pnpm -r --if-present test",
     "dev:web": "turbo -F web dev",
     "dev:server": "turbo -F @autopr/backend dev",
