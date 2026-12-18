@@ -206,7 +206,14 @@ export function resumableParts(parts: readonly Part[]): Part[] {
       const name = part.type === "dynamic-tool" ? { toolName: part.toolName } : {};
       return [{ type, toolCallId, input, ...metadata, ...name, state: "output-error", errorText: INTERRUPTED_TOOL_CALL } as Part];
     }
-    if ((part.type === "text" || part.type === "reasoning") && part.state === "streaming") return [{ ...part, state: "done" }];
+    if (part.type === "reasoning") {
+      if (!("providerMetadata" in part) && part.state !== "streaming") return [part];
+      const cleaned: Record<string, unknown> = { ...part };
+      delete cleaned.providerMetadata;
+      if (part.state === "streaming") cleaned.state = "done";
+      return [cleaned as Part];
+    }
+    if (part.type === "text" && part.state === "streaming") return [{ ...part, state: "done" }];
     return [part];
   });
   while (settled.at(-1)?.type === "step-start") settled.pop();
@@ -223,7 +230,7 @@ export function replayChunks(parts: readonly Part[]): UIMessageChunk[] {
       chunks.push({ type: "start-step" });
       stepOpen = true;
     } else if (part.type === "text" || part.type === "reasoning") {
-      const metadata = part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
+      const metadata = part.type === "text" && part.providerMetadata ? { providerMetadata: part.providerMetadata } : {};
       chunks.push(
         { type: `${part.type}-start`, id, ...metadata },
         { type: `${part.type}-delta`, id, delta: part.text },

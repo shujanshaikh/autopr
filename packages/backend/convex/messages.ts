@@ -3,7 +3,7 @@ import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/sub
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
-import { COMPACTION_PART } from "@autopr/shared/assistant-parts";
+import { COMPACTION_PART, stripClientProviderMetadata } from "@autopr/shared/assistant-parts";
 import { deferMachineToolContent, machineToolContent } from "@autopr/shared/deferred-tool-content";
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
@@ -173,7 +173,7 @@ const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
     Effect.map(refreshR2FilePartUrls(authorId, message.parts), (parts) => ({
       messageId: message.messageId,
       role: message.role,
-      parts,
+      parts: parts.map(stripClientProviderMetadata),
       partsPieces: message.partsPieces,
       partsOpenPiece: message.partsOpenPiece,
       metadata: message.metadata,
@@ -390,7 +390,7 @@ export const listThreadForAgentInternal = internalQuery({
 
 function spokenParts(parts: UIMessage["parts"]): UIMessage["parts"] {
   return parts.flatMap((part): UIMessage["parts"] => {
-    if (part.type === "text" || part.type === "file") return [part];
+    if (part.type === "text" || part.type === "file") return [stripClientProviderMetadata(part)];
     return isToolUIPart(part) ? [{ type: part.type, toolCallId: part.toolCallId, state: part.state } as UIMessage["parts"][number]] : [];
   });
 }
@@ -490,7 +490,10 @@ export const hydrateAssistantParts = action({
         const source = { threadId: args.threadId, messageId: request.messageId, piece: request.piece };
         const loaded = yield* readAssistantPiece(message, request.piece).pipe(
           Effect.map((parts) => ({
-            parts: args.deferToolContent ? parts.map((part) => deferMachineToolContent(part, source)) : parts,
+            parts: parts.map((part) => {
+              const clientPart = stripClientProviderMetadata(part);
+              return args.deferToolContent ? deferMachineToolContent(clientPart, source) : clientPart;
+            }),
             unavailable: false,
           })),
           Effect.catch((error) => Effect.logWarning("Failed to hydrate an assistant message piece").pipe(

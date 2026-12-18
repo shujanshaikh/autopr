@@ -1,7 +1,7 @@
 import type { UIMessageChunk } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { batchDeltas } from "#/trigger/streams";
+import { batchDeltas, stripReasoningMetadata } from "#/trigger/streams";
 
 async function batched(chunks: UIMessageChunk[], windowMs = 1_000) {
   const source = new ReadableStream<UIMessageChunk>({
@@ -43,17 +43,56 @@ describe("batchDeltas", () => {
     ]);
   });
 
-  it("never joins a delta that carries provider metadata", async () => {
-    const signed = { type: "reasoning-delta", id: "r1", delta: "", providerMetadata: { anthropic: { signature: "sig" } } } as const;
+  it("strips dead reasoning provider metadata so reasoning deltas coalesce properly", async () => {
     expect(await batched([
-      { type: "reasoning-delta", id: "r1", delta: "a" },
-      signed,
-      { type: "reasoning-delta", id: "r1", delta: "b" },
+      { type: "reasoning-start", id: "rs_1:0", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: null } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "Check", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "ing ", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "", providerMetadata: { anthropic: { signature: "sig" } } },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "code.", providerMetadata: { openai: { itemId: "rs_1" } } },
+      { type: "reasoning-end", id: "rs_1:0", providerMetadata: { openai: { itemId: "rs_1", reasoningEncryptedContent: "enc_blob" } } },
     ])).toEqual([
-      { type: "reasoning-delta", id: "r1", delta: "a" },
-      signed,
-      { type: "reasoning-delta", id: "r1", delta: "b" },
+      { type: "reasoning-start", id: "rs_1:0" },
+      { type: "reasoning-delta", id: "rs_1:0", delta: "Checking code." },
+      { type: "reasoning-end", id: "rs_1:0" },
     ]);
+  });
+
+  it("never joins a text delta that carries provider metadata and preserves text metadata", async () => {
+    const annotated = { type: "text-delta", id: "t1", delta: "", providerMetadata: { openai: { phase: "commentary" } } } as const;
+    expect(await batched([
+      { type: "text-start", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+      { type: "text-delta", id: "t1", delta: "a" },
+      annotated,
+      { type: "text-delta", id: "t1", delta: "b" },
+      { type: "text-end", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+    ])).toEqual([
+      { type: "text-start", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+      { type: "text-delta", id: "t1", delta: "a" },
+      annotated,
+      { type: "text-delta", id: "t1", delta: "b" },
+      { type: "text-end", id: "t1", providerMetadata: { openai: { itemId: "msg_1", phase: "commentary" } } },
+    ]);
+  });
+
+  it("drops empty reasoning deltas and strips redacted thinking metadata", () => {
+    expect(stripReasoningMetadata({
+      type: "reasoning-start",
+      id: "0",
+      providerMetadata: { anthropic: { redactedData: "redacted_blob" } },
+    })).toEqual({ type: "reasoning-start", id: "0" });
+    expect(stripReasoningMetadata({
+      type: "reasoning-delta",
+      id: "0",
+      delta: "",
+      providerMetadata: { anthropic: { signature: "sig" } },
+    })).toBeUndefined();
+    const textEnd: UIMessageChunk = {
+      type: "text-end",
+      id: "t1",
+      providerMetadata: { openai: { phase: "final_answer" } },
+    };
+    expect(stripReasoningMetadata(textEnd)).toBe(textEnd);
   });
 
   it("sends a held delta once the window passes, without waiting for the next chunk", async () => {
