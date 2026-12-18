@@ -31,6 +31,7 @@ import {
 } from "./lib/autopilot";
 import { crewOf, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
+import { forkSourceMachine, forkThread } from "./lib/threadFork";
 import { threadListRow } from "./lib/threadListRow";
 import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
@@ -178,6 +179,20 @@ export const createSideThread = mutation({
     }));
 
     return threadId;
+  })),
+});
+
+export const fork = mutation({
+  args: { threadId: v.string(), messageId: v.string() },
+  returns: v.string(),
+  handler: (ctx, args) => runMutationHandler(ctx, forkThread(args)),
+});
+
+export const forkSourceMachineInternal = internalQuery({
+  args: { authorId: v.string(), threadId: v.string() },
+  returns: v.union(v.object({ sandboxId: v.string() }), v.null()),
+  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
+    return yield* forkSourceMachine(yield* requireOwnedThread(args.threadId, args.authorId));
   })),
 });
 

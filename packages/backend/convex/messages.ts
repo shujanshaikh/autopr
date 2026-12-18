@@ -40,6 +40,7 @@ import {
   runQueryHandler,
 } from "./lib/functions";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
+import { partsSharedWithForks } from "./lib/threadFork";
 import { requireThreadMachineAvailable } from "./lib/threadMachine";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
@@ -227,7 +228,10 @@ export const earlierTurnsCost = query({
   },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const latestUser = yield* ownLatestUserMessage(args.threadId);
-    return modelCostTotals(latestUser ? yield* dbRead((db) => messagesBefore(db, latestUser).collect()) : []);
+    if (!latestUser) return modelCostTotals([]);
+    const thread = yield* findOwnedThread(args.threadId, latestUser.authorId);
+    const earlier = yield* dbRead((db) => messagesBefore(db, latestUser).collect());
+    return modelCostTotals(thread?.forkedFrom ? earlier.filter((message) => message.createdAt >= thread.createdAt) : earlier);
   })),
 });
 
@@ -793,7 +797,8 @@ export const patchAssistantInternal = internalMutation({
       partsOpenPiece: args.openPiece,
     };
     const kept = new Set(assistantPieceObjectKeys({ ...assistant, ...stored }));
-    const removedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));
+    const replacedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));
+    const removedKeys = replacedKeys.length > 0 && (yield* partsSharedWithForks(assistant)) ? [] : replacedKeys;
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(assistant._id, {
       ...stored,

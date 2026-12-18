@@ -1,6 +1,7 @@
 "use node";
 
 import {
+  clearSandboxEnvironment,
   projectRepositoryPath,
   SANDBOX_HOME,
   Sandboxes,
@@ -27,6 +28,7 @@ import { hasOwnMachine, machineOwnerId } from "./subagent";
 import { requireThreadMachineAvailable } from "./threadMachine";
 import {
   assessWorktreeCleanup,
+  awaitsForkedMachine,
   createThreadFeatureBranch,
   readyThreadWorktree,
   resolveThreadBaseBranch,
@@ -96,6 +98,21 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
     const repositoryPath = (project: Doc<"projects">) =>
       Effect.try({ try: () => projectRepositoryPath(project), catch: (cause) => new WorktreeSetupError({ message: errorMessage(cause) }) });
 
+    const forkMachine = Effect.fnUntraced(function* (key: ThreadKey, thread: Doc<"threads">) {
+      if (!awaitsForkedMachine(thread)) return null;
+      const source = yield* runQuery(internal.threads.forkSourceMachineInternal, { authorId: key.authorId, threadId: key.threadId });
+      if (!source) return null;
+      const sandbox = yield* sandboxes.fork(source.sandboxId, { labels: autoprSandboxLabels(key.projectId), since: thread.createdAt }).pipe(
+        Effect.catchReason("SandboxError", "SandboxNotFound", () => Effect.succeed(null)),
+      );
+      if (!sandbox) return null;
+      return yield* Effect.gen(function* () {
+        const session = { sandbox, sdk: yield* sandbox.attach };
+        yield* clearSandboxEnvironment({ ...session, workDir: SANDBOX_HOME });
+        return session;
+      }).pipe(Effect.onError(() => sandboxes.delete(sandbox.id).pipe(Effect.ignore)));
+    });
+
     const createMachine = Effect.fnUntraced(function* (project: Doc<"projects">) {
       const create = (snapshot?: string) =>
         sandboxes.create({ snapshot, labels: autoprSandboxLabels(project.projectId) });
@@ -151,7 +168,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!reservation.acquired) return { status: "provisioning" } satisfies ThreadMachineProvision;
 
       return yield* Effect.gen(function* () {
-        const session = reservation.sandboxId ? yield* connect({ sandboxId: reservation.sandboxId }) : yield* createMachine(project);
+        const session = reservation.sandboxId ? yield* connect({ sandboxId: reservation.sandboxId }) : (yield* forkMachine(key, thread)) ?? (yield* createMachine(project));
         const machine = { sandboxId: reservation.sandboxId ?? session.sandbox.id };
         if (!reservation.sandboxId) {
           const discard = sandboxes.delete(machine.sandboxId).pipe(Effect.ignore);

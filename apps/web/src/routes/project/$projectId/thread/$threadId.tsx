@@ -328,7 +328,7 @@ function ThreadPageHeader({
         />
       )}
 
-      {thread ? <ThreadCost threadId={threadId} /> : null}
+      {thread ? <ThreadCost threadId={threadId} since={thread.forkedFrom && thread.createdAt} /> : null}
 
       {thread ? (
         <ThreadHeaderMenu

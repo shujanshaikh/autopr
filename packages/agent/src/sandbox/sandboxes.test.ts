@@ -19,6 +19,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
   let created = 0;
   let snapshotReads: string[] = ["saving", "ready"];
   let failConnect = false;
+  let forkError: string | undefined;
   let bootState = "idle";
   const snapshotReadsLeft = new Map<string, number>();
 
@@ -37,6 +38,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
       return Effect.succeed({ sandbox });
     }
     if (method === "POST" && path === "/sandboxes/{sandboxId}/fork") {
+      if (forkError) return Effect.fail(new SandboxError({ sandboxId: id, reason: new SandboxProviderFailure({ message: forkError }) }));
       const sandbox = { id: `${id}-fork`, name: "fork", state: "provisioned", labels: {} };
       sandboxes.set(sandbox.id, sandbox);
       reads.set(sandbox.id, ["ready"]);
@@ -98,6 +100,9 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
     },
     failConnect: () => {
       failConnect = true;
+    },
+    failFork: (message: string) => {
+      forkError = message;
     },
     failBoot: () => {
       bootState = "error";
@@ -183,6 +188,38 @@ describe("Sandboxes on Boat", () => {
       assert.strictEqual(fork.id, "boat-a-fork");
       expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toEqual({ noEnv: true, visibility: "private", monitoring: false, ttlSeconds: 120 });
       assert.strictEqual(yield* sandboxes.hostPort("boat-a", 7681), "https://boat-a-7681.on.boat.dev?_token=secret");
+    }).pipe(Effect.provide(boat.layer));
+  });
+});
+
+describe("forking a Boat machine", () => {
+  it.effect("forks a stopped machine at once, without starting it, and labels the copy", () => {
+    const boat = fakeBoat({ "boat-a": { state: "archived" } });
+    boat.snapshotsAfter("boat-a", 1_000);
+    return Effect.gen(function* () {
+      const fork = yield* Sandboxes.use((sandboxes) => sandboxes.fork("boat-a", { labels: { autoprProject: "p1" } }));
+      assert.strictEqual(fork.id, "boat-a-fork");
+      expect(boat.posted("/sandboxes/{sandboxId}/resume")).toEqual([]);
+      expect(boat.posted("/sandboxes/{sandboxId}/fork")[0]!.options.body).toMatchObject({ labels: { autoprProject: "p1" } });
+    }).pipe(Effect.provide(boat.layer));
+  });
+
+  it.effect("accepts a snapshot that is recent enough for the caller", () => {
+    const boat = fakeBoat({ "boat-a": { state: "idle" } });
+    boat.snapshotsAfter("boat-a", 1_000);
+    return Effect.gen(function* () {
+      yield* advance(120_000);
+      const fork = yield* Sandboxes.use((sandboxes) => sandboxes.fork("boat-a", { since: 30_000 }));
+      assert.strictEqual(fork.id, "boat-a-fork");
+    }).pipe(Effect.provide(boat.layer));
+  });
+
+  it.effect("reports a machine whose disk Boat has expired as gone", () => {
+    const boat = fakeBoat({ "boat-a": { state: "archived" } });
+    boat.failFork("Boat request failed (HTTP 409 snapshot_data_expired): conflict.");
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(Sandboxes.use((sandboxes) => sandboxes.fork("boat-a")));
+      assert.strictEqual(error.reason._tag, "SandboxNotFound");
     }).pipe(Effect.provide(boat.layer));
   });
 });

@@ -10,6 +10,11 @@ export interface CreateSandboxOptions {
   snapshot?: string;
 }
 
+export interface ForkSandboxOptions {
+  labels?: Record<string, string>;
+  since?: number;
+}
+
 export interface SandboxSessionOptions {
   cacheKey?: string;
   sandboxId?: string;

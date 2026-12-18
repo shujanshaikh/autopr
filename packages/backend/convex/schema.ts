@@ -24,7 +24,7 @@ import {
 } from "./lib/sandboxStatus";
 import { subagentStateValidator } from "./lib/subagent";
 import { setupSnapshotValidator } from "./lib/threadMachine";
-import { worktreeStatusValidator } from "./lib/threadWorktree";
+import { threadForkValidator, worktreeStatusValidator } from "./lib/threadWorktree";
 import { userPreferencesPatchFields } from "./lib/userPreferences";
 
 export default defineSchema({
@@ -168,6 +168,7 @@ export default defineSchema({
     gitStatusInvalidationReason: v.optional(gitStatusInvalidationReasonValidator),
     autopilot: v.optional(autopilotStateValidator),
     parentThreadId: v.optional(v.string()),
+    forkedFrom: v.optional(threadForkValidator),
     driveFullAt: v.optional(v.number()),
     pilot: v.optional(pilotStateValidator),
     pilotThreadId: v.optional(v.string()),
@@ -232,6 +233,7 @@ export default defineSchema({
     parts: v.array(v.any()),
     partsPieces: v.optional(v.array(v.string())),
     partsOpenPiece: v.optional(v.string()),
+    partsOwner: v.optional(v.object({ threadId: v.string(), messageId: v.string() })),
     agentPersistenceTokenHash: v.optional(v.string()),
     metadata: v.optional(v.any()),
     createdAt: v.number(),
@@ -242,6 +244,7 @@ export default defineSchema({
     .index("by_thread_message_id", ["threadId", "messageId"])
     .index("by_thread_role_created", ["threadId", "role", "createdAt"])
     .index("by_message_id", ["messageId"])
+    .index("by_parts_owner", ["partsOwner.threadId", "partsOwner.messageId"])
     .index("by_project", ["projectId"]),
 
   uploadedImages: defineTable({

@@ -11,6 +11,7 @@ type Range = {
   gt: (field: string, value: number | string) => Range;
   gte: (field: string, value: number | string) => Range;
   lt: (field: string, value: number | string) => Range;
+  lte: (field: string, value: number | string) => Range;
 };
 type SearchFilter = {
   search: (field: string, text: string) => SearchFilter;
@@ -86,6 +87,7 @@ export function fakeDb(seed: Record<string, Array<Record<string, unknown>>> = {}
           gt: (field, value) => compare(field, value, (order) => order > 0),
           gte: (field, value) => compare(field, value, (order) => order >= 0),
           lt: (field, value) => compare(field, value, (order) => order < 0),
+          lte: (field, value) => compare(field, value, (order) => order <= 0),
         };
         range?.(builder);
         return results(rowsOf(table).filter((row) => conditions.every((matches) => matches(row))));

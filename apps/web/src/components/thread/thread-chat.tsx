@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -576,6 +577,8 @@ function ThreadChatMessagesPane({
   workspaceDiffLoadingFile,
   onSelectChangedFile,
   onOpenSubagent,
+  onForkReply,
+  forkedFrom,
   openMarkdownLink,
   onCite,
   onAskInSideThread,
@@ -597,6 +600,8 @@ function ThreadChatMessagesPane({
   workspaceDiffLoadingFile?: string;
   onSelectChangedFile: (file: ThreadChangedFileSummary) => Promise<void>;
   onOpenSubagent?: (ref: string) => void;
+  onForkReply?: (messageId: string) => Promise<unknown>;
+  forkedFrom?: { projectId: string; threadId: string; messageId: string };
   openMarkdownLink: (href: string) => boolean;
   onCite: (text: string) => void;
   onAskInSideThread?: (text: string) => void;
@@ -623,6 +628,8 @@ function ThreadChatMessagesPane({
         workspaceDiffLoadingFile={workspaceDiffLoadingFile}
         onSelectChangedFile={sideThread ? undefined : onSelectChangedFile}
         onOpenSubagent={onOpenSubagent}
+        onForkReply={onForkReply}
+        forkedFrom={forkedFrom}
         emptyState={sideThread ? <SideThreadEmptyState /> : pilotStart ? <></> : undefined}
       />
       </MarkdownLinkHandlerContext>
@@ -1080,6 +1087,16 @@ function ThreadChatRuntime({
     const subagent = findSubagent(subagents, ref);
     if (subagent) onOpenSubagent(subagentLink(subagent));
   }, [onOpenSubagent, subagents]);
+  const forkThread = useMutation(api.threads.fork);
+  const onForkReply = useCallback(async (messageId: string) => {
+    const forkId = await forkThread({ threadId, messageId });
+    await navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId, threadId: forkId } });
+  }, [forkThread, navigate, projectId, threadId]);
+  const forkable = !sideThread && Boolean(thread) && !thread?.pilot && !thread?.parentThreadId && thread?.subagent?.placement !== "shared";
+  const forkedFrom = useMemo(
+    () => thread?.forkedFrom && { projectId, threadId: thread.forkedFrom.threadId, messageId: thread.forkedFrom.messageId },
+    [projectId, thread?.forkedFrom],
+  );
 
   return (
     <section
@@ -1104,6 +1121,8 @@ function ThreadChatRuntime({
           workspaceDiffLoadingFile={diff.workspaceDiffLoadingFile}
           onSelectChangedFile={diff.handleSelectChangedFile}
           onOpenSubagent={onOpenSubagentRef}
+          onForkReply={forkable ? onForkReply : undefined}
+          forkedFrom={forkedFrom}
           openMarkdownLink={openMarkdownLink}
           onCite={quote.cite}
           onAskInSideThread={quote.askInSideThread}
