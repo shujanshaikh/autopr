@@ -1,9 +1,10 @@
+import { replaySuffix } from "@autopr/agent/conversation";
 import { pilotMessageOf } from "@autopr/shared/pilot";
 import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/subagent";
 import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
-import { COMPACTION_PART } from "@autopr/shared/assistant-parts";
+import { COMPACTION_PART, stripClientProviderMetadata } from "@autopr/shared/assistant-parts";
 import { deferMachineToolContent, machineToolContent } from "@autopr/shared/deferred-tool-content";
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
@@ -173,7 +174,7 @@ const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
     Effect.map(refreshR2FilePartUrls(authorId, message.parts), (parts) => ({
       messageId: message.messageId,
       role: message.role,
-      parts,
+      parts: parts.map(stripClientProviderMetadata),
       partsPieces: message.partsPieces,
       partsOpenPiece: message.partsOpenPiece,
       metadata: message.metadata,
@@ -390,7 +391,7 @@ export const listThreadForAgentInternal = internalQuery({
 
 function spokenParts(parts: UIMessage["parts"]): UIMessage["parts"] {
   return parts.flatMap((part): UIMessage["parts"] => {
-    if (part.type === "text" || part.type === "file") return [part];
+    if (part.type === "text" || part.type === "file") return [stripClientProviderMetadata(part)];
     return isToolUIPart(part) ? [{ type: part.type, toolCallId: part.toolCallId, state: part.state } as UIMessage["parts"][number]] : [];
   });
 }
@@ -426,21 +427,22 @@ export const listThreadFromAgent = action({
         Stream.mapEffect((message) => Effect.map(readAssistantPartsForMessage(message), (parts) => ({ message, parts })), {
           concurrency: AGENT_HISTORY_HYDRATION,
         }),
-        Stream.mapAccum(() => MAX_REPLAYED_CHARS, (left, { message, parts }) => {
+        Stream.mapAccum(() => ({ left: MAX_REPLAYED_CHARS, needed: Infinity }), (state, { message, parts }) => {
           const current = message.messageId === args.assistantMessageId;
-          if (!replay) return [left, [current ? parts : spokenParts(parts)]] as const;
-          const [after, kept] = replayWithinBudget(left, parts);
-          return [after, [current ? parts : kept]] as const;
+          if (!replay) return [state, [{ message, parts: current ? parts : spokenParts(parts), done: false }]] as const;
+          const [left, kept] = replayWithinBudget(state.left, parts);
+          const suffix = replaySuffix(state.needed, message.role, current ? parts : kept);
+          return [{ left, needed: suffix.needed }, [{ message, parts: current ? parts : suffix.parts, done: suffix.needed === 0 }]] as const;
         }),
+        Stream.takeUntil((row) => row.done),
         Stream.runCollect,
       );
-      const parts = newestFirst.reverse();
-      const urls = yield* loadOwnedR2Urls(found.authorId, parts);
+      const urls = yield* loadOwnedR2Urls(found.authorId, newestFirst.map((row) => row.parts));
       return {
         threadId: found.threadId,
         title: found.title,
         older: found.older,
-        messages: found.messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) })),
+        messages: newestFirst.reverse().map(({ message, parts }): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts, urls) })),
       };
     })),
 });
@@ -490,7 +492,10 @@ export const hydrateAssistantParts = action({
         const source = { threadId: args.threadId, messageId: request.messageId, piece: request.piece };
         const loaded = yield* readAssistantPiece(message, request.piece).pipe(
           Effect.map((parts) => ({
-            parts: args.deferToolContent ? parts.map((part) => deferMachineToolContent(part, source)) : parts,
+            parts: parts.map((part) => {
+              const clientPart = stripClientProviderMetadata(part);
+              return args.deferToolContent ? deferMachineToolContent(clientPart, source) : clientPart;
+            }),
             unavailable: false,
           })),
           Effect.catch((error) => Effect.logWarning("Failed to hydrate an assistant message piece").pipe(

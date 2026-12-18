@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./conversation": "./src/harness/conversation.ts",
     "./sandbox": "./src/sandbox/index.ts",
     "./testing": "./src/test/index.ts"
   },

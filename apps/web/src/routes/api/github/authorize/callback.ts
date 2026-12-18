@@ -13,7 +13,7 @@ const withOutcome = (target: string, outcome: "authorized" | "failed") => {
 
 const callback = Effect.fn("githubAppUserCallback")(function* (request: Request) {
   const url = new URL(request.url);
-  const settings = new URL("/dashboard?settings=general", request.url).toString();
+  const settings = new URL("/dashboard?settings=github", request.url).toString();
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   if (!code || !state) return withOutcome(settings, "failed");

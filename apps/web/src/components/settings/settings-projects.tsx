@@ -1,11 +1,11 @@
 import { projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
-import { Link } from "@tanstack/react-router";
-import { GitBranch, Loader2 } from "lucide-react";
+import { ChevronRight, GitBranch, Loader2 } from "lucide-react";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import type { WorkspaceProject } from "#/components/workspace-sidebar";
 
 interface SettingsProjectsProps {
   projects: WorkspaceProject[] | undefined;
+  onSelect: (projectId: string) => void;
 }
 
 function projectParts(repoFullName: string) {
@@ -16,13 +16,13 @@ function projectParts(repoFullName: string) {
   };
 }
 
-export function SettingsProjects({ projects }: SettingsProjectsProps) {
+export function SettingsProjects({ projects, onSelect }: SettingsProjectsProps) {
   return (
     <section className="min-w-0 overflow-hidden rounded-lg border border-border/70 bg-card/40">
       <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="text-[13px] font-medium text-foreground">
-            Recent projects
+            Repositories
           </h2>
           {projects !== undefined && (
           <span className="text-xs tabular-nums text-muted-foreground">
@@ -49,8 +49,8 @@ export function SettingsProjects({ projects }: SettingsProjectsProps) {
         </div>
       ) : (
         <div>
-          {projects.slice(0, 8).map((project) => (
-            <ProjectRow key={project.projectId} project={project} />
+          {projects.map((project) => (
+            <ProjectRow key={project.projectId} project={project} onSelect={onSelect} />
           ))}
         </div>
       )}
@@ -58,15 +58,15 @@ export function SettingsProjects({ projects }: SettingsProjectsProps) {
   );
 }
 
-function ProjectRow({ project }: { project: WorkspaceProject }) {
+function ProjectRow({ project, onSelect }: { project: WorkspaceProject; onSelect: (projectId: string) => void }) {
   const { owner, name } = projectParts(project.repoFullName);
   const branch = projectCheckedOutBranch(project) ?? "main";
 
   return (
-    <Link
-      to="/project/$projectId"
-      params={{ projectId: project.projectId }}
-      className="group grid min-h-12 grid-cols-[minmax(0,1fr)] gap-1.5 border-b border-border/50 px-4 py-2.5 transition-colors last:border-b-0 hover:bg-foreground/[0.03] min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_8rem]"
+    <button
+      type="button"
+      onClick={() => onSelect(project.projectId)}
+      className="group grid w-full text-left outline-none focus-visible:bg-foreground/[0.03] min-h-12 grid-cols-[minmax(0,1fr)] gap-1.5 border-b border-border/50 px-4 py-2.5 transition-colors last:border-b-0 hover:bg-foreground/[0.03] min-[420px]:grid-cols-[minmax(0,1fr)_auto] min-[420px]:items-center min-[420px]:gap-3 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_8rem]"
     >
       <div className="min-w-0">
         <p className="truncate text-[13px]">
@@ -92,7 +92,8 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
         <span className="hidden text-[11px] tabular-nums text-muted-foreground/60 sm:inline">
           {formatRelativeTime(project.lastOpenedAt ?? project.updatedAt)}
         </span>
+        <ChevronRight className="hidden size-3.5 text-muted-foreground/60 transition-colors group-hover:text-foreground min-[420px]:block" aria-hidden="true" />
       </div>
-    </Link>
+    </button>
   );
 }

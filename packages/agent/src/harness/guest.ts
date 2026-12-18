@@ -28,7 +28,12 @@ export function machinePath(session: SandboxSession, path = ".") {
   return posix.resolve(session.workDir, path);
 }
 
-export const runGuestScript = Effect.fnUntraced(function* (session: SandboxSession, script: string, payload: object) {
+export const runGuestScript = Effect.fnUntraced(function* (
+  session: SandboxSession,
+  script: string,
+  payload: object,
+  onMissingRuntime?: { header: string; body: string },
+) {
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
   const inline = encoded.length <= INLINE_PAYLOAD_CHARS;
   const result = yield* sdkCall(session.sandbox.id, (signal) => session.sdk.run(
@@ -43,6 +48,9 @@ export const runGuestScript = Effect.fnUntraced(function* (session: SandboxSessi
   ));
   const start = result.stdout.indexOf(HEADER_MARK) + HEADER_MARK.length;
   const newline = result.stdout.indexOf("\n", start);
+  if (onMissingRuntime && !result.timedOut && start < HEADER_MARK.length && (result.exitCode === 126 || result.exitCode === 127)) {
+    return onMissingRuntime;
+  }
   if (result.exitCode !== 0 || start < HEADER_MARK.length || newline < 0) {
     const reason = (result.stderr || result.stdout).trim().slice(-2_000) || (result.timedOut ? "it timed out" : `exit code ${result.exitCode}`);
     return yield* new ToolFailed({ message: `The file operation failed: ${reason}` });

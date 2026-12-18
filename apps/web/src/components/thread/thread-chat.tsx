@@ -10,9 +10,11 @@ import type { ChatStatus, UIMessage } from "ai";
 import { CircleAlert, GitBranch, Sailboat, Split, X } from "lucide-react";
 import {
   type Dispatch,
+  lazy,
   type ReactNode,
   type RefObject,
   type SetStateAction,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -45,7 +47,7 @@ import { PROMPT_ATTACHMENT_ACCEPT } from "@autopr/shared/prompt-file-part";
 import { DriveFullNotice } from "#/components/settings/drive-full-notice";
 import { useSkillPicker } from "#/components/skill-picker";
 import { AgentModelPicker } from "#/components/agent-model-picker";
-import { ThreadDiffPanel, type ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
+import type { ThreadSideThreadLink } from "#/components/thread/thread-diff-panel";
 import { MarkdownLinkHandlerContext } from "#/components/ai-elements/markdown-components";
 import { ThreadMessages } from "#/components/thread/thread-messages";
 import { ThreadSelectionToolbar } from "#/components/thread/thread-selection-toolbar";
@@ -125,6 +127,10 @@ type ThreadChatProps = {
   gitStatusEnabled: boolean;
   variant?: "main" | "side";
 };
+
+const ThreadDiffPanel = lazy(() =>
+  import("./thread-diff-panel").then((module) => ({ default: module.ThreadDiffPanel })),
+);
 
 const promptControlTriggerClassName =
   "max-w-[min(15rem,62vw)] shrink-0 text-[12.5px]";
@@ -931,6 +937,8 @@ function ThreadChatRuntime({
   setQueuedPrompts,
 }: ThreadChatRuntimeProps) {
   const sideThread = variant === "side";
+  const [panelOpened, setPanelOpened] = useState(diffPanelOpen);
+  if (diffPanelOpen && !panelOpened) setPanelOpened(true);
   const run = useActiveRun(currentRunId);
   const { diffPromptContexts, setDiffPromptContexts, addDiffPromptContext, removeDiffPromptContext } = useDiffPromptContexts();
   const [diffPanelMaximized, setDiffPanelMaximized] = useState(false);
@@ -1125,27 +1133,38 @@ function ThreadChatRuntime({
           onOpenSubagent={onOpenSubagent}
         />
       </ThreadChatPanel>
-      {sideThread ? null : <ThreadDiffPanel
-        entries={diff.diffEntries}
-        open={diffPanelOpen}
-        agentRunning={runActive}
-        onOpenChange={onDiffPanelOpenChange}
-        diff={diff.threadDiff}
-        diffScope={diff.diffScope}
-        onDiffScopeChange={diff.setDiffScope}
-        projectId={projectId}
-        threadId={threadId}
-        pullRequestNumber={thread?.pullRequest?.number ?? composerGitStatus?.pullRequest?.number}
-        maximized={showMaximizedDiffPanel}
-        onMaximizedChange={setDiffPanelMaximized}
-        onAddPromptContext={addDiffPromptContext}
-        onFixPullRequestChecks={handleFixPullRequestChecks}
-        fixPullRequestChecksDisabled={actionsDisabled}
-        deepLink={diffDeepLink ?? diff.selectedDiffLink}
-        pullRequestLink={pullRequestLink}
-        sideThreadLink={sideThreadLink}
-        subagentLink={openedSubagent}
-      />}
+      {sideThread || !panelOpened ? null : (
+        <Suspense fallback={diffPanelOpen ? (
+          <aside
+            id="thread-changes-panel"
+            aria-label="Loading workspace panel"
+            aria-busy="true"
+            className="flex-1 bg-background lg:w-[calc(100%-420px)] lg:flex-none lg:border-l lg:border-border/70"
+          />
+        ) : null}>
+          <ThreadDiffPanel
+            entries={diff.diffEntries}
+            open={diffPanelOpen}
+            agentRunning={runActive}
+            onOpenChange={onDiffPanelOpenChange}
+            diff={diff.threadDiff}
+            diffScope={diff.diffScope}
+            onDiffScopeChange={diff.setDiffScope}
+            projectId={projectId}
+            threadId={threadId}
+            pullRequestNumber={thread?.pullRequest?.number ?? composerGitStatus?.pullRequest?.number}
+            maximized={showMaximizedDiffPanel}
+            onMaximizedChange={setDiffPanelMaximized}
+            onAddPromptContext={addDiffPromptContext}
+            onFixPullRequestChecks={handleFixPullRequestChecks}
+            fixPullRequestChecksDisabled={actionsDisabled}
+            deepLink={diffDeepLink ?? diff.selectedDiffLink}
+            pullRequestLink={pullRequestLink}
+            sideThreadLink={sideThreadLink}
+            subagentLink={openedSubagent}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

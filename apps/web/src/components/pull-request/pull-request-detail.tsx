@@ -28,7 +28,7 @@ import {
   Tag,
   Users,
 } from "lucide-react";
-import { lazy, startTransition, Suspense, useEffect, useState } from "react";
+import { lazy, startTransition, Suspense, useState } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
 import { GitHubLogo } from "#/components/icons/github-logo";
@@ -50,8 +50,7 @@ import { PullRequestMergeButton } from "./pull-request-merge";
 import { PullRequestProperty } from "./pull-request-property";
 import { PullRequestStatus } from "./pull-request-status";
 
-const loadCodeTab = () => import("./pull-request-code-tab");
-const PullRequestCodeTab = lazy(() => loadCodeTab().then((module) => ({ default: module.PullRequestCodeTab })));
+const PullRequestCodeTab = lazy(() => import("./pull-request-code-tab").then((module) => ({ default: module.PullRequestCodeTab })));
 
 type DetailTab = "overview" | "activity" | "diff";
 
@@ -421,19 +420,11 @@ export function PullRequestDetail({
   fixChecksDisabled?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("overview");
-  const showTab = (next: DetailTab) => startTransition(() => setTab(next));
   const queryClient = useQueryClient();
   const query = useProjectPullRequest(projectId, number);
   const merge = useMergePullRequest(projectId, number);
   const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number], predicate: (query) => query.getObserversCount() > 0 });
   const detail = query.data?.pullRequest;
-  const headSha = detail?.headSha;
-
-  useEffect(() => {
-    if (!headSha) return;
-    prefetchProjectPullRequestFiles(queryClient, projectId, number, headSha);
-    loadCodeTab().catch(() => undefined);
-  }, [headSha, number, projectId, queryClient]);
 
   if (query.isPending) return <DetailGhost />;
   if (query.error || !detail) {
@@ -447,6 +438,10 @@ export function PullRequestDetail({
     );
   }
 
+  const showTab = (next: DetailTab) => {
+    if (next === "diff") prefetchProjectPullRequestFiles(queryClient, projectId, number, detail.headSha);
+    startTransition(() => setTab(next));
+  };
   const reference = `${repositoryName(detail.htmlUrl)}#${detail.number}`;
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["project", projectId, "pull", number] });
 

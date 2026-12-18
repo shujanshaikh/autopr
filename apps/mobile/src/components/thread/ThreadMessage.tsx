@@ -26,7 +26,7 @@ import {
 } from "react-native";
 
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { messageParts, type MessagePartView } from "../../lib/messages";
+import { filePartKey, messageParts, type FileMessagePartView, type MessagePartView } from "../../lib/messages";
 import type { ThreadDisplayMessage } from "../../lib/threadStreamState";
 import { confirmOpenExternalUrl, openExternalUrl } from "../../lib/openUrl";
 import { exploreGroupSummary, fileDirectoryLabel } from "../../lib/toolPresentation";
@@ -47,7 +47,7 @@ function keyed<T>(items: readonly T[], baseKey: (item: T, index: number) => stri
 }
 
 function trustedImageParts(parts: MessagePartView[]) {
-  const images: Array<Extract<MessagePartView, { kind: "file" }>> = [];
+  const images: FileMessagePartView[] = [];
   for (const part of parts) {
     if (part.kind !== "file" || !part.mediaType.startsWith("image/")) continue;
     const url = trustedAttachmentImageUrl(part.url);
@@ -559,7 +559,7 @@ function messageContent(
   return {
     textParts: text,
     images: trustedImageParts(parts),
-    files: parts.filter((part) => part.kind === "file" && !part.mediaType.startsWith("image/")),
+    files: parts.filter((part): part is FileMessagePartView => part.kind === "file" && !part.mediaType.startsWith("image/")),
     timestamp: timeLabel(updatedAt ?? createdAt),
     assistantRun: runPresentation(metadata),
     copyText: text.map((part) => part.kind === "text" ? part.text : "").join("\n\n"),
@@ -571,6 +571,10 @@ type MessageContent = ReturnType<typeof messageContent>;
 function UserMessage({ message, content }: { message: ThreadDisplayMessage; content: MessageContent }) {
   const theme = useAppTheme();
   const { textParts, images, files, timestamp, copyText } = content;
+  const userImageStyle = useMemo(
+    () => [styles.userImage, { backgroundColor: theme.surface }],
+    [theme.surface],
+  );
 
   return (
     <View style={styles.userMessage}>
@@ -578,15 +582,16 @@ function UserMessage({ message, content }: { message: ThreadDisplayMessage; cont
         {keyed(textParts, (part) => part.kind === "text" ? part.text : part.kind).map(({ item: part, key }) => part.kind === "text"
           ? <RichMessageText inverted key={`${message.messageId}:text:${key}`} onOpenLink={openExternalUrl} value={part.text} />
           : null)}
-        {keyed(images, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+        {keyed(images, filePartKey).map(({ item: part, key }) => (
           <RemoteImage
             accessibilityLabel={part.filename ?? "Attached image"}
+            cacheKey={part.r2Key}
             key={`${message.messageId}:image:${key}`}
-            style={[styles.userImage, { backgroundColor: theme.surface }]}
+            style={userImageStyle}
             url={part.url}
           />
-        ) : null)}
-        {keyed(files, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+        ))}
+        {keyed(files, filePartKey).map(({ item: part, key }) => (
           <Pressable
             accessibilityRole="link"
             key={`${message.messageId}:file:${key}`}
@@ -599,7 +604,7 @@ function UserMessage({ message, content }: { message: ThreadDisplayMessage; cont
             </Text>
             <ExternalLink color={theme.faint} size={14} />
           </Pressable>
-        ) : null)}
+        ))}
       </View>
       <View style={styles.messageMeta}>
         {isAutopilotWakeMetadata(message.metadata) ? (
@@ -645,6 +650,10 @@ function AssistantMessage({
 }) {
   const theme = useAppTheme();
   const { textParts, images, files, timestamp, assistantRun, copyText } = content;
+  const assistantImageStyle = useMemo(
+    () => [styles.assistantImage, { backgroundColor: theme.surfaceSoft }],
+    [theme.surfaceSoft],
+  );
 
   return (
     <View style={styles.assistantMessage}>
@@ -657,15 +666,16 @@ function AssistantMessage({
       {keyed(textParts, (part) => part.kind === "text" ? part.text : part.kind).map(({ item: part, key }) => part.kind === "text"
         ? <RichMessageText key={`${message.messageId}:text:${key}`} value={part.text} />
         : null)}
-      {keyed(images, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+      {keyed(images, filePartKey).map(({ item: part, key }) => (
         <RemoteImage
           accessibilityLabel={part.filename ?? "Attached image"}
+          cacheKey={part.r2Key}
           key={`${message.messageId}:image:${key}`}
-          style={[styles.assistantImage, { backgroundColor: theme.surfaceSoft }]}
+          style={assistantImageStyle}
           url={part.url}
         />
-      ) : null)}
-      {keyed(files, (part) => part.kind === "file" ? `${part.url}:${part.filename ?? ""}` : part.kind).map(({ item: part, key }) => part.kind === "file" ? (
+      ))}
+      {keyed(files, filePartKey).map(({ item: part, key }) => (
         <Pressable
           accessibilityRole="link"
           key={`${message.messageId}:file:${key}`}
@@ -678,7 +688,7 @@ function AssistantMessage({
           </Text>
           <ExternalLink color={theme.faint} size={14} />
         </Pressable>
-      ) : null)}
+      ))}
       {(timestamp || copyText) && !live ? <AssistantMeta copyText={copyText} timestamp={timestamp} /> : null}
     </View>
   );

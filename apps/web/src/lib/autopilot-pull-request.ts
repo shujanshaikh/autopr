@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { parsePullRequestKey, pullRequestKey } from "@autopr/backend/convex/lib/autopilot";
 import { Effect } from "effect";
 
@@ -10,7 +11,7 @@ import { GithubAccount } from "#/lib/github-oauth-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
 export const authorizeAutopilotPullRequest = Effect.fn("autopilot.authorizePullRequest")(function* (
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   key: string,
 ) {

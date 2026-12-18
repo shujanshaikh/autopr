@@ -9,7 +9,7 @@ import { WorkOSSession } from "#/lib/workos-session";
 const authorize = Effect.fn("authorizeGithubAppUser")(function* (request: Request) {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   const callback = new URL("/api/github/authorize/callback", request.url).toString();
-  const returnTo = getSafeAbsoluteRedirectUrl(new URL(request.url).searchParams.get("returnTo"), request.url, "/dashboard?settings=general");
+  const returnTo = getSafeAbsoluteRedirectUrl(new URL(request.url).searchParams.get("returnTo"), request.url, "/dashboard?settings=github");
   return redirect({ href: yield* startGithubAppUserAuthorization(auth.user.id, callback, returnTo) });
 });
 

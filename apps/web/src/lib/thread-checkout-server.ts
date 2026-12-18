@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { shellQuote } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { Effect, Option, type Redacted } from "effect";
 
 import { GithubApi } from "#/lib/github-api";
@@ -71,7 +72,7 @@ const assignments = (values: Record<string, string>) =>
   Object.entries(values).map(([name, value]) => `${name}=${shellQuote(value)}`).join("\n");
 
 const pullRequestStart = Effect.fnUntraced(function* (
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   pullRequestNumber: number,
   baseBranch: string,
@@ -107,7 +108,7 @@ export const renameCheckedOutBranch = (repo: SandboxRepo, from: string, to: stri
 
 export const checkoutThreadBranch = Effect.fn("checkoutThreadBranch")(function* (
   repo: SandboxRepo,
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   { baseBranch, featureBranch }: { baseBranch: string; featureBranch: string },
   token: Redacted.Redacted<string> | undefined,
@@ -134,7 +135,9 @@ start="refs/remotes/origin/$base" upstream= from=base`;
     unpushed: thread.pullRequest || thread.upstreamBranch
       ? `The branch ${featureBranch} no longer exists on origin, usually because its pull request was merged, so this machine starts it again from ${baseBranch}. Tell the user if that matters for this task.`
       : `The branch ${featureBranch} was never pushed, so this machine starts it again from ${baseBranch} without that work. Tell the user.`,
-    restored: `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`,
+    restored: thread.headSha
+      ? `The branch ${featureBranch} was restored from origin; changes that were never pushed are not on this machine. Tell the user if that matters for this task.`
+      : undefined,
   };
   return { ...checkedOut, note: notes[checkedOut.from] };
 });

@@ -346,6 +346,21 @@ describe("prepareThreadMachine", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("checks out an existing branch from origin on the thread's first machine without warning about lost work", () => {
+    const repo = remote();
+    git(repo.seed, "checkout -q -b autopr/fix");
+    const pushed = repo.commit("work");
+    git(repo.seed, "push -q origin autopr/fix");
+    const { layer, completion } = harness(repo.path, { thread: { upstreamBranch: "origin/autopr/fix" } });
+    return Effect.gen(function* () {
+      const prepared = yield* prepareThreadMachine(project(repo.origin), pending);
+
+      expect(git(repo.path, "rev-parse HEAD")).toBe(pushed);
+      expect(completion()).toMatchObject({ headSha: pushed, upstreamBranch: "origin/autopr/fix" });
+      expect(prepared.machineContext ?? "").not.toContain("restored");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("starts a recreated machine's never-pushed branch from base and says the work was lost", () => {
     const repo = remote();
     const { layer } = harness(repo.path, { thread: { headSha: "old" } });
