@@ -122,7 +122,7 @@ type ThreadChatProps = {
   onOpenSideThread?: (sideThreadId: string, draft?: ComposerInsert) => void;
   composerDraft?: ComposerInsert;
   onDiffPanelOpenChange: (open: boolean) => void;
-  onDiffCountChange: (count: number) => void;
+  onDiffCountChange: (count: number, estimated: boolean) => void;
   thread?: Doc<"threads"> | null;
   gitStatusEnabled: boolean;
   variant?: "main" | "side";
@@ -987,13 +987,17 @@ function ThreadChatRuntime({
   useMergePersistedMessages(initialMessages, status === "ready" && !serverStreaming, setMessages);
   useStreamingReply(threadId, status === "streaming" ? activeRun(thread)?.assistantMessageId : undefined, messages);
   const composerGitStatus = composerGitStatusQuery.data ?? thread?.gitStatus;
+  const workspaceChangedFiles = composerGitStatus?.hasWorkingTreeChanges
+    ? composerGitStatus.changedFiles
+    : undefined;
   const diff = useThreadChatDiff({
     projectId,
     threadId,
     messages,
     worktreePath: thread?.worktreePath,
     gitStatusInvalidatedAt: thread?.gitStatusInvalidatedAt,
-    diffEnabled: gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
+    workspaceChangedFiles,
+    diffEnabled: diffPanelOpen && gitStatusEnabled && Boolean(composerGitStatus?.isRepo),
     diffPanelOpen,
     onDiffPanelOpenChange,
     onDiffCountChange,

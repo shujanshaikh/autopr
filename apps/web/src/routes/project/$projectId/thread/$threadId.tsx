@@ -135,7 +135,7 @@ function useThreadDiffPanel({
     if (sidebarOpen) setDiffPanelOpen(false);
   }
   const diffVisible = diffPanelOpen && (!isPilot || pilotView === "chat");
-  const [diffCount, setDiffCount] = useState(0);
+  const [diffCount, setDiffCount] = useState({ count: 0, estimated: true });
 
   const handleDiffPanelOpenChange = useCallback((open: boolean) => {
     if (open) {
@@ -157,8 +157,8 @@ function useThreadDiffPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const handleDiffCountChange = useCallback((count: number) => {
-    setDiffCount(count);
+  const handleDiffCountChange = useCallback((count: number, estimated: boolean) => {
+    setDiffCount({ count, estimated });
   }, []);
 
   return { diffPanelOpen, diffVisible, diffCount, handleDiffPanelOpenChange, handleDiffCountChange };
@@ -425,7 +425,7 @@ function ProjectThreadPageContent() {
   });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
   const projectDisabled = !project;
-  const diffCount = changeCountLabel(diffPanel.diffCount, messages.earlier.more);
+  const diffCount = changeCountLabel(diffPanel.diffCount.count, diffPanel.diffCount.estimated);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
   const openSideThread = (sideThreadId: string, draft?: ComposerInsert) => {
     setSideThreadLink({ threadId: sideThreadId, draft });

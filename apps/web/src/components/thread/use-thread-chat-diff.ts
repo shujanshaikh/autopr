@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { toolSlugFromPart } from "@autopr/shared/tool-parts";
 import { extractThreadDiffEntries, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
@@ -128,12 +129,43 @@ function useWorkspaceDiffSelection({
   };
 }
 
+export function threadDiffCount({
+  diffScope,
+  scopedDiffEntries,
+  diffEntries,
+  workspaceChangedFiles,
+  worktreePath,
+}: {
+  diffScope: ThreadDiffScope;
+  scopedDiffEntries: readonly ThreadDiffEntry[] | undefined;
+  diffEntries: readonly ThreadDiffEntry[];
+  workspaceChangedFiles?: readonly Pick<GitChangedFile, "path">[];
+  worktreePath?: string;
+}) {
+  if (scopedDiffEntries !== undefined || diffScope.kind !== "branch") {
+    return diffEntries.length;
+  }
+  const files = new Set<string>();
+  for (const entry of diffEntries) {
+    files.add(repoRelativePath(entry.file, worktreePath));
+  }
+  const absolutePaths = worktreePath ? [] : [...files].filter((path) => path.startsWith("/"));
+  for (const file of workspaceChangedFiles ?? []) {
+    const path = repoRelativePath(file.path, worktreePath);
+    if (files.has(path)) continue;
+    if (absolutePaths.some((existing) => existing.endsWith(`/${path}`))) continue;
+    files.add(path);
+  }
+  return files.size;
+}
+
 export function useThreadChatDiff({
   projectId,
   threadId,
   messages,
   worktreePath,
   gitStatusInvalidatedAt,
+  workspaceChangedFiles,
   diffEnabled,
   diffPanelOpen,
   onDiffPanelOpenChange,
@@ -144,10 +176,11 @@ export function useThreadChatDiff({
   messages: UIMessage[];
   worktreePath?: string;
   gitStatusInvalidatedAt?: number;
+  workspaceChangedFiles?: readonly Pick<GitChangedFile, "path">[];
   diffEnabled: boolean;
   diffPanelOpen: boolean;
   onDiffPanelOpenChange: (open: boolean) => void;
-  onDiffCountChange: (count: number) => void;
+  onDiffCountChange: (count: number, estimated: boolean) => void;
 }) {
   const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
     ...entry,
@@ -164,7 +197,7 @@ export function useThreadChatDiff({
     projectId,
     threadId,
     scope: diffScope,
-    enabled: diffEnabled,
+    enabled: diffEnabled && diffPanelOpen,
     watching: diffPanelOpen,
     autoRefresh: diffAutoRefresh,
     changeKey: `${gitStatusInvalidatedAt ?? 0}:${latestFileToolCall}`,
@@ -182,10 +215,15 @@ export function useThreadChatDiff({
     const branchFiles = new Set(branchEntries.map((entry) => entry.file));
     return [...branchEntries, ...toolDiffEntries.filter((toolEntry) => !branchFiles.has(toolEntry.file))];
   }, [diffScope.kind, scopedDiffEntries, toolDiffEntries]);
+  const diffCount = useMemo(
+    () => threadDiffCount({ diffScope, scopedDiffEntries, diffEntries, workspaceChangedFiles, worktreePath }),
+    [diffEntries, diffScope, scopedDiffEntries, workspaceChangedFiles, worktreePath],
+  );
 
+  const estimated = diffScope.kind === "branch" && (scopedDiffEntries === undefined || threadDiff.outdated);
   useEffect(() => {
-    onDiffCountChange(diffEntries.length);
-  }, [diffEntries.length, onDiffCountChange]);
+    onDiffCountChange(diffCount, estimated);
+  }, [diffCount, estimated, onDiffCountChange]);
 
   return {
     ...workspaceDiff,
