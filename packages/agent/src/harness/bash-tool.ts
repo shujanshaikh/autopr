@@ -339,7 +339,7 @@ const runDirect = Effect.fnUntraced(function* (
 
 export const bashTool = (session: SandboxSession): MachineTool<typeof BashInput.Type> => ({
   name: "bash",
-  description: `Run a bash command in the repository and wait for it to exit. Each call starts a new shell, so cwd and exports do not carry over. Returns the last ${OUTPUT_LINES} lines or ${OUTPUT_BYTES / 1_024} KB of output and saves longer output to a file. Use start_process for servers and watchers.`,
+  description: `Run a bash command in the repository and wait for it to exit and close its output streams. Redirect both stdout and stderr for background jobs to avoid a timeout. Each call starts a new shell, so cwd and exports do not carry over. Returns the last ${OUTPUT_LINES} lines or ${OUTPUT_BYTES / 1_024} KB of output and saves longer output to a file. Use start_process for servers and watchers.`,
   inputSchema: toolInput(BashInput),
   call: Effect.fnUntraced(function* ({ command, cwd, timeout }) {
     const seconds = Math.min(MAX_MINUTES * 60, Math.max(1, timeout ?? MAX_MINUTES * 60));
