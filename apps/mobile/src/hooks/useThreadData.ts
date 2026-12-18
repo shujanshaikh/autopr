@@ -1,8 +1,11 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { assembleAssistantParts, missingAssistantPieces, pieceCacheKey } from "@autopr/shared/assistant-pieces";
+import { assembleAssistantParts, missingAssistantPieces } from "@autopr/shared/assistant-pieces";
+import { useQueries } from "@tanstack/react-query";
 import type { UIMessage } from "ai";
 import { useAction, useQuery } from "convex/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+
+import { combineThreadPieces, threadPieceQueries } from "../lib/threadPieces";
 
 export function useThreadData(projectId: string, threadId: string) {
   const project = useQuery(api.projects.get, { projectId });
@@ -11,35 +14,11 @@ export function useThreadData(projectId: string, threadId: string) {
   const latest = useQuery(api.messages.listLatestTurn, { threadId });
   const stored = useMemo(() => earlier && latest ? [...earlier, ...latest] : undefined, [earlier, latest]);
   const hydrate = useAction(api.messages.hydrateAssistantParts);
-  const [hydrated, setHydrated] = useState<Record<string, UIMessage["parts"]>>({});
-  const [hydrationError, setHydrationError] = useState<string | null>(null);
-
-  const missing = useMemo(() => missingAssistantPieces(stored ?? [], hydrated), [hydrated, stored]);
-
-  useEffect(() => {
-    if (missing.length === 0) return;
-    let active = true;
-    void hydrate({ threadId, pieces: missing })
-      .then((results) => {
-        if (!active) return;
-        setHydrated((current) => {
-          const next = { ...current };
-          for (const result of results) {
-            next[pieceCacheKey(result)] = result.parts;
-          }
-          return next;
-        });
-        setHydrationError(null);
-      })
-      .catch((error) => {
-        if (active) {
-          setHydrationError(error instanceof Error ? error.message : "Messages could not be loaded.");
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [hydrate, missing, threadId]);
+  const queries = useMemo(
+    () => threadPieceQueries(threadId, missingAssistantPieces(stored ?? [], {}), hydrate),
+    [hydrate, stored, threadId],
+  );
+  const { hydrated, hydrationError } = useQueries({ queries, combine: combineThreadPieces });
 
   const messages = useMemo(() => (stored ?? []).map((message) => {
     const parts: UIMessage["parts"] = message.parts;
