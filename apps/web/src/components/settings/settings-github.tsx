@@ -12,10 +12,12 @@ export type GithubAccountStatus =
 
 export const GITHUB_ACCOUNT_QUERY_KEY = ["github", "account"];
 
-export function useGithubAccount() {
+export function useGithubAccount(enabled = true) {
   return useQuery({
     queryKey: GITHUB_ACCOUNT_QUERY_KEY,
+    enabled,
     retry: false,
+    staleTime: 60_000,
     queryFn: () => fetchJson<GithubAccountStatus>("/api/github/account"),
   });
 }

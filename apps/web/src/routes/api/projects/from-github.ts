@@ -26,14 +26,14 @@ const createProject = Effect.gen(function* () {
   const { repository, branch } = input;
 
   const token = yield* currentUserGithubToken;
-  const [verifiedRepo, branches] = yield* Effect.all([
+  const [verifiedRepo, verifiedBranch] = yield* Effect.all([
     GithubApi.use((github) => github.repository(token, repository.owner, repository.name)),
-    GithubApi.use((github) => github.branches(token, repository.owner, repository.name)),
+    GithubApi.use((github) => github.branch(token, repository.owner, repository.name, branch)),
   ], { concurrency: "unbounded" });
   if (verifiedRepo.id !== repository.id) {
     return yield* new ApiError({ status: 400, code: "REPOSITORY_MISMATCH", message: "GitHub repository mismatch. Refresh and try again." });
   }
-  if (!branches.some((entry) => entry.name === branch)) {
+  if (!verifiedBranch || verifiedBranch.name !== branch) {
     return yield* new ApiError({ status: 404, code: "BRANCH_NOT_FOUND", message: "That branch no longer exists on GitHub." });
   }
   yield* GithubApp.use((app) => app.repositoryToken(verifiedRepo.owner, verifiedRepo.name));
