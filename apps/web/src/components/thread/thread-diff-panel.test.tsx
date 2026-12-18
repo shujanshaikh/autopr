@@ -34,6 +34,7 @@ it("opens the requested pull request when a link first mounts the panel", async 
       diff={{ diff: undefined, pending: false, refreshing: false, error: undefined, outdated: false, refresh: vi.fn() }}
       diffScope={{ kind: "branch" }}
       onDiffScopeChange={vi.fn()}
+      workspaceChangeKey="0:none"
       pullRequestLink={{ number: 42, requestId: 1 }}
     />,
   );

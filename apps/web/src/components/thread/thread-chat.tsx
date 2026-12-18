@@ -1154,6 +1154,7 @@ function ThreadChatRuntime({
             diff={diff.threadDiff}
             diffScope={diff.diffScope}
             onDiffScopeChange={diff.setDiffScope}
+            workspaceChangeKey={diff.workspaceChangeKey}
             projectId={projectId}
             threadId={threadId}
             pullRequestNumber={thread?.pullRequest?.number ?? composerGitStatus?.pullRequest?.number}

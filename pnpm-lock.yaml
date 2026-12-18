@@ -230,6 +230,9 @@ importers:
       '@pierre/diffs':
         specifier: ^1.7.2
         version: 1.7.2(@shikijs/themes@4.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
+      '@pierre/trees':
+        specifier: ^1.4.0
+        version: 1.4.0(@pierre/theme@2.1.0)(@shikijs/themes@4.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(shiki@4.0.2)
       '@shadcn/react':
         specifier: ^0.1.0
         version: 0.1.0(@types/react@19.2.14)(react@19.2.5)
@@ -2546,6 +2549,17 @@ packages:
       react-dom:
         optional: true
       shiki:
+        optional: true
+
+  '@pierre/trees@1.4.0':
+    resolution: {integrity: sha512-UZZ004s2yGXRzAInHiQkTZYtNKYhcL2TUUdXg6LllAeLkFMQwmHV7qk7LtP5ZHmfJ2R4saC5YKg9N31xH7JIcg==}
+    peerDependencies:
+      react: ^18.3.1 || ^19.0.0
+      react-dom: ^18.3.1 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
         optional: true
 
   '@polka/url@1.0.0-next.29':
@@ -7159,6 +7173,14 @@ packages:
       rxjs:
         optional: true
 
+  preact-render-to-string@6.6.5:
+    resolution: {integrity: sha512-O6MHzYNIKYaiSX3bOw0gGZfEbOmlIDtDfWwN1JJdc/T3ihzRT6tGGSEWE088dWrEDGa1u7101q+6fzQnO9XCPA==}
+    peerDependencies:
+      preact: '>=10 || >= 11.0.0-0'
+
+  preact@11.0.0-beta.0:
+    resolution: {integrity: sha512-IcODoASASYwJ9kxz7+MJeiJhvLriwSb4y4mHIyxdgaRZp6kPUud7xytrk/6GZw8U3y6EFJaRb5wi9SrEK+8+lg==}
+
   prettier@3.9.10:
     resolution: {integrity: sha512-skGHTH1Yb9QvaTC4hWnRTzEYtCpApF0UMBPz+t/0ZPzP8ihefo/btKd+QA7pUE0fEwA1SbS/NmhyEcstdXOIdA==}
     engines: {node: '>=14'}
@@ -9860,7 +9882,7 @@ snapshots:
   '@effect/vitest@4.1.6(effect@4.1.6)(vitest@5.1.0)':
     dependencies:
       effect: 4.1.6
-      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@24.12.2)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@24.12.2)(typescript@7.0.2))(vite@8.4.3(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0))
+      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@22.19.19)(typescript@7.0.2))
 
   '@egjs/hammerjs@2.0.17':
     dependencies:
@@ -10945,6 +10967,19 @@ snapshots:
       react: 19.2.5
       react-dom: 19.2.5(react@19.2.5)
       shiki: 4.0.2
+
+  '@pierre/trees@1.4.0(@pierre/theme@2.1.0)(@shikijs/themes@4.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(shiki@4.0.2)':
+    dependencies:
+      '@pierre/theming': 1.0.2(@pierre/theme@2.1.0)(@shikijs/themes@4.0.2)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(shiki@4.0.2)
+      preact: 11.0.0-beta.0
+      preact-render-to-string: 6.6.5(preact@11.0.0-beta.0)
+    optionalDependencies:
+      react: 19.2.5
+      react-dom: 19.2.5(react@19.2.5)
+    transitivePeerDependencies:
+      - '@pierre/theme'
+      - '@shikijs/themes'
+      - shiki
 
   '@polka/url@1.0.0-next.29': {}
 
@@ -12701,7 +12736,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.15(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.0(@voidzero-dev/vite-plus-core@1.5.1(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vitest@5.1.0)
-      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.4.3(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -12768,7 +12803,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.4.3(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0))
       ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
@@ -12889,7 +12924,6 @@ snapshots:
     optionalDependencies:
       msw: 2.13.4(@types/node@20.19.39)(typescript@7.0.2)
       vite: 8.4.3(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0)
-    optional: true
 
   '@vitest/mocker@5.1.0(msw@2.13.4(@types/node@24.12.2)(typescript@7.0.2))(vite@8.4.3(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0))':
     dependencies:
@@ -12922,7 +12956,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@20.19.39)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))
+      vitest: 5.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@22.19.19)(typescript@7.0.2))
 
   '@vitest/utils@5.1.0':
     dependencies:
@@ -16444,6 +16478,12 @@ snapshots:
     dependencies:
       '@posthog/core': 1.29.13
 
+  preact-render-to-string@6.6.5(preact@11.0.0-beta.0):
+    dependencies:
+      preact: 11.0.0-beta.0
+
+  preact@11.0.0-beta.0: {}
+
   prettier@3.9.10: {}
 
   pretty-format@27.5.1:
@@ -17821,7 +17861,6 @@ snapshots:
       terser: 5.51.4
       tsx: 4.23.12
       yaml: 2.9.0
-    optional: true
 
   vite@8.4.3(@types/node@24.12.2)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0):
     dependencies:
@@ -17863,7 +17902,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@types/node': 20.19.39
-      '@vitest/browser-preview': 5.1.0(@voidzero-dev/vite-plus-core@1.5.1(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vitest@5.1.0)
+      '@vitest/browser-preview': 5.1.0(msw@2.13.4(@types/node@20.19.39)(typescript@7.0.2))(vite@8.4.3(@types/node@20.19.39)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(yaml@2.9.0))(vitest@5.1.0)
       '@vitest/ui': 5.1.0(vitest@5.1.0)
       jsdom: 28.1.0(@noble/hashes@1.8.0)
     transitivePeerDependencies:
@@ -17893,7 +17932,6 @@ snapshots:
       jsdom: 28.1.0(@noble/hashes@1.8.0)
     transitivePeerDependencies:
       - msw
-    optional: true
 
   vitest@5.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.19)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(@types/node@22.19.19)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.12)(typescript@7.0.2)(yaml@2.9.0))(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.4(@types/node@22.19.19)(typescript@7.0.2)):
     dependencies:

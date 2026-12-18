@@ -40,9 +40,9 @@ export function ThreadDiffEmptyState({ scopeLabel, branch, noTurns = false }: { 
     : <PanelMessage icon={icon} title={`No changes in ${scopeLabel.toLowerCase()}`}>Pick another view from the menu above.</PanelMessage>;
 }
 
-export function ThreadDiffErrorState({ message, onRetry }: { message?: string; onRetry: () => void }) {
+export function ThreadDiffErrorState({ title = "Could not read the changes", message, onRetry }: { title?: string; message?: string; onRetry: () => void }) {
   return (
-    <PanelMessage icon={<CircleAlert className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />} title="Could not read the changes">
+    <PanelMessage icon={<CircleAlert className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />} title={title}>
       <p>{message ?? "The machine did not answer."}</p>
       <button type="button" onClick={onRetry} className="mt-3 inline-flex h-7 items-center rounded-md border border-border px-2.5 text-xs text-foreground hover:bg-foreground/[0.04]">
         Try again

@@ -42,6 +42,9 @@ const SandboxEnvironmentView = lazy(() =>
 const SandboxTerminalView = lazy(() =>
   import("./sandbox-terminal-view").then((module) => ({ default: module.SandboxTerminalView })),
 );
+const ThreadFilesView = lazy(() =>
+  import("./thread-files-view").then((module) => ({ default: module.ThreadFilesView })),
+);
 
 export type { ThreadDiffPanelTabKind, ThreadPanelTabDefinition } from "./thread-diff-panel-tabs";
 
@@ -57,6 +60,7 @@ export type ThreadDiffPanelProps = {
   diff: ThreadDiffState;
   diffScope: ThreadDiffScope;
   onDiffScopeChange: (scope: ThreadDiffScope) => void;
+  workspaceChangeKey: string;
   projectId: string;
   threadId: string;
   pullRequestNumber?: number;
@@ -294,6 +298,7 @@ export function ThreadDiffPanel({
   diff,
   diffScope,
   onDiffScopeChange,
+  workspaceChangeKey,
   projectId,
   threadId,
   pullRequestNumber,
@@ -602,6 +607,19 @@ export function ThreadDiffPanel({
             onOpenTab={openPanelTab}
             onOpenSubagent={openSubagent}
           />
+        ) : null}
+
+        {openTabIds.has("files") ? (
+          <div className={cn("min-h-0 flex-1 flex-col overflow-hidden bg-background", renderedActiveTab === "files" ? "flex" : "hidden")}>
+            <Suspense fallback={<PanelLoading>Reading files…</PanelLoading>}>
+              <ThreadFilesView
+                projectId={projectId}
+                threadId={threadId}
+                active={open && renderedActiveTab === "files"}
+                changeKey={workspaceChangeKey}
+              />
+            </Suspense>
+          </div>
         ) : null}
 
         {streamTabs.map((streamTab) => {
