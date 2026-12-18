@@ -291,7 +291,7 @@ describe("ThreadChat branch diff gating", () => {
       enabled: false,
       watching: false,
     }));
-    expect(onDiffCountChange).toHaveBeenLastCalledWith(2);
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(2, true);
 
     rerender(
       <ThreadChat

@@ -120,7 +120,7 @@ type ThreadChatProps = {
   onOpenSideThread?: (sideThreadId: string, draft?: ComposerInsert) => void;
   composerDraft?: ComposerInsert;
   onDiffPanelOpenChange: (open: boolean) => void;
-  onDiffCountChange: (count: number) => void;
+  onDiffCountChange: (count: number, estimated: boolean) => void;
   thread?: Doc<"threads"> | null;
   gitStatusEnabled: boolean;
   variant?: "main" | "side";

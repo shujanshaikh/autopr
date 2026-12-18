@@ -124,6 +124,16 @@ describe("threadDiffCount", () => {
     })).toBe(2);
   });
 
+  it("counts nested and root files with the same name separately", () => {
+    expect(threadDiffCount({
+      diffScope: { kind: "branch" },
+      scopedDiffEntries: undefined,
+      diffEntries: [diffEntry("/repo/src/index.ts", "m1:0")],
+      workspaceChangedFiles: [changedFile("index.ts")],
+      worktreePath: "/repo",
+    })).toBe(2);
+  });
+
   it("prefers cached scopedDiffEntries when available and skips workspace fallback on non-branch scopes", () => {
     const branchEntries = [diffEntry("src/a.ts"), diffEntry("src/b.ts"), diffEntry("src/c.ts")];
     expect(threadDiffCount({
@@ -183,7 +193,7 @@ describe("useThreadChatDiff", () => {
 
     expect(mocks.fetchJson).not.toHaveBeenCalled();
     expect(result.current.threadDiff.diff).toBeUndefined();
-    expect(onDiffCountChange).toHaveBeenLastCalledWith(2);
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(2, true);
 
     rerender({ diffPanelOpen: true, gitStatusInvalidatedAt: 100 });
 
@@ -191,12 +201,12 @@ describe("useThreadChatDiff", () => {
     expect(mocks.fetchJson).toHaveBeenCalledTimes(1);
     expect(mocks.fetchJson.mock.calls[0]?.[0]).toBe("/api/project/project-1/thread/thread-1?branchDiff=1&scope=branch");
     expect(result.current.diffEntries.map((entry) => entry.file)).toEqual(["src/a.ts", "src/b.ts", "src/committed.ts"]);
-    expect(onDiffCountChange).toHaveBeenLastCalledWith(3);
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(3, false);
 
     rerender({ diffPanelOpen: false, gitStatusInvalidatedAt: 100 });
     expect(mocks.fetchJson).toHaveBeenCalledTimes(1);
     expect(result.current.diffEntries.map((entry) => entry.file)).toEqual(["src/a.ts", "src/b.ts", "src/committed.ts"]);
-    expect(onDiffCountChange).toHaveBeenLastCalledWith(3);
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(3, false);
 
     rerender({ diffPanelOpen: true, gitStatusInvalidatedAt: 100 });
     expect(mocks.fetchJson).toHaveBeenCalledTimes(1);
@@ -262,6 +272,6 @@ describe("useThreadChatDiff", () => {
       "/api/project/project-1/thread/thread-2?branchDiff=1&scope=branch&since=hash-v1",
     );
     expect(result.current.diffEntries.map((entry) => entry.file)).toEqual(["src/a.ts", "src/new.ts"]);
-    expect(onDiffCountChange).toHaveBeenLastCalledWith(2);
+    expect(onDiffCountChange).toHaveBeenLastCalledWith(2, false);
   });
 });

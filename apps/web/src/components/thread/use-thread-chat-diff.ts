@@ -149,11 +149,11 @@ export function threadDiffCount({
   for (const entry of diffEntries) {
     files.add(repoRelativePath(entry.file, worktreePath));
   }
-  const entryFiles = [...files];
+  const absolutePaths = worktreePath ? [] : [...files].filter((path) => path.startsWith("/"));
   for (const file of workspaceChangedFiles ?? []) {
     const path = repoRelativePath(file.path, worktreePath);
     if (files.has(path)) continue;
-    if (entryFiles.some((existing) => existing.endsWith(`/${path}`))) continue;
+    if (absolutePaths.some((existing) => existing.endsWith(`/${path}`))) continue;
     files.add(path);
   }
   return files.size;
@@ -180,7 +180,7 @@ export function useThreadChatDiff({
   diffEnabled: boolean;
   diffPanelOpen: boolean;
   onDiffPanelOpenChange: (open: boolean) => void;
-  onDiffCountChange: (count: number) => void;
+  onDiffCountChange: (count: number, estimated: boolean) => void;
 }) {
   const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
     ...entry,
@@ -220,9 +220,10 @@ export function useThreadChatDiff({
     [diffEntries, diffScope, scopedDiffEntries, workspaceChangedFiles, worktreePath],
   );
 
+  const estimated = diffScope.kind === "branch" && (scopedDiffEntries === undefined || threadDiff.outdated);
   useEffect(() => {
-    onDiffCountChange(diffCount);
-  }, [diffCount, onDiffCountChange]);
+    onDiffCountChange(diffCount, estimated);
+  }, [diffCount, estimated, onDiffCountChange]);
 
   return {
     ...workspaceDiff,
