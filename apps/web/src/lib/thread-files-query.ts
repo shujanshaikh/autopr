@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
-import type { ThreadDirectory, ThreadFileContent, ThreadFiles, ThreadFilesRead } from "#/lib/thread-files-server";
+import type { ThreadFileContent, ThreadFiles, ThreadFilesRead } from "#/lib/thread-files-server";
 import { useThreadRead } from "#/lib/thread-git-status-query";
 
 type ThreadFilesOptions = {
@@ -58,7 +58,7 @@ export function useReadThreadDirectory(projectId: string, threadId: string) {
     return {
       read: (directory: string) => queryClient.fetchQuery({
         queryKey: [...queryKey, directory],
-        queryFn: () => fetchJson<ThreadDirectory>(
+        queryFn: () => fetchJson<string[]>(
           filesApi(projectId, threadId, { directory }),
           { errorMessage: "Could not open the folder." },
         ),

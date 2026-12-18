@@ -86,7 +86,7 @@ export function ThreadFileView({ projectId, threadId, active, changeKey, path, o
 }) {
   const file = useThreadFile({ projectId, threadId, active, changeKey, path });
   const { name, dir } = pathParts(path);
-  const gone = file.error instanceof FetchJsonError && (file.error.status === 404 || file.error.status === 422);
+  const gone = file.error instanceof FetchJsonError && file.error.status === 404;
   const content = gone ? undefined : file.data;
 
   return (

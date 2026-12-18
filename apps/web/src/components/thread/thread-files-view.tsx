@@ -39,10 +39,9 @@ function directoriesOf(files: readonly string[]) {
   return [...directories];
 }
 
-function ToolbarButton({ label, disabled, busy, onClick, children }: {
+function ToolbarButton({ label, disabled, onClick, children }: {
   label: string;
-  disabled?: boolean;
-  busy?: boolean;
+  disabled: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -55,7 +54,6 @@ function ToolbarButton({ label, disabled, busy, onClick, children }: {
             variant="ghost"
             size="icon"
             aria-label={label}
-            aria-busy={busy}
             disabled={disabled}
             onClick={onClick}
             className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground disabled:opacity-40"
@@ -100,7 +98,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
 
   useEffect(() => {
     const connection = model.loadOnExpand(async (directory) => {
-      const { paths } = await readDirectory(directory);
+      const paths = await readDirectory(directory);
       return { paths, unloadedDirectories: paths.filter((path) => path.endsWith("/")) };
     });
     return () => connection.dispose();
@@ -126,7 +124,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
   const directories = useMemo(() => directoriesOf(files.files), [files.files]);
   const allExpanded = useFileTreeSelector(model, (current) => {
     const expanded = new Set(current.getExpandedPaths());
-    return directories.length > 0 && directories.every((directory) => expanded.has(directory));
+    return directories.every((directory) => expanded.has(directory));
   });
   const search = useFileTreeSearch(model);
   const searching = query.trim().length > 0;
@@ -146,7 +144,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
   return (
     <>
       <div className="flex h-10 shrink-0 items-center gap-1 px-2">
-        <ToolbarButton label={refreshing ? "Refreshing files" : "Refresh files"} disabled={refreshing} busy={refreshing} onClick={refresh}>
+        <ToolbarButton label={refreshing ? "Refreshing files" : "Refresh files"} disabled={refreshing} onClick={refresh}>
           <RefreshCw className="size-3.5" aria-hidden="true" />
         </ToolbarButton>
         <input
@@ -167,7 +165,7 @@ function ThreadFileTree({ projectId, threadId, files, refreshing, openPath, onOp
         />
         <ToolbarButton
           label={allExpanded ? "Collapse all folders" : "Expand all folders"}
-          disabled={searching || directories.length === 0}
+          disabled={searching}
           onClick={() => model.setExpandedPaths(allExpanded ? [] : directories)}
         >
           {allExpanded

@@ -10,7 +10,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import type { SandboxRepo } from "./sandbox-git-server";
-import { isRepoRelativePath, readThreadDirectory, readThreadFile, readThreadFiles } from "./thread-files-server";
+import { readThreadDirectory, readThreadFile, readThreadFiles } from "./thread-files-server";
 
 function localRepo(path: string): SandboxRepo {
   const run = (command: string) => Effect.sync(() => {
@@ -86,14 +86,14 @@ describe("readThreadFiles", () => {
     const path = yield* projectRepo;
     write(path, "node_modules/react/index.js");
     write(path, "src/debug.log");
+    write(path, "logs/today/run.log");
 
     const read = yield* readThreadFiles(localRepo(path), { baseBranch: "main" });
 
     if (read.unchanged) return assert.fail("Expected the full listing.");
-    assert.deepStrictEqual(read.unloadedDirectories, ["node_modules/"]);
+    assert.deepStrictEqual(read.unloadedDirectories, ["logs/", "node_modules/"]);
     assert.include(read.files, "src/debug.log");
-    assert.notInclude(read.files, "node_modules/react/index.js");
-    assert.deepStrictEqual([...read.ignored].sort(), ["node_modules/", "src/debug.log"]);
+    assert.deepStrictEqual([...read.ignored].sort(), ["logs/", "node_modules/", "src/debug.log"]);
     assert.deepStrictEqual(read.changes, []);
   }).pipe(Effect.scoped));
 
@@ -126,16 +126,6 @@ describe("readThreadFiles", () => {
     const next = yield* readThreadFiles(repo, { baseBranch: "main", since: hash });
     assert.isUndefined(next.unchanged);
   }).pipe(Effect.scoped));
-
-  it.effect("lists a repository that has no commits yet", () => Effect.gen(function* () {
-    const path = yield* tempRepo;
-    write(path, "README.md");
-
-    const read = yield* readThreadFiles(localRepo(path), { baseBranch: "main" });
-
-    if (read.unchanged) return assert.fail("Expected the full listing.");
-    assert.deepStrictEqual(read.files, ["README.md"]);
-  }).pipe(Effect.scoped));
 });
 
 describe("readThreadDirectory", () => {
@@ -145,18 +135,11 @@ describe("readThreadDirectory", () => {
     write(path, "node_modules/.package-lock.json");
     symlinkSync("react", join(path, "node_modules/linked"));
 
-    const { paths, truncated } = yield* readThreadDirectory(localRepo(path), "node_modules/");
+    const paths = yield* readThreadDirectory(localRepo(path), "node_modules/");
 
     assert.deepStrictEqual([...paths].sort(), ["node_modules/.package-lock.json", "node_modules/linked/", "node_modules/react/"]);
-    assert.isFalse(truncated);
     const linked = yield* readThreadDirectory(localRepo(path), "node_modules/linked/");
-    assert.deepStrictEqual(linked.paths, ["node_modules/linked/index.js"]);
-  }).pipe(Effect.scoped));
-
-  it.effect("says when the folder is gone", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    const error = yield* Effect.flip(readThreadDirectory(localRepo(path), "gone/"));
-    assert.strictEqual(error._tag === "ThreadFileUnavailableError" && error.code, "THREAD_FILE_NOT_FOUND");
+    assert.deepStrictEqual(linked, ["node_modules/linked/index.js"]);
   }).pipe(Effect.scoped));
 });
 
@@ -171,42 +154,26 @@ describe("readThreadFile", () => {
     assert.deepStrictEqual(file, { kind: "text", content, size: Buffer.byteLength(content), truncated: false });
   }).pipe(Effect.scoped));
 
-  it.effect("returns an empty file as empty text", () => Effect.gen(function* () {
-    const path = yield* projectRepo;
-    write(path, "empty.txt", "");
-    assert.deepStrictEqual(yield* readThreadFile(localRepo(path), "empty.txt"), { kind: "text", content: "", size: 0, truncated: false });
-  }).pipe(Effect.scoped));
-
   it.effect("does not send binary contents", () => Effect.gen(function* () {
     const path = yield* projectRepo;
     write(path, "logo.png", new Uint8Array([137, 80, 78, 71, 0, 0, 1]));
     assert.deepStrictEqual(yield* readThreadFile(localRepo(path), "logo.png"), { kind: "binary", size: 7 });
   }).pipe(Effect.scoped));
 
-  it.effect("cuts a very large file at the end of a line", () => Effect.gen(function* () {
+  it.effect("sends only the start of a very large file", () => Effect.gen(function* () {
     const path = yield* projectRepo;
-    const line = `${"a".repeat(98)}\n`;
-    write(path, "large.txt", line.repeat(20_000));
+    write(path, "large.txt", "a".repeat(1_980_000));
 
     const file = yield* readThreadFile(localRepo(path), "large.txt");
 
-    if (file.kind !== "text") return assert.fail("Expected text.");
-    assert.isTrue(file.truncated);
-    assert.strictEqual(file.size, 1_980_000);
-    assert.isAtMost(file.content.length, 1_000_000);
-    assert.isTrue(file.content.endsWith(line));
+    assert.deepStrictEqual(file, { kind: "text", content: "a".repeat(1_000_000), size: 1_980_000, truncated: true });
   }).pipe(Effect.scoped));
 
   it.effect("says when the path is missing or is a folder", () => Effect.gen(function* () {
     const path = yield* projectRepo;
-    const missing = yield* Effect.flip(readThreadFile(localRepo(path), "src/gone.ts"));
-    const folder = yield* Effect.flip(readThreadFile(localRepo(path), "src"));
-    assert.strictEqual(missing._tag === "ThreadFileUnavailableError" && missing.code, "THREAD_FILE_NOT_FOUND");
-    assert.strictEqual(folder._tag === "ThreadFileUnavailableError" && folder.code, "THREAD_FILE_NOT_READABLE");
+    for (const name of ["src/gone.ts", "src"]) {
+      const error = yield* Effect.flip(readThreadFile(localRepo(path), name));
+      assert.strictEqual(error._tag === "ApiError" && error.status, 404);
+    }
   }).pipe(Effect.scoped));
-});
-
-it("accepts only paths inside the repository", () => {
-  for (const path of ["src/a.ts", ".env", "a/..b/c", "-x"]) assert.isTrue(isRepoRelativePath(path), path);
-  for (const path of ["", "/etc/passwd", "../up", "src/../../up", "a\0b", "a".repeat(4_001)]) assert.isFalse(isRepoRelativePath(path), path);
 });

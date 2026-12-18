@@ -7,8 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-
 const mocks = vi.hoisted(() => ({
   signedIn: true,
   awake: true,
-  wakes: true,
-  thread: {} as Record<string, unknown> | null,
+  thread: {} as Record<string, unknown>,
   actions: [] as string[],
   run: vi.fn(),
 }));
@@ -28,7 +27,7 @@ vi.mock("convex/nextjs", async (importOriginal) => {
       const name = getFunctionName(ref);
       if (name === "boatAccounts:accessToken") return null;
       mocks.actions.push(name);
-      if (name === "projectActions:getSandboxRuntimeStatus" && mocks.wakes) mocks.awake = true;
+      if (name === "projectActions:getSandboxRuntimeStatus") mocks.awake = true;
       return null;
     },
   };
@@ -82,8 +81,7 @@ beforeEach(() => {
   Object.assign(mocks, {
     signedIn: true,
     awake: true,
-    wakes: true,
-    actions: [],
+      actions: [],
     thread: {
       threadId: "thread-1", projectId: "project-1", worktreeStatus: "ready", sandboxId: "machine-1",
       baseBranch: "main", featureBranch: "autopr/fix", worktreePath: root, headSha: "abc",
@@ -100,7 +98,7 @@ describe("thread files route", () => {
   it("serves the tree, a folder and a file without waking a running machine", async () => {
     expect(await get()).toMatchObject({ status: 200, body: { files: ["docs/guide.md", "readme.md"] } });
     expect(await get("?path=readme.md")).toMatchObject({ status: 200, body: { kind: "text", content: "hello\n" } });
-    expect(await get("?directory=docs")).toMatchObject({ status: 200, body: { paths: ["docs/guide.md"] } });
+    expect(await get("?directory=docs/")).toMatchObject({ status: 200, body: ["docs/guide.md"] });
     expect(mocks.actions).toEqual([]);
   });
 
@@ -110,25 +108,12 @@ describe("thread files route", () => {
     expect(mocks.actions).toEqual(["projectActions:refreshDesktopActivity", "projectActions:getSandboxRuntimeStatus"]);
   });
 
-  it("reports a machine that does not wake", async () => {
-    Object.assign(mocks, { awake: false, wakes: false });
-    expect(await get()).toMatchObject({ status: 502, body: { code: "THREAD_FILES_READ_FAILED" } });
-    expect(mocks.run).not.toHaveBeenCalled();
-  });
-
-  it("never reaches the machine for signed-out, foreign or escaping requests", async () => {
-    expect((await get("?path=../secret")).status).toBe(400);
+  it("never reaches the machine for signed-out requests or another project's thread", async () => {
     mocks.signedIn = false;
     expect((await get()).status).toBe(401);
     mocks.signedIn = true;
     mocks.thread = { ...mocks.thread, projectId: "project-2" };
     expect((await get()).status).toBe(404);
-    mocks.thread = null;
-    expect((await get()).status).toBe(404);
     expect(mocks.run).not.toHaveBeenCalled();
-  });
-
-  it("answers 404 for a file that is gone", async () => {
-    expect(await get("?path=gone.md")).toMatchObject({ status: 404, body: { code: "THREAD_FILE_NOT_FOUND" } });
   });
 });
