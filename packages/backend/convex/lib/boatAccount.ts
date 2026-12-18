@@ -23,7 +23,7 @@ const refreshClaimed = Effect.fn("BoatAccount.refresh")(function* (authorId: str
     Effect.retry({ times: 1, while: (error) => !error.revoked }),
     Effect.catch((error) => error.revoked
       ? runMutation(internal.boatAccounts.forgetRevokedInternal, { authorId, refreshToken, leaseId }).pipe(
-          Effect.orElseSucceed(() => true),
+          Effect.orElseSucceed(() => false),
           Effect.tap((forgotten) => Effect.logWarning(forgotten
             ? "Boat revoked the user's connection"
             : "Boat refused a refresh token another request may have renewed; keeping the connection")),

@@ -110,6 +110,18 @@ describe("Boat token refresh", () => {
     assert.isUndefined(store.account()?.tokens);
   }));
 
+  it.effect("does not report a disconnect it could not record", () => Effect.gen(function* () {
+    const store = boatStore({ expiresAt: Date.now() - 1 });
+    const ctx = fakeActionCtx((name, args) => {
+      if (name === "boatAccounts:forgetRevokedInternal") throw new Error("Convex is unavailable");
+      return mutations[name]!({ db: store.db }, args as never);
+    }, "owner");
+    const oauth = fakeBoatOAuth({ refresh: () => Effect.fail(new BoatOAuthError({ message: "invalid_grant", revoked: true })) });
+    const refused = yield* Effect.flip(freshBoatToken("owner").pipe(Effect.provide([actionContext(ctx), oauth])));
+    assert.strictEqual(refused.message, "Boat refused a token another request may have just renewed. Try again.");
+    expect(store.account()?.tokens).toMatchObject({ refreshToken: "boatrt_old" });
+  }));
+
   it.effect("sends an owner who disconnects back to the server's Boat key", () => Effect.gen(function* () {
     const store = boatStore({ expiresAt: Date.now() + 3_600_000 });
     const removed = yield* Effect.promise(async () => handlerOf(removeInternal)({ db: store.db } as never, { authorId: "owner" }));
