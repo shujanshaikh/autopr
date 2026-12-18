@@ -73,6 +73,21 @@ describe("createAnthropicGzipFetch", () => {
     expect(calls[1]!.init).toBe(original);
   });
 
+  it("keeps using plain JSON only for the model that recovered from a gzip rejection", async () => {
+    const url = "https://api.anthropic.com/v1/messages";
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: jsonOfExactUtf8Bytes(8_192),
+    };
+    const responses = [415, 200, 200, 200];
+    const { calls, wrapped, baseFetch } = makeRecorder(() => new Response(null, { status: responses.shift() }));
+    expect((await wrapped(url, init)).ok).toBe(true);
+    await wrapped(url, init);
+    await createAnthropicGzipFetch(baseFetch)(url, init);
+    expect(calls.map((call) => new Headers(call.init?.headers).get("content-encoding"))).toEqual(["gzip", null, null, "gzip"]);
+  });
+
   it("does not replay an ambiguous server failure", async () => {
     const { calls, wrapped } = makeRecorder(() => new Response(null, { status: 500 }));
     await wrapped("https://api.anthropic.com/v1/messages", {

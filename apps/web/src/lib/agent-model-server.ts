@@ -68,7 +68,9 @@ function isJsonContentType(contentType: string | null): boolean {
 export function createAnthropicGzipFetch(
   baseFetch: FetchLike = (input, init) => fetch(input, init),
 ): FetchLike {
+  let gzipRejected = false;
   return async (input, init) => {
+    if (gzipRejected) return baseFetch(input, init);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const body = init?.body;
     if (method !== "POST" || (typeof body !== "string" && !(body instanceof Uint8Array))) {
@@ -89,14 +91,14 @@ export function createAnthropicGzipFetch(
     const response = await baseFetch(input, { ...init, headers, body: compressed });
     if (response.status !== 400 && response.status !== 415) return response;
     await response.body?.cancel().catch(() => {});
-    return baseFetch(input, init);
+    const plain = await baseFetch(input, init);
+    if (plain.ok) gzipRejected = true;
+    return plain;
   };
 }
 
-const anthropicFetch = createAnthropicGzipFetch();
-
 function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse): HarnessModel {
-  const model = createAnthropic({ apiKey, fetch: anthropicFetch })(selection.model);
+  const model = createAnthropic({ apiKey, fetch: createAnthropicGzipFetch() })(selection.model);
   const effort = selection.reasoningEffort;
   if (use === "utility") {
     return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } };
