@@ -117,6 +117,8 @@ export default defineSchema({
     authorId: v.string(),
     favoriteModelKeys: v.optional(v.array(v.string())),
     ...userPreferencesPatchFields,
+    wallpaperKeys: v.optional(v.array(v.string())),
+    activeWallpaperKey: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

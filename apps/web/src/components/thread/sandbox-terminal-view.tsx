@@ -6,8 +6,10 @@ import { useAction } from "convex/react";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAppearance, useCodeText } from "#/lib/appearance";
 import { usePalette } from "#/lib/palette";
 import { reloadForStaleChunk } from "#/lib/stale-chunk-reload";
+import { useLatestRef } from "#/lib/use-latest-ref";
 
 import { SandboxPausedPrompt } from "./sandbox-paused-prompt";
 import { useSandboxPresence } from "./use-sandbox-presence";
@@ -62,6 +64,9 @@ export function SandboxTerminalView({ projectId, threadId, active, agentRunning 
   const refreshDesktopActivity = useAction(api.projectActions.refreshDesktopActivity);
   const { resolvedTheme } = useTheme();
   const palette = usePalette();
+  const { colors } = useAppearance();
+  const fontSize = useCodeText().fontSize + 1;
+  const fontSizeRef = useLatestRef(fontSize);
   const [connection, setConnection] = useState<{ websocketUrl: string; attempt: number; xterm: typeof import("@xterm/xterm"); fit: typeof import("@xterm/addon-fit") }>();
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -125,7 +130,7 @@ export function SandboxTerminalView({ projectId, threadId, active, agentRunning 
     const terminal = new connection.xterm.Terminal({
       cursorBlink: true,
       fontFamily: getComputedStyle(container).getPropertyValue("--font-mono").trim() || "monospace",
-      fontSize: 13,
+      fontSize: fontSizeRef.current,
       scrollback: 5_000,
       theme: terminalTheme(container),
     });
@@ -222,7 +227,7 @@ export function SandboxTerminalView({ projectId, threadId, active, agentRunning 
       if (fitAddonRef.current === fitAddon) fitAddonRef.current = null;
       container.replaceChildren();
     };
-  }, [connection, noteOutput]);
+  }, [connection, fontSizeRef, noteOutput]);
 
   useEffect(() => {
     if (terminalRef.current) terminalRef.current.options.disableStdin = paused;
@@ -232,7 +237,14 @@ export function SandboxTerminalView({ projectId, threadId, active, agentRunning 
     const terminal = terminalRef.current;
     const container = containerRef.current;
     if (terminal && container) terminal.options.theme = terminalTheme(container);
-  }, [palette, resolvedTheme]);
+  }, [colors, palette, resolvedTheme]);
+
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal || terminal.options.fontSize === fontSize) return;
+    terminal.options.fontSize = fontSize;
+    if (containerRef.current?.offsetWidth) fitAddonRef.current?.fit();
+  }, [fontSize]);
 
   useEffect(() => {
     if (!active) return;

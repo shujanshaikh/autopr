@@ -231,6 +231,7 @@ export function ThreadFilesView({ projectId, threadId, active, changeKey }: {
           active={active}
           changeKey={changeKey}
           path={openPath}
+          onOpenPath={setOpenPath}
           onClose={() => setOpenPath(undefined)}
         />
       ) : null}

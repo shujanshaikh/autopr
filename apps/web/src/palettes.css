@@ -308,7 +308,7 @@
   --p-on-primary: var(--pd-on-primary);
 }
 
-:root[data-palette]:not([data-palette="autopr"]) {
+:root[data-palette]:is([data-custom-colors], :not([data-palette="autopr"])) {
   --background: var(--p-bg);
   --foreground: var(--p-fg);
   --card: var(--p-panel);
@@ -342,19 +342,19 @@
   --sidebar-ring: var(--p-primary);
 }
 
-:root.dark[data-palette]:not([data-palette="autopr"]) {
+:root.dark[data-palette]:is([data-custom-colors], :not([data-palette="autopr"])) {
   --popover: color-mix(in oklab, var(--p-fg) 7%, var(--p-panel));
   --primary-text: color-mix(in oklab, var(--p-primary) 75%, white);
   --secondary-foreground: color-mix(in oklab, var(--p-primary) 75%, var(--p-fg));
 }
 
-:root[data-palette]:not([data-palette="autopr"]) .project-shell {
+:root[data-palette]:is([data-custom-colors], :not([data-palette="autopr"])) .project-shell {
   --sidebar: var(--p-sidebar);
   --sidebar-accent: color-mix(in oklab, var(--p-fg) 8%, var(--p-sidebar));
   --sidebar-border: var(--p-border);
 }
 
-:root[data-palette]:not([data-palette="autopr"]) .project-shell .workspace-panel {
+:root[data-palette]:is([data-custom-colors], :not([data-palette="autopr"])) .project-shell .workspace-panel {
   --background: var(--p-panel);
   --card: var(--p-panel);
   --muted: color-mix(in oklab, var(--p-fg) 6%, var(--p-panel));
@@ -364,6 +364,6 @@
 }
 
 :root:not(.dark) .sd-render a:hover,
-:root.dark[data-palette]:not([data-palette="autopr"]) .sd-render a:hover {
+:root.dark[data-palette]:is([data-custom-colors], :not([data-palette="autopr"])) .sd-render a:hover {
   opacity: 1;
 }

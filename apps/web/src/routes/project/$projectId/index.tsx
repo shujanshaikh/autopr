@@ -304,7 +304,7 @@ function ProjectOverviewPage() {
                     void startThread();
                   }
                 }}
-                className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
+                className="w-full resize-none bg-transparent text-[length:calc(14px*var(--chat-text-scale))] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
                 style={{ minHeight: "52px", maxHeight: "200px" }}
               />
             </div>

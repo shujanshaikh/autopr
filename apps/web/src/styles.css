@@ -45,6 +45,18 @@
 :root {
   --ease-ui-snappy: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-ui-smooth: cubic-bezier(0.2, 0, 0, 1);
+  --chat-text-scale: 1;
+  --code-text-size: 12px;
+  --code-line-height: 19px;
+  --diff-blue: oklch(0.5 0.16 252);
+  --diff-orange: oklch(0.58 0.16 50);
+  --diff-added: var(--framer-success);
+  --diff-deleted: var(--framer-gradient-coral);
+}
+
+:root.dark {
+  --diff-blue: oklch(0.7 0.14 250);
+  --diff-orange: oklch(0.74 0.15 58);
 }
 
 .autopr-terminal {
@@ -292,6 +304,60 @@
   background-position: 3px 3px;
   mask-image: radial-gradient(ellipse 70% 45% at 30% 0%, black, transparent);
   -webkit-mask-image: radial-gradient(ellipse 70% 45% at 30% 0%, black, transparent);
+}
+
+.wallpaper-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.wallpaper[data-effect="blur"] .wallpaper-image {
+  filter: blur(16px);
+  transform: scale(1.08);
+}
+
+.wallpaper[data-effect="grayscale"] .wallpaper-image {
+  filter: grayscale(1);
+}
+
+.wallpaper[data-effect="dither"] {
+  filter: url("#wallpaper-dither");
+}
+
+.wallpaper[data-effect="dither"]::after {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAAAAADhZOFXAAAAU0lEQVR42gFIALf/AACAIKAIiCioAMBA4GDISOhoADCwEJA4uBiYAPBw0FD4eNhYAAyMLKwEhCSkAMxM7GzERORkADy8HJw0tBSUAPx83Fz0dNRUL4Qfgdhu48AAAAAASUVORK5CYII=");
+  background-size: 16px 16px;
+  image-rendering: pixelated;
+  opacity: 0.25;
+  content: "";
+}
+
+.wallpaper-scrim {
+  background: color-mix(in srgb, var(--background) 28%, transparent);
+}
+
+.new-thread-canvas:has(.wallpaper) .new-thread-toolbar {
+  margin-bottom: 0.5rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.new-thread-canvas:has(.wallpaper) .new-thread-menu button {
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  color: var(--foreground);
+}
+
+@media (max-width: 767px) {
+  .new-thread-canvas .wallpaper-scrim {
+    background:
+      linear-gradient(to top, color-mix(in srgb, var(--background) 92%, transparent) 45%, transparent 75%),
+      color-mix(in srgb, var(--background) 20%, transparent);
+  }
 }
 
 .autopr-sub-agent-activity {
@@ -574,7 +640,7 @@
 }
 
 .sd-render-soft {
-  font-size: 13px;
+  font-size: calc(13px * var(--chat-text-scale));
   line-height: 1.7;
   color: var(--muted-foreground);
 }
@@ -697,8 +763,8 @@
   --diffs-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", "Courier New", monospace;
   --diffs-header-font-family: var(--font-sans);
-  --diffs-font-size: 12px;
-  --diffs-line-height: 19px;
+  --diffs-font-size: var(--code-text-size);
+  --diffs-line-height: var(--code-line-height);
   --diffs-gap-fallback: 4px;
 
   --diffs-light-bg: var(--project-panel, var(--background));
@@ -707,17 +773,17 @@
   --diffs-bg-context-override: color-mix(in srgb, var(--project-panel-soft, var(--muted)) 72%, var(--project-panel, var(--background)));
   --diffs-bg-context-gutter-override: color-mix(in srgb, var(--project-panel-soft, var(--muted)) 88%, var(--project-panel, var(--background)));
   --diffs-bg-separator-override: var(--project-line, var(--border));
-  --diffs-bg-addition-override: color-mix(in srgb, var(--framer-success) 12%, var(--project-panel, var(--background)));
-  --diffs-bg-addition-number-override: color-mix(in srgb, var(--framer-success) 19%, var(--project-panel, var(--background)));
-  --diffs-bg-deletion-override: color-mix(in srgb, var(--framer-gradient-coral) 12%, var(--project-panel, var(--background)));
-  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--framer-gradient-coral) 19%, var(--project-panel, var(--background)));
+  --diffs-bg-addition-override: color-mix(in srgb, var(--diff-added) 12%, var(--project-panel, var(--background)));
+  --diffs-bg-addition-number-override: color-mix(in srgb, var(--diff-added) 19%, var(--project-panel, var(--background)));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--diff-deleted) 12%, var(--project-panel, var(--background)));
+  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--diff-deleted) 19%, var(--project-panel, var(--background)));
   --diffs-bg-selection-override: color-mix(in srgb, var(--framer-accent-blue) 18%, var(--project-panel, var(--background)));
   --diffs-fg-number-override: color-mix(in srgb, var(--framer-ink-muted) 78%, transparent);
 
-  --diffs-added-light: color-mix(in srgb, var(--framer-success) 54%, black);
-  --diffs-added-dark: var(--framer-success);
-  --diffs-deleted-light: color-mix(in srgb, var(--framer-gradient-coral) 62%, black);
-  --diffs-deleted-dark: var(--framer-gradient-coral);
+  --diffs-added-light: color-mix(in srgb, var(--diff-added) 54%, black);
+  --diffs-added-dark: var(--diff-added);
+  --diffs-deleted-light: color-mix(in srgb, var(--diff-deleted) 62%, black);
+  --diffs-deleted-dark: var(--diff-deleted);
   --diffs-modified-light: color-mix(in srgb, var(--framer-accent-blue) 64%, black);
   --diffs-modified-dark: var(--framer-accent-blue);
 }

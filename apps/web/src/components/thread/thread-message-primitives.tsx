@@ -20,7 +20,7 @@ import { Shimmer } from "#/components/ai-elements/shimmer";
 import { VideoAttachmentPreview } from "#/components/thread/video-attachment";
 
 export const USER_MESSAGE_BUBBLE_CLASS =
-  "rounded-[var(--radius-xl)] bg-foreground/[0.06] px-3.5 py-2.5 text-[14px] leading-[1.65] text-foreground [overflow-wrap:anywhere]";
+  "rounded-[var(--radius-xl)] bg-foreground/[0.06] px-3.5 py-2.5 text-[length:calc(14px*var(--chat-text-scale))] leading-[1.65] text-foreground [overflow-wrap:anywhere]";
 
 export type PromptAttachmentPreview = {
   id?: string;

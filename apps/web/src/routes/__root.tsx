@@ -4,6 +4,7 @@ import { TanStackDevtools } from '@tanstack/react-devtools'
 import { useEffect } from 'react'
 
 import appCss from '../styles.css?url'
+import { appearanceScript } from '../lib/appearance'
 import { paletteScript } from '../lib/palette'
 import { reloadForStaleChunk } from '../lib/stale-chunk-reload'
 import { Providers } from '../providers'
@@ -87,7 +88,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: paletteScript }} />
+        <script dangerouslySetInnerHTML={{ __html: `${paletteScript};${appearanceScript}` }} />
         <HeadContent />
       </head>
       <body>

@@ -6,6 +6,7 @@ const sendBehaviorValidator = v.union(v.literal("queue"), v.literal("interrupt")
 const sandboxRetentionDaysValidator = v.union(v.literal(7), v.literal(14), v.literal(30));
 const commitStyleValidator = v.union(v.literal("repository"), v.literal("conventional"), v.literal("custom"));
 const branchNamingValidator = v.union(v.literal("static"), v.literal("semantic"), v.literal("custom"));
+const wallpaperEffectValidator = v.union(v.literal("none"), v.literal("dither"), v.literal("blur"), v.literal("grayscale"));
 
 export const userPreferencesValidator = v.object({
   sidebarPages: v.array(sidebarPageValidator),
@@ -19,6 +20,7 @@ export const userPreferencesValidator = v.object({
   commitInstructions: v.string(),
   branchNaming: branchNamingValidator,
   branchInstructions: v.string(),
+  wallpaperEffect: wallpaperEffectValidator,
 });
 
 export const userPreferencesPatchFields = {
@@ -33,6 +35,7 @@ export const userPreferencesPatchFields = {
   commitInstructions: v.optional(v.string()),
   branchNaming: v.optional(branchNamingValidator),
   branchInstructions: v.optional(v.string()),
+  wallpaperEffect: v.optional(wallpaperEffectValidator),
 };
 
 export type UserPreferences = Infer<typeof userPreferencesValidator>;
@@ -42,6 +45,7 @@ export type SendBehavior = Infer<typeof sendBehaviorValidator>;
 export type SandboxRetentionDays = Infer<typeof sandboxRetentionDaysValidator>;
 export type CommitStyle = Infer<typeof commitStyleValidator>;
 export type BranchNaming = Infer<typeof branchNamingValidator>;
+export type WallpaperEffect = Infer<typeof wallpaperEffectValidator>;
 export type GitConventions = Pick<UserPreferences, "commitStyle" | "commitInstructions" | "branchNaming" | "branchInstructions">;
 
 export const SIDEBAR_PAGES: readonly SidebarPage[] = ["pulls", "drive"];
@@ -58,6 +62,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   commitInstructions: "",
   branchNaming: "static",
   branchInstructions: "",
+  wallpaperEffect: "none",
 };
 
 export function userPreferencesFrom(row: Partial<UserPreferences> | null | undefined): UserPreferences {
@@ -73,6 +78,7 @@ export function userPreferencesFrom(row: Partial<UserPreferences> | null | undef
     commitInstructions: row?.commitInstructions ?? DEFAULT_USER_PREFERENCES.commitInstructions,
     branchNaming: row?.branchNaming ?? DEFAULT_USER_PREFERENCES.branchNaming,
     branchInstructions: row?.branchInstructions ?? DEFAULT_USER_PREFERENCES.branchInstructions,
+    wallpaperEffect: row?.wallpaperEffect ?? DEFAULT_USER_PREFERENCES.wallpaperEffect,
   };
 }
 

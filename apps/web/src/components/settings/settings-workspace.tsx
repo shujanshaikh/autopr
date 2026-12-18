@@ -12,6 +12,7 @@ import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  Contrast,
   GitBranch,
   HardDrive,
   FolderGit2,
@@ -21,8 +22,7 @@ import {
   Settings2,
   type LucideIcon,
 } from "lucide-react";
-import { useTheme } from "next-themes";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useState } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { BoatLogo } from "#/components/icons/boat-logo";
@@ -30,7 +30,6 @@ import { GitHubLogo } from "#/components/icons/github-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { PALETTES, setPalette, usePalette } from "#/lib/palette";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
 import {
@@ -41,6 +40,7 @@ import {
   type UserPreferences,
 } from "@autopr/backend/convex/lib/userPreferences";
 
+import { SettingsAppearance } from "./settings-appearance";
 import { SettingsDrive } from "./settings-drive";
 import { SettingsGit } from "./settings-git";
 import { DEFAULT_SETTINGS_TAB, type SettingsTab } from "./settings-tab";
@@ -64,9 +64,17 @@ const SETTINGS_TABS = [
     id: "general",
     label: "General",
     group: "Account",
-    description: "Appearance, interface, input, and your account.",
-    keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
+    description: "Interface, input, and your account.",
+    keywords: "interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
     icon: Settings2,
+  },
+  {
+    id: "appearance",
+    label: "Appearance",
+    group: "Account",
+    description: "How Autopr looks on this device. Wallpapers follow your account.",
+    keywords: "theme dark light system mode palette color colors accent background wallpaper image gif dither blur chat text font size code diff split unified color blind markdown preview hidden tests generated",
+    icon: Contrast,
   },
   {
     id: "github",
@@ -237,120 +245,12 @@ function SettingsAccountFooter() {
   );
 }
 
-const MODE_OPTIONS = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-] as const;
-
-function PalettePreview({ className, ...props }: ComponentProps<"span">) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn("relative block aspect-[3/2] w-full overflow-hidden bg-(--p-sidebar)", className)}
-      {...props}
-    >
-      <span className="absolute top-[11%] left-[6%] h-[7%] w-[11%] rounded-full bg-(--p-border)" />
-      <span className="absolute top-[11%] right-0 bottom-0 left-[24%] rounded-tl-md border-t border-l border-(--p-border) bg-(--p-panel)">
-        <span className="absolute top-[16%] left-[10%] h-[5%] w-[46%] rounded-full bg-(--p-fg) opacity-70" />
-        <span className="absolute top-[29%] left-[10%] h-[5%] w-[30%] rounded-full bg-(--p-muted) opacity-70" />
-        <span className="absolute right-[8%] bottom-[14%] left-[10%] h-[26%] rounded-md border border-(--p-border) bg-(--p-bg)">
-          <span className="absolute top-1/2 right-[7%] size-1.5 -translate-y-1/2 rounded-full bg-(--p-primary)" />
-        </span>
-      </span>
-    </span>
-  );
-}
-
-function TileRadio({
-  name,
-  label,
-  checked,
-  onSelect,
-  className,
-  children,
-}: {
-  name: string;
-  label: string;
-  checked: boolean;
-  onSelect: () => void;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className={cn("group flex min-w-0 cursor-pointer flex-col items-center gap-1.5", className)}>
-      <input type="radio" name={name} checked={checked} onChange={onSelect} className="peer sr-only" />
-      <span className="relative block w-full overflow-hidden rounded-md border border-border/80 transition-colors peer-not-checked:group-hover:border-foreground/30 peer-checked:border-primary peer-checked:ring-1 peer-checked:ring-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-foreground">
-        {children}
-      </span>
-      <span className="max-w-full truncate text-xs text-muted-foreground peer-checked:text-foreground">{label}</span>
-    </label>
-  );
-}
-
 function GeneralSettings() {
-  const { theme, setTheme } = useTheme();
-  const palette = usePalette();
   const { user, signOut } = useAuth();
-  const mode = theme ?? "dark";
   const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(" ");
 
   return (
     <div className="flex flex-col gap-8">
-      <SettingsSection title="Appearance">
-        <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
-          <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-medium text-foreground">Mode</p>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-              Follow your system, or keep Autopr light or dark on this device.
-            </p>
-          </div>
-          <div role="radiogroup" aria-label="Mode" className="flex gap-2.5">
-            {MODE_OPTIONS.map((option) => (
-              <TileRadio
-                key={option.value}
-                name="mode"
-                label={option.label}
-                checked={mode === option.value}
-                onSelect={() => setTheme(option.value)}
-                className="w-16"
-              >
-                <PalettePreview className={option.value === "dark" ? "palette-dark" : "palette-light"} />
-                {option.value === "system" ? (
-                  <PalettePreview className="palette-dark absolute inset-0 [clip-path:inset(0_0_0_50%)]" />
-                ) : null}
-              </TileRadio>
-            ))}
-          </div>
-        </div>
-      </SettingsSection>
-
-      <section aria-label="Theme" className="flex flex-col gap-2.5">
-        <div>
-          <h2 className="text-[13px] font-medium text-foreground">Theme</h2>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            Each theme has a light and a dark version that follows your mode.
-          </p>
-        </div>
-        <div
-          role="radiogroup"
-          aria-label="Theme"
-          className="grid grid-cols-3 gap-x-3 gap-y-4 rounded-lg border border-border/70 bg-card/40 p-4 sm:grid-cols-5"
-        >
-          {PALETTES.map((option) => (
-            <TileRadio
-              key={option.id}
-              name="palette"
-              label={option.label}
-              checked={palette === option.id}
-              onSelect={() => setPalette(option.id)}
-            >
-              <PalettePreview data-palette={option.id} />
-            </TileRadio>
-          ))}
-        </div>
-      </section>
-
       <InterfaceAndInputSettings />
 
       <SettingsSection title="Account">
@@ -483,6 +383,7 @@ function InterfaceAndInputSettings() {
 
 function SettingsPanel({ activeTab }: { activeTab: SettingsTab }) {
   if (activeTab === "general") return <GeneralSettings />;
+  if (activeTab === "appearance") return <SettingsAppearance />;
   if (activeTab === "github") return <SettingsGithub />;
   if (activeTab === "projects") return <ProjectSettings />;
   if (activeTab === "models") return <ModelSettings />;

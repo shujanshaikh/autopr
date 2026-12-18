@@ -211,8 +211,8 @@ function OverviewTab({ detail, projectId, onActivity, onDiff, onFixChecks, fixCh
               <span className="truncate" title={detail.baseRef}>{detail.baseRef}</span>
             </span>
             <button type="button" onClick={onDiff} className="inline-flex items-center gap-1.5 rounded-md font-mono text-xs tabular-nums hover:underline" title={`${detail.changedFiles} files changed`}>
-              <span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{detail.additions.toLocaleString()}</span>
-              <span className="text-[color:var(--cohere-coral)]">−{detail.deletions.toLocaleString()}</span>
+              <span className="text-[color:var(--diff-added)]">+{detail.additions.toLocaleString()}</span>
+              <span className="text-[color:var(--diff-deleted)]">−{detail.deletions.toLocaleString()}</span>
             </button>
           </PullRequestProperty>
 

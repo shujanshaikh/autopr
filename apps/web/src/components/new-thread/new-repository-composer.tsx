@@ -317,7 +317,7 @@ function ComposerForm({
           disabled={!repository}
           rows={2}
           placeholder={repository ? `Ask anything about ${repository.name}…` : "Choose a repository, then ask anything…"}
-          className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
+          className="w-full resize-none bg-transparent text-[length:calc(14px*var(--chat-text-scale))] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:cursor-not-allowed"
           style={{ minHeight: "52px", maxHeight: "200px" }}
         />
       </div>
