@@ -1,7 +1,7 @@
 import { isPromptAttachment } from "@autopr/shared/prompt-file-part";
 import { cn } from "@autopr/ui/lib/utils";
 import { GitBranch, GitCompareArrows, MessageSquare } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   Message,
@@ -23,6 +23,10 @@ import {
   UserMessageCopyButton,
   UserPromptAttachments,
 } from "#/components/thread/thread-message-primitives";
+
+const MessageResponse = lazy(() =>
+  import("#/components/ai-elements/message").then((module) => ({ default: module.MessageResponse })),
+);
 
 const ignore = () => undefined;
 
@@ -139,7 +143,6 @@ export function ThreadStartPreview({
   const otherAttachments = attachments?.filter((item) => !isPromptAttachment(item.mediaType)) ?? [];
   const trimmedPrompt = prompt?.trim() ?? "";
   const hasPrompt = Boolean(prompt || promptAttachments.length > 0 || otherAttachments.length > 0);
-  const paragraphs = prompt ? prompt.split(/\n{2,}/) : [];
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -173,13 +176,9 @@ export function ThreadStartPreview({
                             {prompt || otherAttachments.length > 0 ? (
                               <div className={cn("min-w-0 max-w-full", USER_MESSAGE_BUBBLE_CLASS)}>
                                 {prompt ? (
-                                  <div className="w-full min-w-0 text-[14px] leading-[1.7] text-foreground/85 [&>*+*]:mt-5.5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
-                                    {paragraphs.map((paragraph, index) => (
-                                      <p key={index} className="my-0 whitespace-pre-wrap text-[14px] leading-[1.7]">
-                                        {paragraph}
-                                      </p>
-                                    ))}
-                                  </div>
+                                  <Suspense fallback={null}>
+                                    <MessageResponse isAnimating={false}>{prompt}</MessageResponse>
+                                  </Suspense>
                                 ) : null}
                                 {otherAttachments.map((file, index) => (
                                   <a

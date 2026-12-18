@@ -42,7 +42,13 @@ afterEach(() => {
 const renderPreview = (ui: React.ReactNode) => render(<SidebarProvider>{ui}</SidebarProvider>);
 
 describe("ThreadStartPreview", () => {
-  it("renders prompt text, header, and ticking awaiting indicator", () => {
+  it("renders prompt lists and inline code through the thread Markdown renderer", async () => {
+    renderPreview(<ThreadStartPreview prompt={"- Check `git status`\n- Run tests"} />);
+    expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText("git status").tagName).toBe("CODE");
+  });
+
+  it("renders prompt text, header, and ticking awaiting indicator", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
 
@@ -53,6 +59,7 @@ describe("ThreadStartPreview", () => {
       />,
     );
 
+    await act(async () => {});
     expect(screen.getByText("New thread")).toBeTruthy();
     expect(screen.getByText("First paragraph")).toBeTruthy();
     expect(screen.getByText("Second paragraph")).toBeTruthy();
@@ -131,12 +138,13 @@ describe("ThreadStartPreview", () => {
     expect(screen.getByRole("status", { name: "Agent is thinking" })).toBeTruthy();
   });
 
-  it("matches ThreadMessages initialPrompt layout, classes, and awaiting indicator", () => {
+  it("matches ThreadMessages initialPrompt layout, classes, and awaiting indicator", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
     const startedAt = Date.now();
 
     const preview = renderPreview(<ThreadStartPreview prompt="Fix the login bug" />);
+    await act(async () => {});
     const previewMessage = preview.container.querySelector('[data-slot="message"]')!;
     const previewContent = preview.container.querySelector('[data-slot="message-content"]')!;
     const previewBubble = preview.getByText("Fix the login bug").closest(".rounded-\\[var\\(--radius-xl\\)\\]")!;
