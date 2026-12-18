@@ -71,10 +71,15 @@ describe("subagents", () => {
     await expect(message(ctx, child.threadId, "early")).rejects.toThrow(/Start this subagent/);
 
     await handlerOf(revise)(ctx, { threadId: child.threadId, prompt: "Only test the parser." });
+    for (const query of [list, tree]) {
+      expect(await handlerOf(query)(ctx, { threadId: "parent" })).toMatchObject([{ status: "draft", prompt: "Only test the parser." }]);
+    }
     await placed(ctx, { threadId: child.threadId, placement: "shared" });
     await expect(handlerOf(revise)(ctx, { threadId: child.threadId, prompt: "Too late" })).rejects.toThrow(/already started/);
     await message(ctx, child.threadId, "first");
-    expect(await handlerOf(list)(ctx, { threadId: "parent" })).toMatchObject([{ status: "working", prompt: "Only test the parser." }]);
+    for (const query of [list, tree]) {
+      expect(await handlerOf(query)(ctx, { threadId: "parent" })).toMatchObject([{ status: "working", prompt: "" }]);
+    }
   });
 
   it("shares the parent's machine or gives the subagent its own branch from the parent's base", async () => {
