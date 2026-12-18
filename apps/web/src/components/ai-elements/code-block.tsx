@@ -1,13 +1,7 @@
 import { cn } from "@autopr/ui/lib/utils";
 import type { CSSProperties, HTMLAttributes } from "react";
 import { memo, useEffect, useMemo, useState } from "react";
-import type {
-  BundledLanguage,
-  BundledTheme,
-  HighlighterGeneric,
-  ThemedToken,
-} from "shiki";
-import { createHighlighter } from "shiki";
+import type { BundledLanguage, ThemedToken } from "shiki";
 
 // oxlint-disable-next-line eslint(no-bitwise)
 const isItalic = (fontStyle: number | undefined) => fontStyle && fontStyle & 1;
@@ -170,55 +164,55 @@ interface TokenizedCode {
   style: CSSProperties;
 }
 
-type HighlighterCacheEntry = {
-  highlighter?: HighlighterGeneric<BundledLanguage, BundledTheme>;
-  promise: Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>;
-};
+type CodeBlockHighlighterModule = typeof import("./code-block-highlighter");
 
-const highlighterCache = new Map<string, HighlighterCacheEntry>();
+const PLAIN_TEXT_LANGUAGES = new Set(["", "plain", "plaintext", "text", "txt"]);
+
+const PLAIN_TEXT_STYLE = {
+  "--shiki-dark": "#e1e4e8",
+  "--shiki-dark-bg": "#24292e",
+  backgroundColor: "#fff",
+  color: "#24292e",
+} as CSSProperties;
+
+let highlighterModule: CodeBlockHighlighterModule | null = null;
+let highlighterModulePromise: Promise<CodeBlockHighlighterModule> | null = null;
 
 const tokensCache = new Map<string, TokenizedCode>();
 
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
 
-const getTokensCacheKey = (code: string, language: BundledLanguage) => {
+const inFlightTokenizations = new Set<string>();
+
+const normalizeLanguage = (language: string) => language.trim().toLowerCase();
+
+const isPlainTextLanguage = (normalizedLanguage: string) =>
+  PLAIN_TEXT_LANGUAGES.has(normalizedLanguage);
+
+const getTokensCacheKey = (code: string, normalizedLanguage: string) => {
   const start = code.slice(0, 100);
   const end = code.length > 100 ? code.slice(-100) : "";
-  return `${language}:${code.length}:${start}:${end}`;
+  return `${normalizedLanguage}:${code.length}:${start}:${end}`;
 };
 
-const getHighlighterEntry = (language: BundledLanguage): HighlighterCacheEntry => {
-  const cached = highlighterCache.get(language);
-  if (cached) {
-    return cached;
+async function importHighlighterModule(): Promise<CodeBlockHighlighterModule> {
+  try {
+    const loaded = await import("./code-block-highlighter");
+    highlighterModule = loaded;
+    return loaded;
+  } catch (error) {
+    highlighterModulePromise = null;
+    throw error;
   }
+}
 
-  const entry: HighlighterCacheEntry = {
-    promise: createHighlighter({
-      langs: [language],
-      themes: ["github-light", "github-dark"],
-    }),
-  };
-
-  entry.promise
-    // oxlint-disable-next-line eslint-plugin-promise/prefer-await-to-then
-    .then((highlighter) => {
-      entry.highlighter = highlighter;
-      return highlighter;
-    })
-    // oxlint-disable-next-line eslint-plugin-promise/prefer-await-to-then
-    .catch(() => {
-      highlighterCache.delete(language);
-    });
-
-  highlighterCache.set(language, entry);
-  return entry;
-};
-
-const getHighlighter = (
-  language: BundledLanguage
-): Promise<HighlighterGeneric<BundledLanguage, BundledTheme>> =>
-  getHighlighterEntry(language).promise;
+function loadHighlighterModule(): Promise<CodeBlockHighlighterModule> {
+  if (highlighterModule) {
+    return Promise.resolve(highlighterModule);
+  }
+  highlighterModulePromise ??= importHighlighterModule();
+  return highlighterModulePromise;
+}
 
 function shikiThemeStyle(
   property: "backgroundColor" | "color",
@@ -266,24 +260,19 @@ function tokenizedFromResult(result: {
   };
 }
 
-function tokenizeWithHighlighter(
-  highlighter: HighlighterGeneric<BundledLanguage, BundledTheme>,
-  code: string,
-  language: BundledLanguage
-): TokenizedCode {
-  const availableLangs = highlighter.getLoadedLanguages();
-  const langToUse = availableLangs.includes(language) ? language : "text";
-
-  return tokenizedFromResult(
-    highlighter.codeToTokens(code, {
-      lang: langToUse,
-      themes: {
-        dark: "github-dark",
-        light: "github-light",
-      },
-    })
-  );
-}
+const createPlainTextTokens = (code: string): TokenizedCode => ({
+  style: PLAIN_TEXT_STYLE,
+  tokens: code.split("\n").map((line) =>
+    line === ""
+      ? []
+      : [
+          {
+            content: line,
+            offset: 0,
+          },
+        ]
+  ),
+});
 
 const createRawTokens = (code: string): TokenizedCode => ({
   style: {
@@ -297,64 +286,99 @@ const createRawTokens = (code: string): TokenizedCode => ({
           {
             color: "inherit",
             content: line,
-          } as ThemedToken,
+            offset: 0,
+          },
         ]
   ),
 });
 
-const highlightCode = (
+const highlightCodeSync = (
   code: string,
-  language: BundledLanguage,
-  // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-callbacks)
-  callback?: (result: TokenizedCode) => void
+  language: BundledLanguage
 ): TokenizedCode | null => {
-  const tokensCacheKey = getTokensCacheKey(code, language);
+  const normalizedLanguage = normalizeLanguage(language);
+  if (isPlainTextLanguage(normalizedLanguage)) {
+    return createPlainTextTokens(code);
+  }
 
+  const tokensCacheKey = getTokensCacheKey(code, normalizedLanguage);
   const cached = tokensCache.get(tokensCacheKey);
   if (cached) {
     return cached;
   }
 
-  const highlighterEntry = highlighterCache.get(language);
-  if (highlighterEntry?.highlighter) {
-    const tokenized = tokenizeWithHighlighter(
-      highlighterEntry.highlighter,
-      code,
-      language
-    );
+  const result = highlighterModule?.tokenizeCodeSync(code, normalizedLanguage);
+  if (!result) {
+    return null;
+  }
+
+  const tokenized = tokenizedFromResult(result);
+  tokensCache.set(tokensCacheKey, tokenized);
+  return tokenized;
+};
+
+async function runHighlightCode(
+  code: string,
+  normalizedLanguage: string,
+  tokensCacheKey: string
+): Promise<void> {
+  try {
+    const loadedModule = await loadHighlighterModule();
+    const result = await loadedModule.tokenizeCode(code, normalizedLanguage);
+    const tokenized = tokenizedFromResult(result);
+
     tokensCache.set(tokensCacheKey, tokenized);
-    return tokenized;
-  }
 
-  if (callback) {
-    if (!subscribers.has(tokensCacheKey)) {
-      subscribers.set(tokensCacheKey, new Set());
-    }
-    subscribers.get(tokensCacheKey)?.add(callback);
-  }
-
-  getHighlighter(language)
-    // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then)
-    .then((highlighter) => {
-      const tokenized = tokenizeWithHighlighter(highlighter, code, language);
-
-      tokensCache.set(tokensCacheKey, tokenized);
-
-      const subs = subscribers.get(tokensCacheKey);
-      if (subs) {
-        for (const sub of subs) {
-          sub(tokenized);
-        }
-        subscribers.delete(tokensCacheKey);
+    const subs = subscribers.get(tokensCacheKey);
+    if (subs) {
+      for (const sub of subs) {
+        sub(tokenized);
       }
-    })
-    // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then), eslint-plugin-promise(prefer-await-to-callbacks)
-    .catch((error) => {
-      console.error("Failed to highlight code:", error);
       subscribers.delete(tokensCacheKey);
-    });
+    }
+  } catch (error) {
+    console.error("Failed to highlight code:", error);
+    subscribers.delete(tokensCacheKey);
+  } finally {
+    inFlightTokenizations.delete(tokensCacheKey);
+  }
+}
 
-  return null;
+const subscribeHighlightCode = (
+  code: string,
+  language: BundledLanguage,
+  onResult: (result: TokenizedCode) => void
+): (() => void) | null => {
+  const syncResult = highlightCodeSync(code, language);
+  if (syncResult) {
+    onResult(syncResult);
+    return null;
+  }
+
+  const normalizedLanguage = normalizeLanguage(language);
+  const tokensCacheKey = getTokensCacheKey(code, normalizedLanguage);
+  let subs = subscribers.get(tokensCacheKey);
+  if (!subs) {
+    subs = new Set();
+    subscribers.set(tokensCacheKey, subs);
+  }
+  subs.add(onResult);
+
+  if (!inFlightTokenizations.has(tokensCacheKey)) {
+    inFlightTokenizations.add(tokensCacheKey);
+    void runHighlightCode(code, normalizedLanguage, tokensCacheKey);
+  }
+
+  return () => {
+    const activeSubs = subscribers.get(tokensCacheKey);
+    if (!activeSubs) {
+      return;
+    }
+    activeSubs.delete(onResult);
+    if (activeSubs.size === 0) {
+      subscribers.delete(tokensCacheKey);
+    }
+  };
 };
 
 function withoutShikiBackground(style: CSSProperties): CSSProperties {
@@ -464,11 +488,14 @@ const CodeBlockContent = ({
   preClassName?: string;
   useShikiBackground?: boolean;
 }) => {
-  const rawTokens = useMemo(() => createRawTokens(code), [code]);
-
   const syncTokens = useMemo(
-    () => highlightCode(code, language) ?? rawTokens,
-    [code, language, rawTokens]
+    () => highlightCodeSync(code, language),
+    [code, language]
+  );
+
+  const rawTokens = useMemo(
+    () => (syncTokens ? null : createRawTokens(code)),
+    [code, syncTokens]
   );
 
   const [asyncResult, setAsyncResult] = useState<{
@@ -478,9 +505,13 @@ const CodeBlockContent = ({
   } | null>(null);
 
   useEffect(() => {
+    if (syncTokens) {
+      return;
+    }
+
     let cancelled = false;
 
-    highlightCode(code, language, (result) => {
+    const unsubscribe = subscribeHighlightCode(code, language, (result) => {
       if (!cancelled) {
         setAsyncResult({ code, language, tokens: result });
       }
@@ -488,14 +519,15 @@ const CodeBlockContent = ({
 
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
-  }, [code, language]);
+  }, [code, language, syncTokens]);
 
   const asyncTokens =
     asyncResult?.code === code && asyncResult.language === language
       ? asyncResult.tokens
       : null;
-  const tokenized = asyncTokens ?? syncTokens;
+  const tokenized = syncTokens ?? asyncTokens ?? rawTokens ?? createRawTokens(code);
 
   return (
     <div className="relative overflow-auto">
