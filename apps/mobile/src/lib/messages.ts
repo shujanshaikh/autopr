@@ -1,5 +1,6 @@
 import { Predicate } from "effect";
 import { readMachineToolPart } from "@autopr/shared/machine-tool-parts";
+import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import type { UIMessage } from "ai";
 
 import { toolHeader } from "./toolPresentation";
@@ -7,7 +8,7 @@ import { toolHeader } from "./toolPresentation";
 export type MessagePartView =
   | { kind: "text"; text: string }
   | { kind: "reasoning"; text: string }
-  | { kind: "file"; url: string; mediaType: string; filename?: string }
+  | { kind: "file"; url: string; mediaType: string; filename?: string; r2Key?: string }
   | {
       kind: "tool";
       name: string;
@@ -20,6 +21,12 @@ export type MessagePartView =
       details?: string;
       failed: boolean;
     };
+
+export type FileMessagePartView = Extract<MessagePartView, { kind: "file" }>;
+
+export function filePartKey(part: Pick<FileMessagePartView, "r2Key" | "url" | "filename">): string {
+  return `${part.r2Key ?? part.url}:${part.filename ?? ""}`;
+}
 
 function contentFromOutput(output: unknown) {
   if (typeof output === "string") return output;
@@ -79,6 +86,7 @@ export function messageParts(parts: UIMessage["parts"]): MessagePartView[] {
         url: value.url,
         mediaType: value.mediaType,
         filename: typeof value.filename === "string" ? value.filename : undefined,
+        r2Key: r2KeyOf(part) || undefined,
       }];
     }
     if (value.type === "dynamic-tool" || value.type.startsWith("tool-")) {
