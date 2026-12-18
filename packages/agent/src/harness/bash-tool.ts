@@ -300,7 +300,7 @@ const runInSandbox = Effect.fnUntraced(function* (
   const wrapped = `AUTOPR_NODE_OPTIONS="\${NODE_OPTIONS-}" AUTOPR_HAS_NODE_OPTIONS="\${NODE_OPTIONS+1}" env -u NODE_OPTIONS node -e ${shellQuote(BASH_RUNNER)} ${inline ? encoded : "-"}`;
   const result = yield* sdkCall(session.sandbox.id, (signal) => session.sdk.run(wrapped, {
     cwd,
-    timeoutMs: Math.min(timeoutMs + TIMEOUT_GRACE_MS, MAX_MINUTES * 60_000),
+    timeoutMs: timeoutMs + TIMEOUT_GRACE_MS,
     maxOutputBytes: 2 * OUTPUT_BYTES,
     signal,
     ...(inline ? {} : { stdin: encoded }),

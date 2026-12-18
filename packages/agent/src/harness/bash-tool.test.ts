@@ -264,6 +264,23 @@ describe("bashTool in-sandbox capture", () => {
     }
   }));
 
+  it.live("leaves time for the runner to save output at the default ten-minute limit", () => Effect.gen(function* () {
+    let deadlineMs: number | undefined;
+    const { dir, run } = yield* makeHarness((provider) => ({
+      ...provider,
+      exec: (id, input) => {
+        deadlineMs = input.timeoutMs;
+        return provider.exec(id, input);
+      },
+    }));
+    try {
+      expect((yield* run({ command: "true" })).ok).toBe(true);
+      expect(deadlineMs).toBe(605_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+
   it.live("saves oversized partial output on timeout without round-tripping it", () => Effect.gen(function* () {
     const { dir, run } = yield* makeHarness();
     let savedPath: string | undefined;
