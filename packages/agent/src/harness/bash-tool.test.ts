@@ -284,6 +284,41 @@ describe("bashTool in-sandbox capture", () => {
     }
   }));
 
+  it.live("kills orphaned background processes in the command's process group on timeout", () => Effect.gen(function* () {
+    const { dir, run } = yield* makeHarness();
+    let backgroundPid: number | undefined;
+    try {
+      const result = yield* run({
+        command: "sleep 30 & echo $!",
+        timeout: 1,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.text).toContain("The command timed out after 1 seconds");
+      const match = /^(\d+)/m.exec(result.text);
+      expect(match).not.toBeNull();
+      backgroundPid = Number(match![1]);
+      expect(Number.isInteger(backgroundPid) && backgroundPid > 0).toBe(true);
+      let alive = true;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        try {
+          process.kill(backgroundPid, 0);
+        } catch {
+          alive = false;
+          break;
+        }
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 25)));
+      }
+      expect(alive).toBe(false);
+    } finally {
+      if (backgroundPid) {
+        try {
+          process.kill(backgroundPid, "SIGKILL");
+        } catch {}
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+
   it.live("stops promptly when aborted without leaving temp files behind", () => Effect.gen(function* () {
     const { dir, run } = yield* makeHarness();
     const before = savedFiles();

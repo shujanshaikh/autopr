@@ -153,12 +153,14 @@ const send = (pid, sig) => { try { process.kill(pid, sig); } catch {} };
 const killTree = (root) => {
   if (!root) return;
   const first = descendants(root);
+  send(-root, "SIGSTOP");
   send(root, "SIGSTOP");
   for (const pid of first) send(pid, "SIGSTOP");
   const all = new Set([...first, ...descendants(root), root]);
+  send(-root, "SIGKILL");
   for (const pid of all) send(pid, "SIGKILL");
 };
-const child = spawn("bash", ["-c", input.command], { cwd: process.cwd(), env, stdio: ["ignore", "pipe", "pipe"] });
+const child = spawn("bash", ["-c", input.command], { cwd: process.cwd(), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 child.stdout.on("data", add);
 child.stderr.on("data", add);
 const onSignal = () => { killTree(child.pid); process.exit(143); };
