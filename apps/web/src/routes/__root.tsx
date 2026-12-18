@@ -1,15 +1,20 @@
-import { ErrorComponent, HeadContent, Link, Scripts, createRootRoute } from '@tanstack/react-router'
+import { ErrorComponent, HeadContent, Link, Scripts, createRootRoute, useRouterState } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 
 import appCss from '../styles.css?url'
 import { paletteScript } from '../lib/palette'
 import { reloadForStaleChunk } from '../lib/stale-chunk-reload'
-import { Providers } from '../providers'
+
+const Providers = lazy(() => import('../providers').then((module) => ({ default: module.Providers })))
+
+function isLanding(matches: ReadonlyArray<{ routeId: string }>) {
+  return matches.some((match) => match.routeId === '/')
+}
 
 export const Route = createRootRoute({
-  head: () => ({
+  head: ({ matches }) => ({
     meta: [
       {
         charSet: 'utf-8',
@@ -23,10 +28,7 @@ export const Route = createRootRoute({
       },
     ],
     links: [
-      {
-        rel: 'stylesheet',
-        href: appCss,
-      },
+      ...(isLanding(matches) ? [] : [{ rel: 'stylesheet', href: appCss }]),
       {
         rel: 'icon',
         href: '/favicon.ico',
@@ -75,6 +77,8 @@ function NotFound() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const landing = useRouterState({ select: (state) => isLanding(state.matches) })
+
   useEffect(() => {
     if (import.meta.env.DEV) {
       void import('react-grab')
@@ -88,7 +92,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <Providers>{children}</Providers>
+        {landing ? children : (
+          <Suspense fallback={null}>
+            <Providers>{children}</Providers>
+          </Suspense>
+        )}
         {import.meta.env.DEV ? (
           <TanStackDevtools
             config={{

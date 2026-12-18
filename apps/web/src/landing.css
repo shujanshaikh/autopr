@@ -1,5 +1,31 @@
 @import url("https://fonts.googleapis.com/css2?family=Funnel+Display:wght@600&family=Funnel+Sans:wght@500;600&display=swap");
 
+:where(html:has(.lp)) {
+  font-feature-settings: "cv01", "cv05", "cv09", "cv11", "ss03", "ss07", "dlig";
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:where(body:has(.lp)) {
+  margin: 0;
+  min-width: 320px;
+}
+
+:where(.lp, .lp *, .lp *::before, .lp *::after) {
+  box-sizing: border-box;
+}
+
+:where(.lp img, .lp svg) {
+  display: block;
+  vertical-align: middle;
+}
+
+:where(.lp img) {
+  max-width: 100%;
+  height: auto;
+}
+
 .lp {
   --lp-ink: #0a2540;
   --lp-plum: #2c1247;
