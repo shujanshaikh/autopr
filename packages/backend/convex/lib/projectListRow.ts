@@ -43,4 +43,4 @@ export function projectRecord(project: Doc<"projects">) {
   };
 }
 
-export type ProjectRecord = ReturnType<typeof projectRecord>;
+export type ProjectRecord = Pick<Doc<"projects">, keyof ReturnType<typeof projectRecord>>;

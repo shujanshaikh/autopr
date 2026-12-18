@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import {
   autopilotPublishOperationId,
   type AutopilotWakeMetadata,
@@ -92,7 +93,7 @@ const repositoryCoordinates = (repository: string) => {
   return { owner, repo };
 };
 
-const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Doc<"projects">, thread: Doc<"threads">, key: string) {
+const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: ProjectRecord, thread: Doc<"threads">, key: string) {
   const github = yield* GithubApi;
   const { detail, owner, repo, token } = yield* authorizeAutopilotPullRequest(project, thread, key);
   const [checks, timeline, unresolvedReviewThreads] = yield* Effect.all([
@@ -103,7 +104,7 @@ const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Doc
   return { detail, checks: summarizePullRequestChecks(checks), timeline, unresolvedReviewThreads } satisfies PullRequestSnapshot;
 });
 
-const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (project: Doc<"projects">, thread: Doc<"threads">, base: string) {
+const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (project: ProjectRecord, thread: Doc<"threads">, base: string) {
   const { sandbox, workspace } = yield* prepareThreadMachine(project, thread);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
   const token = yield* GithubApp.use((app) => app.repositoryTokenForFullName(project.repoFullName));
