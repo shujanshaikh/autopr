@@ -1,13 +1,12 @@
 import { ErrorComponent, HeadContent, Link, Scripts, createRootRoute, useRouterState } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
-import { lazy, Suspense, useEffect } from 'react'
+import { useEffect } from 'react'
 
 import appCss from '../styles.css?url'
 import { paletteScript } from '../lib/palette'
 import { reloadForStaleChunk } from '../lib/stale-chunk-reload'
-
-const Providers = lazy(() => import('../providers').then((module) => ({ default: module.Providers })))
+import { Providers } from '../providers'
 
 function isLanding(matches: ReadonlyArray<{ routeId: string }>) {
   return matches.some((match) => match.routeId === '/')
@@ -92,11 +91,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        {landing ? children : (
-          <Suspense fallback={null}>
-            <Providers>{children}</Providers>
-          </Suspense>
-        )}
+        {landing ? children : <Providers>{children}</Providers>}
         {import.meta.env.DEV ? (
           <TanStackDevtools
             config={{
