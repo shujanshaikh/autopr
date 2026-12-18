@@ -2,7 +2,7 @@ import { Skeleton } from "@autopr/ui/components/skeleton";
 import { cn } from "@autopr/ui/lib/utils";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ChevronDown, GitPullRequest, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, GitPullRequest, Plus, Refresh, Search, X } from "@autopr/ui/components/icons";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
@@ -226,7 +226,7 @@ function ListHeader({
         <Search className="size-4" aria-hidden="true" />
       </button>
       <button type="button" onClick={onRefresh} disabled={refreshing} className={ICON_BUTTON} aria-label="Refresh pull requests" title="Refresh">
-        <RefreshCw className="size-3.5" aria-hidden="true" />
+        <Refresh className="size-3.5" aria-hidden="true" />
       </button>
       <button type="button" onClick={onOpenReference} className={ICON_BUTTON} aria-label="Open a pull request by number or URL" title="Open a pull request in AutoPR">
         <Plus className="size-4" aria-hidden="true" />

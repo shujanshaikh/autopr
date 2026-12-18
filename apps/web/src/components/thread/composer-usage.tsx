@@ -48,7 +48,7 @@ export function ComposerContextUsage({ messages }: { messages: UIMessage[] }) {
   return (
     <Tooltip>
       <TooltipTrigger type="button" className={`${usageClassName} ml-auto cursor-default`}>
-        <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90" fill="none" strokeWidth="1.5" aria-hidden="true">
+        <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90" fill="none" strokeWidth="1.25" aria-hidden="true">
           <circle cx="8" cy="8" r="6" className="stroke-foreground/20" />
           <circle cx="8" cy="8" r="6" className="stroke-current" strokeDasharray={`${used * RING_LENGTH} ${RING_LENGTH}`} />
         </svg>

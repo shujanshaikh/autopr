@@ -5,7 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/t
 import { cn } from "@autopr/ui/lib/utils";
 import { useMatchRoute, useNavigate } from "@tanstack/react-router";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
-import { MessageSquare, Plus, SquarePen, X } from "lucide-react";
+import { Chat, Compose, Plus, X } from "@autopr/ui/components/icons";
 import { useEffect, useMemo, useState } from "react";
 import { PilotFace } from "#/components/pilot/pilot-face";
 
@@ -126,7 +126,7 @@ export function ThreadTabs({
             <span className="pointer-events-none relative shrink-0">
               {thread?.pilot
                 ? <PilotFace face={thread.pilot.face} className="size-4 rounded-[5px]" />
-                : <MessageSquare className="size-3.5 opacity-70" aria-hidden="true" />}
+                : <Chat className="size-3.5 opacity-70" aria-hidden="true" />}
               {activeRun(thread) ? (
                 <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
               ) : null}
@@ -152,7 +152,7 @@ export function ThreadTabs({
       })}
       {showNewThreadTab ? (
         <div aria-current="page" className={cn(tabClassName, activeTabClassName)}>
-          <SquarePen className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+          <Compose className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">New thread</span>
         </div>
       ) : null}

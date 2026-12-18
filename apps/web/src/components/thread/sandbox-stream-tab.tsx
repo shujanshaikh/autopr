@@ -1,7 +1,7 @@
 import type { SandboxStreamSurface } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { cn } from "@autopr/ui/lib/utils";
-import { Globe, Loader2, Maximize2, Minimize2, Monitor, RotateCw } from "lucide-react";
+import { Globe, Loader, Maximize, Minimize, Monitor, RotateRight } from "@autopr/ui/components/icons";
 import { useCallback, useEffect, useState } from "react";
 
 import { useSandboxDesktop } from "./sandbox-desktop";
@@ -44,7 +44,7 @@ function StreamToolbar({ loading, fullscreen, onReconnect, onToggleFullscreen }:
         disabled={loading}
         className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-50"
       >
-        <RotateCw className="size-3" aria-hidden="true" />
+        <RotateRight className="size-3" aria-hidden="true" />
         Reconnect
       </button>
       <button
@@ -52,7 +52,7 @@ function StreamToolbar({ loading, fullscreen, onReconnect, onToggleFullscreen }:
         onClick={onToggleFullscreen}
         className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
       >
-        {fullscreen ? <Minimize2 className="size-3" aria-hidden="true" /> : <Maximize2 className="size-3" aria-hidden="true" />}
+        {fullscreen ? <Minimize className="size-3" aria-hidden="true" /> : <Maximize className="size-3" aria-hidden="true" />}
         {fullscreen ? "Exit fullscreen" : "Fullscreen"}
       </button>
     </div>
@@ -77,7 +77,7 @@ function StreamWakePrompt({ statusLoading, runtimeStatus, loading, openLabel, on
         disabled={loading || statusLoading}
         className="group inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-[13px] font-medium text-foreground/85 transition-colors hover:bg-foreground/[0.04] hover:text-foreground disabled:cursor-wait disabled:opacity-50"
       >
-        {loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+        {loading ? <Loader className="size-3.5 animate-spin" aria-hidden="true" /> : null}
         <span>{runtimeStatus === "started" ? openLabel : "Wake the sandbox"}</span>
       </button>
     </div>
@@ -109,7 +109,7 @@ function StreamViewport({ url, revision, surface, probing, fullscreen, onExitFul
             onClick={onExitFullscreen}
             className="inline-flex h-7 items-center gap-1.5 rounded-md bg-white/5 px-2 text-xs text-white/75 hover:bg-white/10 hover:text-white"
           >
-            <Minimize2 className="size-3" aria-hidden="true" />
+            <Minimize className="size-3" aria-hidden="true" />
             Exit fullscreen
           </button>
         </div>

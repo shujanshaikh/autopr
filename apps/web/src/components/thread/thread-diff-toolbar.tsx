@@ -2,7 +2,7 @@ import { Button } from "@autopr/ui/components/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
-import { CheckCheck, Columns2, GitBranch, RefreshCw, Rows3, SlidersHorizontal, TextSearch, TextWrap, X } from "lucide-react";
+import { CheckCheck, Columns, Refresh, Rows, Sliders, TextSearch, TextWrap, type IconComponent, X } from "@autopr/ui/components/icons";
 
 import { usePierreDiffPreferences, type PierreDiffStyle } from "#/components/ai-elements/pierre-diff-view";
 import type { ThreadDiffState } from "#/lib/thread-git-status-query";
@@ -13,10 +13,10 @@ import { ThreadDiffRefreshButton, ThreadDiffScopeMenu } from "./thread-diff-scop
 const DIFF_LAYOUT_OPTIONS: Array<{
   value: PierreDiffStyle;
   label: string;
-  icon: typeof GitBranch;
+  icon: IconComponent;
 }> = [
-  { value: "unified", label: "Unified", icon: Rows3 },
-  { value: "split", label: "Split", icon: Columns2 },
+  { value: "unified", label: "Unified", icon: Rows },
+  { value: "split", label: "Split", icon: Columns },
 ];
 
 type DiffPreferences = ReturnType<typeof usePierreDiffPreferences>;
@@ -88,11 +88,11 @@ function DiffViewOptionsMenu({ autoRefresh, wordWrap, similarChanges, setAutoRef
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground hover:text-foreground aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground" aria-label="Diff view options" />}>
-        <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+        <Sliders className="size-3.5" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="w-56 rounded-[var(--radius-xl)] p-1 shadow-lg">
         <DropdownMenuCheckboxItem checked={autoRefresh} onCheckedChange={setAutoRefresh} className="gap-2.5 rounded-md py-1.5 text-[13px]">
-          <RefreshCw className="size-4 text-muted-foreground" aria-hidden="true" />
+          <Refresh className="size-4 text-muted-foreground" aria-hidden="true" />
           Auto-refresh
         </DropdownMenuCheckboxItem>
         <DropdownMenuCheckboxItem checked={wordWrap} onCheckedChange={setWordWrap} className="gap-2.5 rounded-md py-1.5 text-[13px]">

@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/p
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import type { FunctionReturnType } from "convex/server";
-import { Files, GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, Network, PanelRight, Plus, Split, Terminal, X } from "lucide-react";
+import { Diff, Files, GitPullRequest, Globe, Key, List, Maximize, Minimize, Monitor, Network, PanelRight, Plus, Split, Terminal, type IconComponent, X } from "@autopr/ui/components/icons";
 import type { ReactNode } from "react";
 
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
@@ -38,19 +38,19 @@ export type ThreadPanelTabDefinition = {
   kind: ThreadDiffPanelTabKind;
   label: string;
   menuLabel: string;
-  icon: typeof GitBranch;
+  icon: IconComponent;
   description: string;
 };
 
 export const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
   { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread" },
-  { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread" },
+  { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: Diff, description: "Review changes in this thread" },
   { kind: "files", label: "Files", menuLabel: "Files", icon: Files, description: "Browse the project's files" },
   { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests" },
   { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, description: "View the sandbox desktop" },
   { kind: "browser", label: "Browser", menuLabel: "Browser", icon: Globe, description: "Use Chrome in the sandbox" },
   { kind: "terminal", label: "Terminal", menuLabel: "New terminal", icon: Terminal, description: "Run commands in the sandbox" },
-  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: KeyRound, description: "Manage variables and secrets" },
+  { kind: "environment", label: "Environment", menuLabel: "Environment", icon: Key, description: "Manage variables and secrets" },
 ];
 
 export const SIDE_THREAD_TAB: ThreadPanelTabDefinition = {
@@ -345,9 +345,9 @@ export function PanelWindowActions({ panelMaximized, onMaximizedChange, onClose 
               aria-label={panelMaximized ? "Restore surface panel size" : "Maximize surface panel"}
             >
               {panelMaximized ? (
-                <Minimize2 className="size-3.5" aria-hidden="true" />
+                <Minimize className="size-3.5" aria-hidden="true" />
               ) : (
-                <Maximize2 className="size-3.5" aria-hidden="true" />
+                <Maximize className="size-3.5" aria-hidden="true" />
               )}
             </Button>
           }

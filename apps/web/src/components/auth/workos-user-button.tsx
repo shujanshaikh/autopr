@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
 import { useAuth } from "@workos/authkit-tanstack-react-start/client";
-import { LogOut } from "lucide-react";
+import { LogOut } from "@autopr/ui/components/icons";
 
 import { UserAvatar } from "#/components/auth/user-avatar";
 

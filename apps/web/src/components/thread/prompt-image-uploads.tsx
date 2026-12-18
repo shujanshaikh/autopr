@@ -3,7 +3,7 @@ import { useUploadFile } from "@convex-dev/r2/react";
 import { useConvex } from "convex/react";
 import type { FileUIPart } from "ai";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@autopr/ui/components/dropdown-menu";
-import { CircleAlert, ImagePlus, LoaderCircle, Plus, X } from "lucide-react";
+import { CircleAlert, Loader, PicturePlus, Plus, X } from "@autopr/ui/components/icons";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
@@ -196,7 +196,7 @@ export function PromptAddMenu({ disabled, children }: { disabled: boolean; child
           onClick={() => attachments.openFileDialog()}
           className="rounded-[var(--radius-md)] py-2 text-sm"
         >
-          <ImagePlus className="size-4 text-muted-foreground" aria-hidden="true" />
+          <PicturePlus className="size-4 text-muted-foreground" aria-hidden="true" />
           Add photos & videos
         </DropdownMenuItem>
         {children}
@@ -332,7 +332,7 @@ export function PromptImageAttachments({
                 aria-label="Image upload in progress"
                 className="absolute inset-0 grid place-items-center bg-background/70"
               >
-                <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-hidden />
+                <Loader className="size-4 animate-spin text-muted-foreground" aria-hidden />
               </output>
             ) : null}
             {uploadState?.status === "error" ? (

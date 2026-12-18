@@ -7,7 +7,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import type { ChatStatus, UIMessage } from "ai";
-import { CircleAlert, GitBranch, Sailboat, Split, X } from "lucide-react";
+import { CircleAlert, GitBranch, Sailboat, Split, X } from "@autopr/ui/components/icons";
 import {
   type Dispatch,
   lazy,

@@ -3,7 +3,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { Button } from "@autopr/ui/components/button";
 import { Input } from "@autopr/ui/components/input";
 import { useAction, useQuery } from "convex/react";
-import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, Plus, Trash, X } from "@autopr/ui/components/icons";
 import { useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import { hasEnvAssignmentLine, validateEnvImport } from "@autopr/shared/env-file";
@@ -107,7 +107,7 @@ function SavedVariableActions({ variable, threadScope, value, removing, confirmi
         Replace
       </Button>
       <Button type="button" variant="ghost" size="icon" onClick={() => onConfirmRemove(variable.envName)} className="size-7 text-muted-foreground hover:text-destructive" aria-label={`Delete ${variable.envName}`}>
-        <Trash2 className="size-3.5" aria-hidden="true" />
+        <Trash className="size-3.5" aria-hidden="true" />
       </Button>
     </>
   );

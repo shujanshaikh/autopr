@@ -7,7 +7,7 @@ import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { HoverCard, HoverCardContent, type HoverCardHandle } from "@autopr/ui/components/hover-card";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
-import { Folder } from "lucide-react";
+import { Folder } from "@autopr/ui/components/icons";
 import { useRef } from "react";
 
 import { UserAvatar } from "#/components/auth/user-avatar";
@@ -91,7 +91,7 @@ function ThreadSummary({
       <p className="mt-2 line-clamp-2 text-[14px] font-medium leading-snug [overflow-wrap:anywhere]">{thread.title}</p>
       <div className="mt-1.5 flex min-w-0 items-center gap-3.5 text-[13px] text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5">
-          <Folder className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+          <Folder className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">{repoName}</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1.5">

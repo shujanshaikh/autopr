@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Skill } from "@autopr/shared/skills";
 import { cn } from "@autopr/ui/lib/utils";
 import { useQuery } from "convex/react";
-import { ScrollText } from "lucide-react";
+import { Book } from "@autopr/ui/components/icons";
 import { useId, useLayoutEffect, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -160,7 +160,7 @@ export function useSkillPicker({
               index === active && "bg-foreground/[0.07]",
             )}
           >
-            <ScrollText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Book className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] font-medium text-foreground">${skill.name}</span>
               {skill.description ? (

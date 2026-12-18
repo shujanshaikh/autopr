@@ -12,7 +12,7 @@ import {
   PopoverTrigger,
 } from "@autopr/ui/components/popover";
 import { cn } from "@autopr/ui/lib/utils";
-import { ChevronDown, ChevronUp, Plus, Star } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Star } from "@autopr/ui/components/icons";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";

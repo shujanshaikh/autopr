@@ -1,7 +1,7 @@
 import type { api } from "@autopr/backend/convex/_generated/api";
 import type { SandboxRetentionDays } from "@autopr/backend/convex/lib/userPreferences";
 import type { FunctionReturnType } from "convex/server";
-import { Loader2 } from "lucide-react";
+import { Loader } from "@autopr/ui/components/icons";
 import { useState } from "react";
 
 import { BoatLogo } from "#/components/icons/boat-logo";
@@ -48,7 +48,7 @@ export function SandboxAccountSettings({
         >
           {status === undefined ? null : status.connected ? (
             <button type="button" className={buttonClass} disabled={busy} onClick={onDisconnect}>
-              {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+              {busy ? <Loader className="size-3.5 animate-spin" aria-hidden="true" /> : null}
               Disconnect
             </button>
           ) : (
