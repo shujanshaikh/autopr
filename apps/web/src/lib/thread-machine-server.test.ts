@@ -421,8 +421,7 @@ describe("prepareThreadMachine", () => {
 describe("a forked thread's first checkout", () => {
   beforeEach(() => resetFakeVault());
 
-  const forkedFrom = { threadId: "source", messageId: "a1", repliedAt: 1_000, laterTurns: false, branch: "autopr/source" };
-  const forked = (extra: Partial<typeof forkedFrom> = {}) => ({ forkedFrom: { ...forkedFrom, ...extra } }) as Partial<Doc<"threads">>;
+  const forked = { forkedFrom: { threadId: "source", messageId: "a1", repliedAt: 1_000, branch: "autopr/source" } };
   const read = (repo: ReturnType<typeof remote>, file: string) => readFileSync(join(repo.path, file), "utf8");
   const snapshotTurn = (repo: ReturnType<typeof remote>, startedAt: number, threadId = "source") => {
     const result = spawnSync("bash", ["-c", turnSnapshotCommand({ threadId, label: "turn" }, startedAt)], { cwd: repo.path, encoding: "utf8" });
@@ -437,8 +436,8 @@ describe("a forked thread's first checkout", () => {
     git(repo.path, "add . && git -c user.name=a -c user.email=a@a commit -q -m work");
     return repo;
   };
-  const prepare = (repo: ReturnType<typeof remote>, thread: Partial<Doc<"threads">>) => {
-    const ready = harness(repo.path, { thread });
+  const prepare = (repo: ReturnType<typeof remote>) => {
+    const ready = harness(repo.path, { thread: forked });
     return Effect.map(prepareThreadMachine(project(repo.origin), pending).pipe(Effect.provide(ready.layer)), (prepared) => ({ ...ready, prepared }));
   };
 
@@ -449,13 +448,13 @@ describe("a forked thread's first checkout", () => {
     writeFileSync(join(repo.path, "draft.txt"), "draft");
     snapshotTurn(repo, 500);
     return Effect.gen(function* () {
-      const { prepared, completion } = yield* prepare(repo, forked());
+      const { prepared, completion } = yield* prepare(repo);
       expect(git(repo.path, "branch --show-current")).toBe("autopr/fix");
       expect(git(repo.path, "rev-parse autopr/source")).toBe(head);
       expect(completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: head });
       expect(completion()?.upstreamBranch).toBeUndefined();
       expect([read(repo, "app.txt"), read(repo, "draft.txt")]).toEqual(["edited", "draft"]);
-      expect(prepared.machineContext).toContain("Its uncommitted changes are here too.");
+      expect(prepared.machineContext).toContain("Its uncommitted changes are here too");
     });
   });
 
@@ -472,20 +471,12 @@ describe("a forked thread's first checkout", () => {
     writeFileSync(join(repo.path, "later.txt"), "later");
     snapshotTurn(repo, 10_000, "side");
     return Effect.gen(function* () {
-      const { prepared, completion } = yield* prepare(repo, forked({ laterTurns: true }));
+      const { prepared, completion } = yield* prepare(repo);
       expect(completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: head });
       expect([read(repo, "app.txt"), read(repo, "draft.txt")]).toEqual(["at the fork point", "draft"]);
       expect(existsSync(join(repo.path, "later.txt"))).toBe(false);
       expect(git(repo.path, "status --porcelain")).toBe("M app.txt\n?? draft.txt");
       expect(prepared.machineContext).toContain("as they were after the last reply above");
-    });
-  });
-
-  it.effect("says so when later turns left no snapshot to rewind to", () => {
-    const repo = copiedMachine();
-    return Effect.gen(function* () {
-      const { prepared } = yield* prepare(repo, forked({ laterTurns: true }));
-      expect(prepared.machineContext).toContain("could not be rewound");
     });
   });
 
@@ -496,12 +487,12 @@ describe("a forked thread's first checkout", () => {
     git(pushedRepo.seed, "push -q origin autopr/source");
     const unpushed = remote();
     return Effect.gen(function* () {
-      const fromBranch = yield* prepare(pushedRepo, forked());
+      const fromBranch = yield* prepare(pushedRepo);
       expect(fromBranch.completion()).toMatchObject({ featureBranch: "autopr/fix", headSha: pushed });
       expect(fromBranch.completion()?.upstreamBranch).toBeUndefined();
       expect(fromBranch.prepared.machineContext).toContain("pushed branch autopr/source");
 
-      const fromBase = yield* prepare(unpushed, forked());
+      const fromBase = yield* prepare(unpushed);
       expect(fromBase.completion()).toMatchObject({ headSha: git(unpushed.seed, "rev-parse HEAD") });
       expect(fromBase.prepared.machineContext).toContain("starts from main without that work");
     });

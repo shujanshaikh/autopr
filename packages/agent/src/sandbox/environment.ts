@@ -47,20 +47,6 @@ export const readSandboxEnvironmentRevision = Effect.fnUntraced(function* (sessi
   return Number(REVISION_LINE.exec(script)?.[1] ?? 0);
 });
 
-export const clearSandboxEnvironment = Effect.fnUntraced(function* (session: SandboxSession) {
-  const cleared = yield* runSandboxCommand(
-    session,
-    `${unloadSandboxEnv}\nrm -f ${shellQuote(SANDBOX_ENV_VALUES)} ${shellQuote(SANDBOX_ENV_FILE)}`,
-    { cwd: SANDBOX_HOME },
-  );
-  if (cleared.exitCode !== 0) {
-    return yield* new SandboxError({
-      sandboxId: session.sandbox.id,
-      reason: new SandboxProviderFailure({ message: "Could not clear the sandbox environment file." }),
-    });
-  }
-});
-
 export function sandboxEnvironmentScript(values: SandboxEnvironmentValues, revision = 0) {
   const entries = Object.entries(values)
     .filter(([name]) => isProjectEnvName(name))

@@ -6,7 +6,6 @@ export {
   type BoatTokenSource,
 } from "./boat-credentials";
 export {
-  clearSandboxEnvironment,
   isProjectEnvName,
   readSandboxEnvironment,
   readSandboxEnvironmentRevision,

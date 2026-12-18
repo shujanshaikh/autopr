@@ -100,7 +100,7 @@ export function ForkReplyButton({ onFork }: { onFork: () => Promise<unknown> }) 
 
   const fork = () => {
     setState("forking");
-    onFork().then(() => setState("idle"), (error) => {
+    onFork().catch((error) => {
       console.error("Could not fork the thread", error);
       setState("failed");
     });
@@ -115,10 +115,8 @@ export function ForkReplyButton({ onFork }: { onFork: () => Promise<unknown> }) 
     >
       <MessageActions>
         <MessageAction
-          aria-label="Fork from this reply"
           className="-ml-1.5 size-6"
           disabled={state === "forking"}
-          label="Fork from this reply"
           onClick={fork}
           tooltip="Fork from this reply"
         >
@@ -132,21 +130,19 @@ export function ForkReplyButton({ onFork }: { onFork: () => Promise<unknown> }) 
 
 export function ForkedFromNotice({ projectId, threadId }: { projectId: string; threadId: string }) {
   return (
-    <div className="mx-auto w-full max-w-4xl px-4">
-      <div className="my-2 flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border/60" />
-        <span>
-          Forked from{" "}
-          <Link
-            to="/project/$projectId/thread/$threadId"
-            params={{ projectId, threadId }}
-            className="text-foreground/80 underline underline-offset-2 hover:text-foreground"
-          >
-            this thread
-          </Link>
-        </span>
-        <span className="h-px flex-1 bg-border/60" />
-      </div>
+    <div className="mx-auto my-2 flex w-full max-w-4xl items-center gap-3 px-4 text-xs text-muted-foreground">
+      <span className="h-px flex-1 bg-border/60" />
+      <span>
+        Forked from{" "}
+        <Link
+          to="/project/$projectId/thread/$threadId"
+          params={{ projectId, threadId }}
+          className="text-foreground/80 underline underline-offset-2 hover:text-foreground"
+        >
+          this thread
+        </Link>
+      </span>
+      <span className="h-px flex-1 bg-border/60" />
     </div>
   );
 }

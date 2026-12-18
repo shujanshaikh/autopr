@@ -44,7 +44,7 @@ if [ "$from" = base ]; then
 fi`;
 
 const FIND_FORKED_BRANCH = `
-if [ "$from" = base ] && [ -n "$source" ] && [ -z "$(git config --get ${PREPARED_BRANCH})" ]; then
+if [ -z "$(git config --get ${PREPARED_BRANCH})" ]; then
   found=0
   git ls-remote --exit-code --heads origin "refs/heads/$source" >/dev/null || found=$?
   case "$found" in
@@ -58,19 +58,14 @@ fi`;
 
 const KEEP_FORKED_FILES = `
 if [ "$from" = base ] && [ -n "$(git config --get ${PREPARED_BRANCH})" ]; then
-  from=copied
-  for ref in $(git for-each-ref --format='%(refname)' ${TURN_SNAPSHOT_REFS}); do
-    taken="\${ref##*/}"
-    case "$taken" in *[!0-9]*) continue ;; esac
-    if [ "$taken" -gt "$replied" ] && { [ "$from" = copied ] || [ "$taken" -lt "\${snapshot##*/}" ]; }; then
-      snapshot="$ref" from=rewound
-    fi
-  done
-  if [ "$from" = rewound ]; then
+  snapshot=$(git for-each-ref --format='%(refname:lstrip=4) %(refname)' ${TURN_SNAPSHOT_REFS} | sort -n | awk -v replied="$replied" '$1 > replied && !n++ { print $2 }')
+  if [ -n "$snapshot" ]; then
+    from=rewound
     git checkout -q -f --no-track --ignore-other-worktrees -B "$feature" "$snapshot"
     git clean -fdq
     git reset -q "$snapshot^"
   else
+    from=copied
     git branch -q -f --no-track "$feature" HEAD
     git symbolic-ref HEAD "refs/heads/$feature"
   fi
@@ -139,23 +134,6 @@ const pullRequestStart = Effect.fnUntraced(function* (
   };
 });
 
-function forkNote(
-  from: string,
-  fork: NonNullable<Doc<"threads">["forkedFrom"]>,
-  { baseBranch, featureBranch }: { baseBranch: string; featureBranch: string },
-) {
-  const copied = `The user forked this thread from another one, which keeps its own machine and branch. This machine is a copy of that machine, on the new branch ${featureBranch}; programs that were running there are not running here.`;
-  switch (from) {
-    case "copied": return fork.laterTurns
-      ? `${copied} The files could not be rewound to the last reply above, so they may include later changes. Tell the user.`
-      : `${copied} Its uncommitted changes are here too.`;
-    case "rewound": return `${copied} The files are as they were after the last reply above, with that work's uncommitted changes.`;
-    case "source-branch": return `The user forked this thread from another one whose machine no longer exists, so this machine starts from that thread's pushed branch ${fork.branch}. Changes that were never pushed are missing, and the branch may include work from after the last reply above. Tell the user if that matters for this task.`;
-    case "base": return `The user forked this thread from another one whose machine no longer exists and whose branch is not on origin, so this machine starts from ${baseBranch} without that work. Tell the user.`;
-    default: return undefined;
-  }
-}
-
 export const renameCheckedOutBranch = (repo: SandboxRepo, from: string, to: string) =>
   repo.git(`branch -M -- ${shellQuote(from)} ${shellQuote(to)} && git config ${PREPARED_BRANCH} ${shellQuote(to)}`);
 
@@ -177,9 +155,16 @@ start="refs/remotes/origin/$base" upstream= from=base`;
 
   const fork = awaitsForkedMachine(thread);
   if (fork) {
-    const source = assignments({ source: fork.branch ?? "", replied: String(Math.trunc(fork.repliedAt)) });
+    const source = assignments({ source: fork.branch ?? "", replied: String(fork.repliedAt) });
     const checkedOut = yield* run(`${source}${SYNC_BASE}${FIND_FORKED_BRANCH}`, `${RESUME}${KEEP_FORKED_FILES}${START_BRANCH}`, token);
-    return { ...checkedOut, note: forkNote(checkedOut.from, fork, { baseBranch, featureBranch }) };
+    const copied = `The user forked this thread from another one, which keeps its own machine and branch. This machine is a copy of that machine, on the new branch ${featureBranch}; programs that were running there are not running here.`;
+    const notes: Record<string, string | undefined> = {
+      copied: `${copied} Its uncommitted changes are here too, including any made after the last reply above.`,
+      rewound: `${copied} The files are as they were after the last reply above, with that work's uncommitted changes.`,
+      "source-branch": `The user forked this thread from another one whose machine no longer exists, so this machine starts from that thread's pushed branch ${fork.branch}. Changes that were never pushed are missing, and the branch may include work from after the last reply above. Tell the user if that matters for this task.`,
+      base: `The user forked this thread from another one whose machine no longer exists and whose branch is not on origin, so this machine starts from ${baseBranch} without that work. Tell the user.`,
+    };
+    return { ...checkedOut, note: notes[checkedOut.from] };
   }
 
   if (thread.pullRequest?.imported) {

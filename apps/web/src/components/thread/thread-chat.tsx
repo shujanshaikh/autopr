@@ -18,7 +18,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -1092,11 +1091,7 @@ function ThreadChatRuntime({
     const forkId = await forkThread({ threadId, messageId });
     await navigate({ to: "/project/$projectId/thread/$threadId", params: { projectId, threadId: forkId } });
   }, [forkThread, navigate, projectId, threadId]);
-  const forkable = !sideThread && Boolean(thread) && !thread?.pilot && !thread?.parentThreadId && thread?.subagent?.placement !== "shared";
-  const forkedFrom = useMemo(
-    () => thread?.forkedFrom && { projectId, threadId: thread.forkedFrom.threadId, messageId: thread.forkedFrom.messageId },
-    [projectId, thread?.forkedFrom],
-  );
+  const forkable = thread && !thread.pilot && !thread.parentThreadId && thread.subagent?.placement !== "shared";
 
   return (
     <section
@@ -1122,7 +1117,7 @@ function ThreadChatRuntime({
           onSelectChangedFile={diff.handleSelectChangedFile}
           onOpenSubagent={onOpenSubagentRef}
           onForkReply={forkable ? onForkReply : undefined}
-          forkedFrom={forkedFrom}
+          forkedFrom={thread?.forkedFrom && { projectId, ...thread.forkedFrom }}
           openMarkdownLink={openMarkdownLink}
           onCite={quote.cite}
           onAskInSideThread={quote.askInSideThread}

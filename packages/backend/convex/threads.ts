@@ -191,9 +191,8 @@ export const fork = mutation({
 export const forkSourceMachineInternal = internalQuery({
   args: { authorId: v.string(), threadId: v.string() },
   returns: v.union(v.object({ sandboxId: v.string() }), v.null()),
-  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    return yield* forkSourceMachine(yield* requireOwnedThread(args.threadId, args.authorId));
-  })),
+  handler: (ctx, args) => runQueryHandler(ctx,
+    Effect.flatMap(requireOwnedThread(args.threadId, args.authorId), forkSourceMachine)),
 });
 
 export const listSideThreads = query({

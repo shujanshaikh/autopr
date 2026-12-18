@@ -1,12 +1,12 @@
 "use node";
 
 import {
-  clearSandboxEnvironment,
   projectRepositoryPath,
   SANDBOX_HOME,
   Sandboxes,
   shellQuote,
   type SandboxError,
+  writeSandboxEnvironment,
 } from "@autopr/agent/sandbox";
 import { type Infer, v } from "convex/values";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
@@ -108,7 +108,7 @@ export class ThreadWorkspaces extends Context.Service<ThreadWorkspaces, {
       if (!sandbox) return null;
       return yield* Effect.gen(function* () {
         const session = { sandbox, sdk: yield* sandbox.attach };
-        yield* clearSandboxEnvironment({ ...session, workDir: SANDBOX_HOME });
+        yield* writeSandboxEnvironment({ ...session, workDir: SANDBOX_HOME }, {});
         return session;
       }).pipe(Effect.onError(() => sandboxes.delete(sandbox.id).pipe(Effect.ignore)));
     });

@@ -149,15 +149,15 @@ describe("thread machine provisioning", () => {
 });
 
 describe("a forked thread's first machine", () => {
-  const forked = { createdAt: 500, forkedFrom: { threadId: "source", messageId: "a1", repliedAt: 1, laterTurns: false } };
+  const forked = { createdAt: 500, forkedFrom: { threadId: "source", messageId: "a1", repliedAt: 1 } };
   const forkSource = { sandboxId: "source-machine" };
   const attached = (run: (command: string) => { exitCode: number }) => {
-    const commands: string[] = [];
-    const sdk = { run: async (command: string) => {
-      commands.push(command);
-      return { stdout: "", stderr: "", output: "", timedOut: false, ...run(command) };
-    } } as unknown as SdkSandboxHandle;
-    return { commands, handle: { ...machineHandle, attach: Effect.succeed(sdk) } };
+    const write = vi.fn(async (_files: Record<string, string>) => {});
+    const sdk = {
+      files: { write },
+      run: async (command: string) => ({ stdout: "", stderr: "", output: "", timedOut: false, ...run(command) }),
+    } as unknown as SdkSandboxHandle;
+    return { write, handle: { ...machineHandle, attach: Effect.succeed(sdk) } };
   };
 
   it.effect("copies the source's machine and drops the source's variables before loading its own", () => Effect.gen(function* () {
@@ -165,7 +165,7 @@ describe("a forked thread's first machine", () => {
     const copy = attached(ok);
     const fork = vi.fn(() => Effect.succeed(copy.handle));
     const { layer, sync } = setup(ok, forked, { forkSource, sandboxes: { create, fork } });
-    sync.mockImplementation(() => Effect.sync(() => expect(copy.commands.join()).toMatch(/rm -f .*env\.json/)));
+    sync.mockImplementation(() => Effect.sync(() => expect(Object.values(copy.write.mock.calls[0]![0])[0]).toBe("{}")));
 
     expect(yield* provision(layer)).toMatchObject({ status: "claimed", sandboxId: "thread-sandbox-1" });
 

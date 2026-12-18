@@ -229,9 +229,9 @@ export const earlierTurnsCost = query({
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const latestUser = yield* ownLatestUserMessage(args.threadId);
     if (!latestUser) return modelCostTotals([]);
-    const thread = yield* findOwnedThread(args.threadId, latestUser.authorId);
+    const { createdAt } = yield* requireOwnedThread(args.threadId, latestUser.authorId);
     const earlier = yield* dbRead((db) => messagesBefore(db, latestUser).collect());
-    return modelCostTotals(thread?.forkedFrom ? earlier.filter((message) => message.createdAt >= thread.createdAt) : earlier);
+    return modelCostTotals(earlier.filter((message) => message.createdAt >= createdAt));
   })),
 });
 

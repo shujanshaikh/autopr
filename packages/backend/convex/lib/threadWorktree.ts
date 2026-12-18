@@ -8,7 +8,6 @@ export const threadForkValidator = v.object({
   threadId: v.string(),
   messageId: v.string(),
   repliedAt: v.number(),
-  laterTurns: v.boolean(),
   branch: v.optional(v.string()),
 });
 

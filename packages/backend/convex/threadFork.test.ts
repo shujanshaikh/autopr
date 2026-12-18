@@ -59,7 +59,7 @@ describe("forking a thread", () => {
     expect(forked).toMatchObject({
       title: "Fork of Fix login", agentProvider: "anthropic", agentModel: "claude", baseBranch: "main", worktreeStatus: "pending",
       sandboxEnvironmentRevision: 2,
-      forkedFrom: { threadId: "thread-1", messageId: copies[1]!.messageId, repliedAt: 15, laterTurns: true, branch: "autopr/fix-login" },
+      forkedFrom: { threadId: "thread-1", messageId: copies[1]!.messageId, repliedAt: 15, branch: "autopr/fix-login" },
     });
     expect(forked.featureBranch).not.toBe("autopr/fix-login");
     for (const field of ["sandboxId", "headSha", "pullRequest", "pilotThreadId", "pinnedAt", "run"]) expect(forked[field]).toBeUndefined();
@@ -128,15 +128,12 @@ describe("the machine a fork copies", () => {
     expect(await source(ctx, second)).toEqual({ sandboxId: "machine-1" });
   });
 
-  it("is nothing once the fork has had a machine, or the source's is gone", async () => {
+  it("is nothing once the source's is gone", async () => {
     const { ctx, forkAt, threadOf, remove } = context();
     const forkId = await forkAt("a1");
     threadOf("thread-1").sandboxDeletionClaim = { attemptId: "x", expiresAt: 1 };
     expect(await source(ctx, forkId)).toBeNull();
     delete threadOf("thread-1").sandboxDeletionClaim;
-    threadOf(forkId).headSha = "def";
-    expect(await source(ctx, forkId)).toBeNull();
-    delete threadOf(forkId).headSha;
     await remove("thread-1");
     expect(await source(ctx, forkId)).toBeNull();
   });

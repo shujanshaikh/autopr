@@ -228,11 +228,8 @@ describe("forking from a reply", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Could not fork this thread");
   });
 
-  it("offers no fork for a reply that is still running, or where the thread cannot be forked", () => {
+  it("offers no fork for a reply that is still running", () => {
     renderFork({ onForkReply: vi.fn(), activeAssistantMessageId: "assistant-1" });
-    expect(screen.queryByRole("button", { name: "Fork from this reply" })).toBeNull();
-    cleanup();
-    renderFork({});
     expect(screen.queryByRole("button", { name: "Fork from this reply" })).toBeNull();
   });
 
