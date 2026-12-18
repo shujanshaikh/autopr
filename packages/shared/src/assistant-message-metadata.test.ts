@@ -32,21 +32,16 @@ describe("threadModelCost", () => {
 });
 
 describe("latestContextUsage", () => {
-  const reply = (contextUsage?: object) => ({ role: "assistant", metadata: { usage: { totalTokens: 900_000 }, contextUsage } });
+  const reply = (contextUsage?: object) => ({ metadata: { usage: { totalTokens: 900_000 }, contextUsage } });
 
   it("reads the newest reply that measured its context, not the tokens the turn was billed for", () => {
     expect(latestContextUsage([
       reply({ totalTokens: 40_000, limit: 200_000 }),
       reply({ totalTokens: 60_000, limit: 183_616 }),
       reply({ totalTokens: 0, limit: 200_000 }),
-      { role: "user" },
+      {},
       reply(),
     ])).toEqual({ tokens: 60_000, limit: 183_616 });
-  });
-
-  it("has no limit for replies saved before it was recorded, and nothing before the first reply", () => {
-    expect(latestContextUsage([reply({ totalTokens: 7 })])).toEqual({ tokens: 7, limit: undefined });
-    expect(latestContextUsage([{ role: "user" }, reply()])).toBeUndefined();
   });
 });
 

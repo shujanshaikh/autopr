@@ -101,15 +101,11 @@ export function getAssistantRunCost(metadata: unknown): TokenCost | null {
   return value ? readTokenCost(value.usage?.cost) ?? readTokenCost(value.contextUsage?.cost) : null;
 }
 
-export type ContextUsage = { tokens: number; limit?: number };
-
-export function latestContextUsage(messages: ReadonlyArray<{ role: string; metadata?: unknown }>): ContextUsage | undefined {
+export function latestContextUsage(messages: ReadonlyArray<{ metadata?: unknown }>) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role !== "assistant") continue;
-    const value = decodeMetadata(message.metadata);
+    const value = decodeMetadata(messages[index]?.metadata);
     const tokens = value?.contextUsage?.totalTokens;
-    if (tokens) return { tokens, limit: value.contextLimit };
+    if (tokens && value.contextLimit) return { tokens, limit: value.contextLimit };
   }
   return undefined;
 }

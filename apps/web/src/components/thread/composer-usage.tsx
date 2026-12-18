@@ -44,25 +44,19 @@ export function ComposerContextUsage({ messages }: { messages: UIMessage[] }) {
   const context = useMemo(() => latestContextUsage(messages), [messages]);
   if (!context) return null;
   const { tokens, limit } = context;
-  const used = limit ? Math.min(1, tokens / limit) : undefined;
+  const used = Math.min(1, tokens / limit);
   return (
     <Tooltip>
       <TooltipTrigger type="button" className={`${usageClassName} ml-auto cursor-default`}>
-        {used === undefined ? null : (
-          <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90" fill="none" strokeWidth="1.5" aria-hidden="true">
-            <circle cx="8" cy="8" r="6" className="stroke-foreground/20" />
-            <circle cx="8" cy="8" r="6" className="stroke-current" strokeDasharray={`${used * RING_LENGTH} ${RING_LENGTH}`} />
-          </svg>
-        )}
+        <svg viewBox="0 0 16 16" className="size-3.5 -rotate-90" fill="none" strokeWidth="1.5" aria-hidden="true">
+          <circle cx="8" cy="8" r="6" className="stroke-foreground/20" />
+          <circle cx="8" cy="8" r="6" className="stroke-current" strokeDasharray={`${used * RING_LENGTH} ${RING_LENGTH}`} />
+        </svg>
         <span><span className="font-medium text-foreground/90">{formatTokens(tokens)}</span><span className="sr-only @lg/composer:not-sr-only"> tokens</span></span>
       </TooltipTrigger>
-      <TooltipContent side="top" align="end" sideOffset={8} className="block">
-        {used === undefined || !limit ? <p>Tokens in this conversation’s context</p> : (
-          <>
-            <p>{Math.round(used * 100)}% of context used</p>
-            <p className="text-muted-foreground">Older messages are summarized at {formatTokens(limit)} tokens</p>
-          </>
-        )}
+      <TooltipContent align="end" sideOffset={8} className="block">
+        <p>{Math.round(used * 100)}% of context used</p>
+        <p className="text-muted-foreground">Older messages are summarized at {formatTokens(limit)} tokens</p>
       </TooltipContent>
     </Tooltip>
   );
