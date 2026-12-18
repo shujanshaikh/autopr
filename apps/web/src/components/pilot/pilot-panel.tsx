@@ -9,7 +9,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useQuery as useTanstackQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { CircleAlert, FolderOpen, GitPullRequest, X } from "lucide-react";
+import { CircleAlert, Folder, GitPullRequest, X } from "@autopr/ui/components/icons";
 import type { ReactNode } from "react";
 
 import { MessageResponse } from "#/components/ai-elements/message";
@@ -325,7 +325,7 @@ export function PilotOverview({
             })}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border/80 px-3 text-[12px] font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <FolderOpen className="size-3.5" aria-hidden="true" />
+            <Folder className="size-3.5" aria-hidden="true" />
             Drive
             {digest.fileCount > 0 ? <span className="tabular-nums text-muted-foreground">{digest.fileCount}</span> : null}
           </button>

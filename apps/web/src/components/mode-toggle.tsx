@@ -1,6 +1,6 @@
 import { Button } from "@autopr/ui/components/button";
 import { cn } from "@autopr/ui/lib/utils";
-import { Moon, Sun } from "lucide-react";
+import { Moon, Sun } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 
 export function ModeToggle({ className }: { className?: string }) {

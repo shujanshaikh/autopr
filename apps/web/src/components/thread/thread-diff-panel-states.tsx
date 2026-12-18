@@ -1,6 +1,6 @@
 import { cn } from "@autopr/ui/lib/utils";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
-import { ChevronRight, CircleAlert, GitCompareArrows, GitPullRequest } from "lucide-react";
+import { ChevronRight, CircleAlert, Diff, GitPullRequest } from "@autopr/ui/components/icons";
 import { useMemo, type ReactNode } from "react";
 
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
@@ -31,7 +31,7 @@ function PanelMessage({ icon, title, children }: { icon: ReactNode; title: strin
 }
 
 export function ThreadDiffEmptyState({ scopeLabel, branch, noTurns = false }: { scopeLabel: string; branch: boolean; noTurns?: boolean }) {
-  const icon = <GitCompareArrows className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />;
+  const icon = <Diff className="size-5 text-muted-foreground/70" aria-hidden="true" />;
   if (noTurns) {
     return <PanelMessage icon={icon} title="No turns recorded yet">Each message you send from now on records a turn you can review here.</PanelMessage>;
   }
@@ -42,7 +42,7 @@ export function ThreadDiffEmptyState({ scopeLabel, branch, noTurns = false }: { 
 
 export function ThreadDiffErrorState({ title = "Could not read the changes", message, onRetry }: { title?: string; message?: string; onRetry: () => void }) {
   return (
-    <PanelMessage icon={<CircleAlert className="size-5 text-muted-foreground/70" strokeWidth={1.5} aria-hidden="true" />} title={title}>
+    <PanelMessage icon={<CircleAlert className="size-5 text-muted-foreground/70" aria-hidden="true" />} title={title}>
       <p>{message ?? "The machine did not answer."}</p>
       <button type="button" onClick={onRetry} className="mt-3 inline-flex h-7 items-center rounded-md border border-border px-2.5 text-xs text-foreground hover:bg-foreground/[0.04]">
         Try again

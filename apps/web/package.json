@@ -49,7 +49,6 @@
     "dotenv": "catalog:",
     "effect": "catalog:",
     "jose": "^6.2.5",
-    "lucide-react": "^0.545.0",
     "nanoid": "^5.1.16",
     "next-themes": "catalog:",
     "nitro": "3.0.260522-beta",

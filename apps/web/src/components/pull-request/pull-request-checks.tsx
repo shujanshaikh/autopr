@@ -1,5 +1,5 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { Check, ChevronDown, CircleAlert, CircleCheck, Clock3, ExternalLink, Minus } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, CircleCheck, Clock, ExternalLink, Minus } from "@autopr/ui/components/icons";
 import { useState } from "react";
 
 import type { GithubPullRequestCheckView } from "#/lib/github-api";
@@ -9,7 +9,7 @@ import { PullRequestProperty } from "./pull-request-property";
 const PRESENTATION = {
   success: { Icon: Check, tone: "text-emerald-600 dark:text-emerald-400", label: "Passed" },
   failure: { Icon: CircleAlert, tone: "text-destructive", label: "Failed" },
-  pending: { Icon: Clock3, tone: "text-amber-600 dark:text-amber-400", label: "Pending" },
+  pending: { Icon: Clock, tone: "text-amber-600 dark:text-amber-400", label: "Pending" },
   neutral: { Icon: Minus, tone: "text-muted-foreground", label: "Skipped" },
 };
 

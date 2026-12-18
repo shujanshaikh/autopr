@@ -1,4 +1,4 @@
-import { ArrowUp, CircleAlert, ImageIcon, ListEnd, Pencil, X } from "lucide-react";
+import { ArrowUp, CircleAlert, ListEnd, Pencil, Picture, X } from "@autopr/ui/components/icons";
 import type { MouseEvent } from "react";
 
 import {
@@ -80,7 +80,7 @@ export function ThreadQueuedMessages({
             </span>
             {item.files.length > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums text-muted-foreground/70">
-                <ImageIcon className="size-3" aria-hidden="true" />
+                <Picture className="size-3" aria-hidden="true" />
                 {item.files.length}
               </span>
             ) : null}

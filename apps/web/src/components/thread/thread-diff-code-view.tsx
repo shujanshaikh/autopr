@@ -9,7 +9,7 @@ import {
   type ThemeTypes,
 } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { Check, ChevronDown, ChevronRight, Copy, Link2 } from "lucide-react";
+import { Chain, Check, ChevronDown, ChevronRight, Copy } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -242,7 +242,7 @@ function HeaderMetadata({
         aria-label={`Copy link to ${entry.file}`}
         title="Copy link to file"
       >
-        {copied ? <Check className="size-3.5 text-[color:var(--project-selected-strong)]" aria-hidden="true" /> : <Link2 className="size-3.5" aria-hidden="true" />}
+        {copied ? <Check className="size-3.5 text-[color:var(--project-selected-strong)]" aria-hidden="true" /> : <Chain className="size-3.5" aria-hidden="true" />}
       </button> : null}
       <button
         type="button"
@@ -258,7 +258,7 @@ function HeaderMetadata({
             : "border-border bg-background text-transparent hover:border-[color:var(--project-selected-strong)] hover:text-[color:var(--project-selected-strong)]",
         )}
       >
-        <Check className="size-2.5" strokeWidth={3} aria-hidden="true" />
+        <Check className="size-2.5" strokeWidth={2} aria-hidden="true" />
       </button>
     </span>
   );

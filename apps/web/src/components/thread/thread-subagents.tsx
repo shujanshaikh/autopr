@@ -6,7 +6,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
-import { ChevronDown, ChevronRight, CornerDownRight, GitPullRequest } from "lucide-react";
+import { ChevronDown, ChevronRight, CornerDownRight, GitPullRequest } from "@autopr/ui/components/icons";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";

@@ -1,5 +1,5 @@
 import { cn } from "@autopr/ui/lib/utils";
-import { MessagesSquare, Quote } from "lucide-react";
+import { Quote, Split } from "@autopr/ui/components/icons";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -134,7 +134,7 @@ export function ThreadSelectionToolbar({
       </button>
       {onAskInSideThread ? (
         <button type="button" className={actionClassName} onClick={() => run(onAskInSideThread)}>
-          <MessagesSquare aria-hidden="true" />
+          <Split aria-hidden="true" />
           Ask in side chat
         </button>
       ) : null}

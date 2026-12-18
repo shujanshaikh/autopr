@@ -1,6 +1,6 @@
 import type { CodeViewItem, CodeViewOptions } from "@pierre/diffs";
 import { CodeView } from "@pierre/diffs/react";
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, X } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 

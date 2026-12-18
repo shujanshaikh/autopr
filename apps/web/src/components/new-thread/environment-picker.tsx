@@ -1,5 +1,5 @@
 import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/popover";
-import { ChevronDown, Sailboat } from "lucide-react";
+import { ChevronDown, Sailboat } from "@autopr/ui/components/icons";
 
 import { ghostPickerClassName } from "#/components/new-thread/new-thread-canvas";
 

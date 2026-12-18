@@ -4,7 +4,7 @@ import { Button } from "@autopr/ui/components/button";
 import { Input } from "@autopr/ui/components/input";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "@autopr/ui/components/icons";
 import { useState, type FormEvent } from "react";
 
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";

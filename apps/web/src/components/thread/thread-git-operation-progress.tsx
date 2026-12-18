@@ -2,7 +2,7 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { gitWorkflowProgress } from "@autopr/backend/convex/lib/gitWorkflow";
 import { Button } from "@autopr/ui/components/button";
 import { cn } from "@autopr/ui/lib/utils";
-import { AlertTriangle, Check, Circle, Loader2, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, Circle, Loader, RotateLeft } from "@autopr/ui/components/icons";
 
 import { GitHubLogo } from "#/components/icons/github-logo";
 
@@ -26,7 +26,7 @@ export function ThreadGitOperationProgress({
           const Icon = phase === "push" && complete
             ? GitHubLogo
             : running
-              ? Loader2
+              ? Loader
               : failed
                 ? AlertTriangle
                 : complete
@@ -70,7 +70,7 @@ export function ThreadGitOperationProgress({
           ) : null}
           {operation.failure.retryable && onRetry ? (
             <Button type="button" variant="outline" size="sm" className="mt-3 h-7 gap-1.5 text-xs" disabled={retrying} onClick={onRetry}>
-              {retrying ? <Loader2 className="size-3 animate-spin" aria-hidden /> : <RotateCcw className="size-3" aria-hidden />}
+              {retrying ? <Loader className="size-3 animate-spin" aria-hidden /> : <RotateLeft className="size-3" aria-hidden />}
               Retry from {operation.failure.phase.replace("_", " ")}
             </Button>
           ) : null}

@@ -1,6 +1,6 @@
 import { isPromptAttachment } from "@autopr/shared/prompt-file-part";
 import { cn } from "@autopr/ui/lib/utils";
-import { GitBranch, GitCompareArrows, MessageSquare } from "lucide-react";
+import { Chat, Diff, GitBranch } from "@autopr/ui/components/icons";
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -34,7 +34,7 @@ export function ThreadHeaderTitle({ title, subtitle, icon }: { title: string; su
   return (
     <>
       <p className="truncate text-[15px] font-medium leading-5 text-foreground lg:inline-flex lg:h-8 lg:min-w-24 lg:max-w-[26rem] lg:items-center lg:gap-2 lg:rounded-[8px] lg:bg-foreground/[0.08] lg:px-2.5 lg:text-[13px]">
-        {icon ?? <MessageSquare className="hidden size-3.5 shrink-0 opacity-70 lg:block" aria-hidden="true" />}
+        {icon ?? <Chat className="hidden size-3.5 shrink-0 opacity-70 lg:block" aria-hidden="true" />}
         <span className="min-w-0 truncate">{title}</span>
       </p>
       {subtitle ? (
@@ -88,7 +88,7 @@ export function ThreadViewTabs({
           onClick={() => onChangesOpenChange(false)}
           className={cn(threadViewTabClassName, !changesOpen ? "text-foreground" : "text-muted-foreground")}
         >
-          <MessageSquare className="size-3.5" aria-hidden="true" />
+          <Chat className="size-3.5" aria-hidden="true" />
           Chat
         </button>
         <button
@@ -99,7 +99,7 @@ export function ThreadViewTabs({
           onClick={() => onChangesOpenChange(true)}
           className={cn(threadViewTabClassName, changesOpen ? "text-foreground" : "text-muted-foreground")}
         >
-          <GitCompareArrows className="size-3.5" aria-hidden="true" />
+          <Diff className="size-3.5" aria-hidden="true" />
           Changes
           {changesCount ? (
             <span className="min-w-4.5 rounded-full bg-primary px-1.5 text-center font-mono text-[10px] leading-4 tabular-nums text-primary-foreground">

@@ -8,7 +8,7 @@ import {
 } from "@autopr/ui/components/dialog";
 import { cn } from "@autopr/ui/lib/utils";
 import { Link } from "@tanstack/react-router";
-import { Check, Copy, GitFork } from "lucide-react";
+import { Check, Copy, GitFork } from "@autopr/ui/components/icons";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -120,7 +120,7 @@ export function ForkReplyButton({ onFork }: { onFork: () => Promise<unknown> }) 
           onClick={fork}
           tooltip="Fork from this reply"
         >
-          <GitFork className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+          <GitFork className="size-3.5" aria-hidden="true" />
         </MessageAction>
       </MessageActions>
       {state === "failed" ? <span role="alert" className="font-normal">Could not fork this thread. Try again.</span> : null}

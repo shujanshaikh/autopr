@@ -1,5 +1,5 @@
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@autopr/ui/components/dialog";
-import { Play } from "lucide-react";
+import { Play } from "@autopr/ui/components/icons";
 import type { ReactNode } from "react";
 
 export function videoDetail(filename: string | undefined, mediaType: string, size: number | null) {
@@ -25,7 +25,7 @@ export function VideoAttachmentCard({
       <span className="relative size-10 shrink-0 overflow-hidden rounded-[var(--radius-md)] bg-muted">
         <video aria-hidden className="size-full object-cover" muted playsInline preload="metadata" src={`${url}#t=0.1`} />
         <span className="absolute inset-0 grid place-items-center bg-black/25">
-          <Play className="size-3.5 fill-white text-white" aria-hidden />
+          <Play className="size-3.5 text-white" aria-hidden />
         </span>
       </span>
       <span className="min-w-0 flex-1">

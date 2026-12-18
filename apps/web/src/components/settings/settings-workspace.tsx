@@ -12,15 +12,15 @@ import { useAuth } from "@workos/authkit-tanstack-react-start/client";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowLeft,
+  Drive,
+  Folder,
   GitBranch,
-  HardDrive,
-  FolderGit2,
   LogOut,
   Pencil,
   Search,
-  Settings2,
-  type LucideIcon,
-} from "lucide-react";
+  Sliders,
+  type IconComponent,
+} from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
@@ -56,7 +56,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: LucideIcon | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
+  icon: IconComponent | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
 }
 
 const SETTINGS_TABS = [
@@ -66,7 +66,7 @@ const SETTINGS_TABS = [
     group: "Account",
     description: "Appearance, interface, input, and your account.",
     keywords: "theme dark light system mode palette appearance interface sidebar pages scroll input enter keyboard queue interrupt newline account sign out profile",
-    icon: Settings2,
+    icon: Sliders,
   },
   {
     id: "github",
@@ -106,7 +106,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "Instructions, skills, and files every thread in a scope can use, outside Git.",
     keywords: "drive storage files skills instructions agents.md upload history",
-    icon: HardDrive,
+    icon: Drive,
   },
   {
     id: "projects",
@@ -114,7 +114,7 @@ const SETTINGS_TABS = [
     group: "Workspace",
     description: "Your repositories, their defaults for new threads, and their environment variables.",
     keywords: "repositories sandboxes overview project settings environment variables env secrets model reasoning subagents defaults",
-    icon: FolderGit2,
+    icon: Folder,
   },
 ] as const satisfies readonly SettingsTabDefinition[];
 
