@@ -61,7 +61,6 @@ import {
   Refresh,
   RotateLeft,
   Search,
-  Settings,
   Trash,
   X,
 } from "@autopr/ui/components/icons";
@@ -84,7 +83,6 @@ import {
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { OpenAILogo } from "#/components/icons/openai-logo";
-import { ModeToggle } from "#/components/mode-toggle";
 import { ThreadHoverCard } from "#/components/thread-hover-card";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
@@ -1863,7 +1861,7 @@ export function WorkspaceSidebar({
           <SidebarMenu>
             <SidebarMenuItem>
               <div className="flex h-9 items-center gap-0.5 px-1 [&_:is(a,button)]:size-7 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:px-0">
-                <WorkOSUserButton className="size-8 group-data-[collapsible=icon]:hidden" />
+                <WorkOSUserButton className="size-8" onOpenSettings={onOpenSettings} />
                 <span className="flex-1 group-data-[collapsible=icon]:hidden" />
                 {preferences.sidebarPagesAtTop ? null : (
                   <nav aria-label="Pages" className="flex items-center gap-0.5 group-data-[collapsible=icon]:hidden">
@@ -1876,26 +1874,6 @@ export function WorkspaceSidebar({
                     />
                   </nav>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onOpenSettings()}
-                  className={sidebarIconButtonClassName}
-                  aria-label="Settings"
-                  title="Settings (⌘,)"
-                >
-                  <Settings className="size-4" aria-hidden="true" />
-                </button>
-                <ModeToggle className="size-8 text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground group-data-[collapsible=icon]:hidden" />
-              </div>
-            </SidebarMenuItem>
-            <SidebarMenuItem className="hidden group-data-[collapsible=icon]:block">
-              <div className="flex h-9 items-center justify-center">
-                <ModeToggle className="size-8 text-sidebar-foreground/70 hover:bg-[color:var(--project-selected)] hover:text-sidebar-foreground" />
-              </div>
-            </SidebarMenuItem>
-            <SidebarMenuItem className="hidden group-data-[collapsible=icon]:block">
-              <div className="flex h-9 items-center justify-center">
-                <WorkOSUserButton className="size-8" />
               </div>
             </SidebarMenuItem>
           </SidebarMenu>

@@ -213,7 +213,7 @@ export function SettingsDialog({
             ) : null}
           </div>
 
-          <SettingsAccountFooter />
+          <SettingsAccountFooter onSelect={onSelect} />
         </nav>
 
         <div className="minimal-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
@@ -230,13 +230,13 @@ export function SettingsDialog({
   );
 }
 
-function SettingsAccountFooter() {
+function SettingsAccountFooter({ onSelect }: { onSelect: (tab: SettingsTab) => void }) {
   const { user } = useAuth();
   const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(" ");
 
   return (
     <div className="mt-auto hidden min-w-0 items-center gap-2 border-t border-border/60 pt-2.5 md:flex">
-      <WorkOSUserButton className="size-8 shrink-0" />
+      <WorkOSUserButton className="size-8 shrink-0" onOpenSettings={onSelect} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium text-foreground/90">{displayName || "Account"}</span>
         {user?.email ? <span className="block truncate text-[11.5px] text-muted-foreground">{user.email}</span> : null}

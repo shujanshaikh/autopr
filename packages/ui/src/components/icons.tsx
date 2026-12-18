@@ -50,6 +50,7 @@ export const Circle: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0
 export const CircleAlert: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM8 5.25V8.25" solid="M7.2 10.75a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0 -1.6 0z" {...props} />
 export const CircleCheck: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM5.5 8.25 7.25 10l3.25-3.75" {...props} />
 export const CircleDashed: IconComponent = (props) => <Glyph line="M6.88 2.36A5.75 5.75 0 0 1 9.12 2.36M11.19 3.22A5.75 5.75 0 0 1 12.78 4.81M13.64 6.88A5.75 5.75 0 0 1 13.64 9.12M12.78 11.19A5.75 5.75 0 0 1 11.19 12.78M9.12 13.64A5.75 5.75 0 0 1 6.88 13.64M4.81 12.78A5.75 5.75 0 0 1 3.22 11.19M2.36 9.12A5.75 5.75 0 0 1 2.36 6.88M3.22 4.81A5.75 5.75 0 0 1 4.81 3.22" {...props} />
+export const CircleHelp: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM6.4 6.3a1.65 1.65 0 1 1 2.5 1.45c-.55.32-.9.6-.9 1.1" solid="M7.2 11a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0 -1.6 0z" {...props} />
 export const CircleX: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM6.1 6.1l3.8 3.8M9.9 6.1 6.1 9.9" {...props} />
 export const Clock: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM8 4.75V8l2 1.5" {...props} />
 export const Code: IconComponent = (props) => <Glyph line="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" {...props} />

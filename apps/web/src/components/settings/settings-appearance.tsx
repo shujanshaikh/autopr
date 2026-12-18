@@ -16,14 +16,9 @@ import { ThemeColorSettings } from "#/components/settings/settings-theme-colors"
 import { WallpaperSettings } from "#/components/settings/settings-wallpapers";
 import { TileRadio } from "#/components/settings/tile-radio";
 import { DIFF_COLORS, MARKDOWN_VIEWS, TEXT_SIZES, updateAppearance, useAppearance } from "#/lib/appearance";
-import { PALETTES, setPalette, usePalette } from "#/lib/palette";
+import { MODE_OPTIONS, PALETTES, setPalette, usePalette } from "#/lib/palette";
 import { PULL_REQUEST_FILE_KINDS } from "#/lib/pull-request-file-kind";
 
-const MODE_OPTIONS = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-] as const;
 const DIFF_STYLES = [
   { value: "unified", label: "Unified" },
   { value: "split", label: "Split" },

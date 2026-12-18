@@ -1,5 +1,11 @@
 import { useSyncExternalStore } from "react";
 
+export const MODE_OPTIONS = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+] as const;
+
 export const PALETTES = [
   { id: "autopr", label: "Autopr" },
   { id: "oled", label: "OLED" },
