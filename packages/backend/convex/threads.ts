@@ -1147,10 +1147,11 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
   const queued = queuedRun(thread);
   if (thread.lastRun?.runId === runId) {
     if (queued?.assistantMessageId === assistantMessageId) yield* dbWrite((db) => db.patch(thread._id, { run: undefined }));
-    return null;
+    return false;
   }
-  if (activeRun(thread)?.runId === runId) return null;
-  if (queued && queued.assistantMessageId !== assistantMessageId && queued.expiresAt > now) return null;
+  const active = activeRun(thread);
+  if (active) return active.runId === runId;
+  if (queued?.assistantMessageId !== assistantMessageId) return false;
   yield* dbWrite((db) => db.patch(thread._id, {
     run: { status: "running", runId, assistantMessageId },
     lastRun: thread.lastRun && { runId: thread.lastRun.runId },
@@ -1160,7 +1161,7 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
     settledAt: undefined,
     updatedAt: now,
   }));
-  return null;
+  return true;
 });
 
 export const markRunStarted = mutation({
@@ -1183,6 +1184,7 @@ export const markTaskTurnStartedInternal = internalMutation({
     runId: v.string(),
     sandboxId: v.optional(v.string()),
   },
+  returns: v.boolean(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread } = yield* requireAgentPersistenceGrant(args);
     yield* requireCurrentThreadSandbox(thread, args.sandboxId);
@@ -1252,7 +1254,8 @@ export const markTaskTurnStartedFromAgent = action({
     runId: v.string(),
     sandboxId: v.optional(v.string()),
   },
-  handler: (ctx, args): Promise<null> => runDefaultAction(ctx, Effect.gen(function* () {
+  returns: v.boolean(),
+  handler: (ctx, args): Promise<boolean> => runDefaultAction(ctx, Effect.gen(function* () {
     const { persistenceToken, ...turn } = args;
     return yield* runMutation(internal.threads.markTaskTurnStartedInternal, {
       ...turn,

@@ -32,7 +32,7 @@ const createPilot = async (ctx: unknown, args: Parameters<typeof createHandler>[
 const startCrew = async (ctx: unknown, args: { pilotThreadId: string; title: string }) =>
   String(await handlerOf(startCrewThread)(ctx, args));
 const reportsOf = (value: unknown) => (value as { reports: Array<{ threadId: string; reportedAt: number }> }).reports;
-const started = handlerOf(markRunStarted);
+const markStarted = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinished);
 const pending = handlerOf(pendingReports);
 const deliver = (ctx: unknown, pilotId: string, reports: Array<{ threadId: string; reportedAt: number }>, id = "report") =>
@@ -70,7 +70,15 @@ async function pilotWithCrew() {
   return { ...setup, pilotId, crewId };
 }
 
-const runTurn = async (ctx: unknown, threadId: string, runId: string) => {
+type Ctx = ReturnType<typeof context>["ctx"];
+
+const started = async (ctx: Ctx, args: { threadId: string; runId: string; assistantMessageId: string }) => {
+  const row = await ctx.db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique();
+  await ctx.db.patch(row!._id, { run: { status: "queued", assistantMessageId: args.assistantMessageId, expiresAt: Date.now() + 60_000 } });
+  return await markStarted(ctx, args);
+};
+
+const runTurn = async (ctx: Ctx, threadId: string, runId: string) => {
   await started(ctx, { threadId, runId, assistantMessageId: `reply-${runId}` });
   return await finished(ctx, { threadId, runId });
 };
