@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PierreDiffWorkerPool } from "#/components/ai-elements/pierre-diff-renderer";
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
+import { useCodeText } from "#/lib/appearance";
 import { DIFF_ICON_CSS } from "#/lib/diff-icon-css";
 import { pathParts } from "#/lib/file-type-icon";
 import {
@@ -274,6 +275,7 @@ export function ThreadDiffCodeView({
   onViewedChange,
   onAddPromptContext,
   linkable = true,
+  initiallyCollapsed,
 }: {
   entries: DiffCodeEntry[];
   threadId: string;
@@ -282,16 +284,18 @@ export function ThreadDiffCodeView({
   onViewedChange: (entryId: string, viewed: boolean) => void;
   onAddPromptContext?: (context: DiffPromptContext) => void;
   linkable?: boolean;
+  initiallyCollapsed?: ReadonlySet<string>;
 }) {
   const { resolvedTheme } = useTheme();
   const { diffStyle, lineDiffType, wordWrap } = usePierreDiffPreferences();
+  const { lineHeight } = useCodeText();
   const viewerRef = useRef<CodeViewHandle<undefined, undefined> | null>(null);
   const codeViewRootRef = useRef<HTMLDivElement | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const collapseAnchorFrameRef = useRef<number | undefined>(undefined);
   const selectionClearFrameRef = useRef<number | undefined>(undefined);
   const appliedDeepLinkRef = useRef<string | undefined>(undefined);
-  const [collapsedEntryIds, setCollapsedEntryIds] = useState<Set<string>>(() => new Set());
+  const [collapsedEntryIds, setCollapsedEntryIds] = useState<Set<string>>(() => new Set(initiallyCollapsed));
   const [selectedLines, setSelectedLines] = useState<CodeViewLineSelection | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<string | undefined>();
 
@@ -398,6 +402,7 @@ export function ThreadDiffCodeView({
       stickyHeaders: true,
       pointerEventsOnScroll: false,
       layout: { paddingTop: 8, paddingBottom: 12, gap: 8 },
+      itemMetrics: { lineHeight },
       unsafeCSS: CODE_VIEW_CSS,
       onGutterUtilityClick(range, context) {
         const entry = entryById.get(context.item.id);
@@ -418,7 +423,7 @@ export function ThreadDiffCodeView({
         handleSelectionEnd(range, context.item.id);
       },
     }),
-    [diffStyle, entryById, handleSelectionEnd, lineDiffType, onAddPromptContext, resolvedTheme, wordWrap],
+    [diffStyle, entryById, handleSelectionEnd, lineDiffType, lineHeight, onAddPromptContext, resolvedTheme, wordWrap],
   );
 
   useEffect(() => {

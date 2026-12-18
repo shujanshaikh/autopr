@@ -24,12 +24,12 @@ function ChangeCount({
       )}
     >
       {additions > 0 ? (
-        <span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">
+        <span className="text-[color:var(--diff-added)]">
           +{additions}
         </span>
       ) : null}
       {deletions > 0 ? (
-        <span className="text-[color:var(--cohere-coral)]">−{deletions}</span>
+        <span className="text-[color:var(--diff-deleted)]">−{deletions}</span>
       ) : null}
     </span>
   );

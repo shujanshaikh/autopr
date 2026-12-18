@@ -217,7 +217,7 @@ export function ThreadStartPreview({
                       placeholder="Ask anything, or describe the next change"
                       rows={1}
                       aria-label="Follow-up prompt"
-                      className="autopr-composer-textarea max-h-50 resize-none py-2.5 pr-2 pl-4 text-[14px] leading-relaxed"
+                      className="autopr-composer-textarea max-h-50 resize-none py-2.5 pr-2 pl-4 text-[length:calc(14px*var(--chat-text-scale))] leading-relaxed"
                     />
                   </div>
                   <div className="flex shrink-0 items-center gap-1 py-1.5 pr-1.5">

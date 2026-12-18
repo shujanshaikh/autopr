@@ -1,9 +1,10 @@
-import { createContext, lazy, Suspense, use, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+
+import { useCodeText } from "#/lib/appearance";
+import { createStoredState } from "#/lib/stored-state";
 
 const DEFERRED_RENDER_CHANGED_LINES = 500;
 const MAX_AUTO_RENDERED_CHANGED_LINES = 5_000;
-const DIFF_PREFERENCES_STORAGE_KEY = "autopr.diff.preferences.v1";
-const DIFF_LINE_HEIGHT_PX = 19;
 const DIFF_HUNK_SEPARATOR_PX = 32;
 const DIFF_PADDING_PX = 8;
 
@@ -17,45 +18,17 @@ type PierreDiffPreferenceState = {
   autoRefresh: boolean;
 };
 
-type PierreDiffPreferences = PierreDiffPreferenceState & {
-  similarChanges: boolean;
-  setDiffStyle: (style: PierreDiffStyle) => void;
-  setSimilarChanges: (enabled: boolean) => void;
-  setWordWrap: (enabled: boolean) => void;
-  setAutoRefresh: (enabled: boolean) => void;
-};
+const diffPreferences = createStoredState<PierreDiffPreferenceState>("autopr.diff.preferences.v1", (stored) => ({
+  diffStyle: stored.diffStyle === "split" ? "split" : "unified",
+  lineDiffType: stored.lineDiffType === "word-alt" ? "word-alt" : "none",
+  wordWrap: stored.wordWrap !== false,
+  autoRefresh: stored.autoRefresh !== false,
+}));
 
-const DEFAULT_DIFF_PREFERENCES: PierreDiffPreferenceState = {
-  diffStyle: "unified",
-  lineDiffType: "none",
-  wordWrap: true,
-  autoRefresh: true,
-};
-
-const PierreDiffPreferencesContext = createContext<PierreDiffPreferences | undefined>(undefined);
-
-function readStoredDiffPreferences(): PierreDiffPreferenceState {
-  if (typeof window === "undefined") {
-    return DEFAULT_DIFF_PREFERENCES;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(DIFF_PREFERENCES_STORAGE_KEY);
-    if (!raw) {
-      return DEFAULT_DIFF_PREFERENCES;
-    }
-
-    const stored = JSON.parse(raw) as Partial<PierreDiffPreferenceState>;
-    return {
-      diffStyle: stored.diffStyle === "split" ? "split" : "unified",
-      lineDiffType: stored.lineDiffType === "word-alt" ? "word-alt" : "none",
-      wordWrap: stored.wordWrap !== false,
-      autoRefresh: stored.autoRefresh !== false,
-    };
-  } catch {
-    return DEFAULT_DIFF_PREFERENCES;
-  }
-}
+const setDiffStyle = (diffStyle: PierreDiffStyle) => diffPreferences.update({ diffStyle });
+const setSimilarChanges = (enabled: boolean) => diffPreferences.update({ lineDiffType: enabled ? "word-alt" : "none" });
+const setWordWrap = (wordWrap: boolean) => diffPreferences.update({ wordWrap });
+const setAutoRefresh = (autoRefresh: boolean) => diffPreferences.update({ autoRefresh });
 
 let terminateWorkerPool: (() => void) | undefined;
 
@@ -68,52 +41,20 @@ const LazyPierreDiffRenderer = lazy(() =>
 );
 
 export function PierreDiffWorkerPoolProvider({ children }: { children: ReactNode }) {
-  const [preferences, setPreferences] = useState<PierreDiffPreferenceState>(readStoredDiffPreferences);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(DIFF_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
-    } catch {
-    }
-  }, [preferences]);
-
   useEffect(() => () => terminateWorkerPool?.(), []);
-
-  const setDiffStyle = useCallback((diffStyle: PierreDiffStyle) => {
-    setPreferences((current) => ({ ...current, diffStyle }));
-  }, []);
-
-  const setSimilarChanges = useCallback((enabled: boolean) => {
-    setPreferences((current) => ({ ...current, lineDiffType: enabled ? "word-alt" : "none" }));
-  }, []);
-
-  const setWordWrap = useCallback((enabled: boolean) => {
-    setPreferences((current) => ({ ...current, wordWrap: enabled }));
-  }, []);
-
-  const setAutoRefresh = useCallback((autoRefresh: boolean) => {
-    setPreferences((current) => ({ ...current, autoRefresh }));
-  }, []);
-
-  const preferenceValue = useMemo<PierreDiffPreferences>(
-    () => ({
-      ...preferences,
-      similarChanges: preferences.lineDiffType !== "none",
-      setDiffStyle,
-      setSimilarChanges,
-      setWordWrap,
-      setAutoRefresh,
-    }),
-    [preferences, setAutoRefresh, setDiffStyle, setSimilarChanges, setWordWrap],
-  );
-
-  return <PierreDiffPreferencesContext.Provider value={preferenceValue}>{children}</PierreDiffPreferencesContext.Provider>;
+  return children;
 }
 
-export function usePierreDiffPreferences(): PierreDiffPreferences {
-  const preferences = use(PierreDiffPreferencesContext);
-  if (!preferences) throw new Error("usePierreDiffPreferences requires PierreDiffWorkerPoolProvider.");
-  return preferences;
+export function usePierreDiffPreferences() {
+  const preferences = useSyncExternalStore(diffPreferences.subscribe, diffPreferences.read, () => diffPreferences.initial);
+  return {
+    ...preferences,
+    similarChanges: preferences.lineDiffType !== "none",
+    setDiffStyle,
+    setSimilarChanges,
+    setWordWrap,
+    setAutoRefresh,
+  };
 }
 
 function changedLineCount(patch?: string): number {
@@ -126,10 +67,10 @@ function changedLineCount(patch?: string): number {
   return count;
 }
 
-function estimatedDiffHeight(patch: string | undefined, newContent: string | undefined, diffStyle: PierreDiffStyle): number {
+function estimatedDiffHeight(patch: string | undefined, newContent: string | undefined, diffStyle: PierreDiffStyle, lineHeight: number): number {
   if (!patch) {
     const contentLines = (newContent ?? "").replace(/\n$/, "").split("\n").length;
-    return DIFF_PADDING_PX + contentLines * DIFF_LINE_HEIGHT_PX;
+    return DIFF_PADDING_PX + contentLines * lineHeight;
   }
 
   let rows = 0;
@@ -157,7 +98,7 @@ function estimatedDiffHeight(patch: string | undefined, newContent: string | und
     }
   }
   flushChanges();
-  return DIFF_PADDING_PX + rows * DIFF_LINE_HEIGHT_PX + separators * DIFF_HUNK_SEPARATOR_PX;
+  return DIFF_PADDING_PX + rows * lineHeight + separators * DIFF_HUNK_SEPARATOR_PX;
 }
 
 function useIdleMount(defer: boolean): boolean {
@@ -195,6 +136,7 @@ export function PierreDiffView({
   diffStyle?: PierreDiffStyle;
   lineDiffType?: PierreLineDiffType;
 }) {
+  const { lineHeight } = useCodeText();
   const changes = changedLineCount(patch);
   const requiresOptIn = changes > MAX_AUTO_RENDERED_CHANGED_LINES;
   const [optedIn, setOptedIn] = useState(false);
@@ -234,7 +176,7 @@ export function PierreDiffView({
         <div
           aria-hidden="true"
           className="max-h-[min(65vh,620px)] bg-background"
-          style={{ height: estimatedDiffHeight(patch, newContent, diffStyle) }}
+          style={{ height: estimatedDiffHeight(patch, newContent, diffStyle, lineHeight) }}
         />
       }
     >

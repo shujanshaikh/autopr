@@ -33,7 +33,7 @@ const MarkdownTable = ({
     <div className="overflow-x-auto">
       <table
         className={cn(
-          "w-full border-collapse text-[13px] leading-6 tabular-nums",
+          "w-full border-collapse text-[length:calc(13px*var(--chat-text-scale))] leading-[1.85] tabular-nums",
           className,
         )}
         {...props}
@@ -85,7 +85,7 @@ const MarkdownTh = ({
   <th
     className={cn(
       "whitespace-nowrap px-2 py-1.5 text-left align-middle",
-      "font-mono text-[11px] font-medium text-muted-foreground",
+      "font-mono text-[length:calc(11px*var(--chat-text-scale))] font-medium text-muted-foreground",
       className,
     )}
     {...props}
@@ -99,7 +99,7 @@ const MarkdownTd = ({
 }: WithNode<ComponentProps<"td">>) => (
   <td
     className={cn(
-      "px-2 py-1.5 align-top text-[13px] text-foreground/85",
+      "px-2 py-1.5 align-top text-[length:calc(13px*var(--chat-text-scale))] text-foreground/85",
       "first:text-muted-foreground",
       "[&_code]:rounded-none [&_code]:bg-transparent [&_code]:px-0 [&_code]:py-0 [&_code]:font-mono",
       className,

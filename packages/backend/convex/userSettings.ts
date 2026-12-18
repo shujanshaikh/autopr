@@ -1,32 +1,19 @@
 import { v } from "convex/values";
-import { Clock, Effect } from "effect";
+import { Effect } from "effect";
 
-import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
-import { currentUserId, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
+import { currentUserId, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { userPreferencesPatchFields, userPreferencesValidator } from "./lib/userPreferences";
-import { findUserSettings, getUserSettingsForAuthor } from "./lib/userSettings";
+import { findUserSettings, getUserSettingsForAuthor, saveUserSettings } from "./lib/userSettings";
 
 const userSettingsValidator = v.object({
   favoriteModelKeys: v.array(v.string()),
   ...userPreferencesValidator.fields,
+  wallpaperKeys: v.array(v.string()),
+  activeWallpaperKey: v.union(v.string(), v.null()),
 });
 
 const MAX_FAVORITE_MODELS = 50;
-
-const saveUserSettings = Effect.fnUntraced(function* (
-  authorId: string,
-  existing: Doc<"userSettings"> | null,
-  patch: Partial<Omit<Doc<"userSettings">, "_id" | "_creationTime" | "authorId">>,
-) {
-  const now = yield* Clock.currentTimeMillis;
-  if (existing) {
-    yield* dbWrite((db) => db.patch(existing._id, { ...patch, updatedAt: now }));
-  } else {
-    yield* dbWrite((db) => db.insert("userSettings", { authorId, ...patch, createdAt: now, updatedAt: now }));
-  }
-  return yield* getUserSettingsForAuthor(authorId);
-});
 
 export const get = query({
   args: {},

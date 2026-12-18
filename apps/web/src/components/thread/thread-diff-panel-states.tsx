@@ -10,8 +10,8 @@ import { ThreadSubagentList, type OpenSubagent, type ThreadSubagent } from "./th
 export function DiffTotals({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] tabular-nums", className)}>
-      {additions > 0 || deletions === 0 ? <span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{additions}</span> : null}
-      {deletions > 0 ? <span className="text-[color:var(--cohere-coral)]">−{deletions}</span> : null}
+      {additions > 0 || deletions === 0 ? <span className="text-[color:var(--diff-added)]">+{additions}</span> : null}
+      {deletions > 0 ? <span className="text-[color:var(--diff-deleted)]">−{deletions}</span> : null}
     </span>
   );
 }

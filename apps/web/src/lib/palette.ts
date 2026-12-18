@@ -38,7 +38,7 @@ function isPaletteId(value: unknown): value is PaletteId {
   return PALETTES.some((palette) => palette.id === value);
 }
 
-function readPalette(): PaletteId {
+export function readPalette(): PaletteId {
   const value = document.documentElement.dataset.palette;
   return isPaletteId(value) ? value : DEFAULT_PALETTE;
 }
@@ -48,7 +48,7 @@ function applyPalette(id: PaletteId) {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void) {
+export function subscribeToPalette(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -63,5 +63,5 @@ export function setPalette(id: PaletteId) {
 }
 
 export function usePalette() {
-  return useSyncExternalStore(subscribe, readPalette, () => DEFAULT_PALETTE);
+  return useSyncExternalStore(subscribeToPalette, readPalette, () => DEFAULT_PALETTE);
 }

@@ -139,8 +139,8 @@ export function ThreadHeaderMenu({
             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">~{changes.files}</span>
           ) : changes ? (
             <span className="font-mono text-[11px] tabular-nums">
-              <span className="text-[color:var(--framer-success)]">+{changes.additions}</span>{" "}
-              <span className="text-[color:var(--framer-gradient-coral)]">−{changes.deletions}</span>
+              <span className="text-[color:var(--diff-added)]">+{changes.additions}</span>{" "}
+              <span className="text-[color:var(--diff-deleted)]">−{changes.deletions}</span>
             </span>
           ) : null}
           {changesOpen ? (

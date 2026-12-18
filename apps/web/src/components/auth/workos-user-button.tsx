@@ -76,7 +76,7 @@ export function WorkOSUserButton({
               ))}
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator className={SEPARATOR} />
-            <DropdownMenuItem className={ITEM} onClick={() => onOpenSettings("general")}>
+            <DropdownMenuItem className={ITEM} onClick={() => onOpenSettings("appearance")}>
               All themes
             </DropdownMenuItem>
           </DropdownMenuSubContent>

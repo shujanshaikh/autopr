@@ -43,6 +43,13 @@ it("marks the saved mode and changes it", async () => {
   expect(mocks.setTheme.mock.calls[0]?.[0]).toBe("light");
 });
 
+it("opens the Appearance page from All themes", async () => {
+  const onOpenSettings = openMenu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Appearance" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "All themes" }));
+  expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith("appearance");
+});
+
 it("signs out to the landing page", async () => {
   openMenu();
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));

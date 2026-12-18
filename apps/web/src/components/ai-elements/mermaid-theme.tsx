@@ -111,13 +111,13 @@ const optionsByTheme = new Map<string, MermaidOptions>();
 
 function subscribeToTheme(onChange: () => void) {
   const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-palette"] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-palette", "data-custom-colors"] });
   return () => observer.disconnect();
 }
 
 function currentThemeKey() {
   const root = document.documentElement;
-  return `${root.dataset.palette ?? ""}:${root.classList.contains("dark") ? "dark" : "light"}`;
+  return `${root.dataset.palette ?? ""}:${root.dataset.customColors ?? ""}:${root.classList.contains("dark") ? "dark" : "light"}`;
 }
 
 export function useMermaidOptions(): { themeKey: string; mermaid: MermaidOptions } {

@@ -11,9 +11,11 @@ import { useMemo, useState } from "react";
 
 import { usePierreDiffPreferences } from "#/components/ai-elements/pierre-diff-view";
 import { ThreadDiffCodeView } from "#/components/thread/thread-diff-code-view";
+import { useAppearance } from "#/lib/appearance";
 import { FileTypeIcon, pathParts } from "#/lib/file-type-icon";
 import type { GithubPullRequestFile } from "#/lib/github-api";
 import { useProjectPullRequestFiles } from "#/lib/project-pull-requests";
+import { pullRequestFileKind } from "#/lib/pull-request-file-kind";
 import type { ThreadDiffDeepLink } from "#/lib/thread-diff";
 import { useViewedSet } from "#/lib/use-viewed-set";
 
@@ -42,6 +44,7 @@ function CodeGhost() {
 export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: string; number: number; headSha: string }) {
   const query = useProjectPullRequestFiles(projectId, number, headSha);
   const { diffStyle, wordWrap, setDiffStyle, setWordWrap } = usePierreDiffPreferences();
+  const { hiddenPullRequestFiles } = useAppearance();
   const [viewed, setViewed] = useViewedSet(`autopr.pr-viewed-files.v2:${projectId}:${number}:${headSha}`);
   const [jump, setJump] = useState<ThreadDiffDeepLink>();
   const files = query.data?.files;
@@ -49,6 +52,10 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
     () => (files ?? []).map((file) => ({ id: file.filename, file: file.filename, patch: filePatch(file) })),
     [files],
   );
+  const hidden = useMemo(() => new Set((files ?? []).flatMap(({ filename }) => {
+    const kind = pullRequestFileKind(filename);
+    return kind && hiddenPullRequestFiles.includes(kind) ? [filename] : [];
+  })), [files, hiddenPullRequestFiles]);
 
   if (query.isPending) return <CodeGhost />;
   if (query.error) {
@@ -64,8 +71,9 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
 
   const viewedCount = files.filter((file) => viewed.has(file.filename)).length;
   const allViewed = viewedCount === files.length;
-  const additions = files.reduce((sum, file) => sum + file.additions, 0);
-  const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+  const countedFiles = files.filter((file) => !hidden.has(file.filename));
+  const additions = countedFiles.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = countedFiles.reduce((sum, file) => sum + file.deletions, 0);
   const setFileViewed = (filename: string, next: boolean) => setViewed((current) => {
     const updated = new Set(current);
     if (next) updated.add(filename);
@@ -76,9 +84,9 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/70 px-3 text-xs">
-        <span className="text-muted-foreground">{files.length} {files.length === 1 ? "file" : "files"}</span>
-        <span className="ml-1.5 font-mono text-[11px] tabular-nums text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{additions.toLocaleString()}</span>
-        <span className="font-mono text-[11px] tabular-nums text-[color:var(--cohere-coral)]">−{deletions.toLocaleString()}</span>
+        <span className="text-muted-foreground">{files.length} {files.length === 1 ? "file" : "files"}{hidden.size > 0 ? `, ${hidden.size} hidden` : ""}</span>
+        <span className="ml-1.5 font-mono text-[11px] tabular-nums text-[color:var(--diff-added)]">+{additions.toLocaleString()}</span>
+        <span className="font-mono text-[11px] tabular-nums text-[color:var(--diff-deleted)]">−{deletions.toLocaleString()}</span>
         <span className="flex-1" />
         <button type="button" onClick={() => setViewed(allViewed ? new Set() : new Set(files.map((file) => file.filename)))} className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-muted-foreground hover:bg-[color:var(--project-panel-soft)] hover:text-foreground" title={allViewed ? "Mark all unviewed" : "Mark all viewed"}>
           <CheckCheck className="size-3.5" aria-hidden="true" />
@@ -93,14 +101,14 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
             {files.map((file) => {
               const { name, dir } = pathParts(file.filename);
               return (
-                <DropdownMenuItem key={file.filename} className="gap-2 rounded-md px-2 py-1.5" onClick={() => setJump((current) => ({ entryId: file.filename, requestId: (current?.requestId ?? 0) + 1 }))}>
+                <DropdownMenuItem key={file.filename} className={cn("gap-2 rounded-md px-2 py-1.5", hidden.has(file.filename) && "opacity-50")} onClick={() => setJump((current) => ({ entryId: file.filename, requestId: (current?.requestId ?? 0) + 1 }))}>
                   <FileTypeIcon file={file.filename} className="size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={file.filename}>
                     <span className="text-foreground">{name}</span>
                     {dir ? <span className="ml-1.5 text-muted-foreground">{dir}</span> : null}
                   </span>
                   {viewed.has(file.filename) ? <Check className="size-3 shrink-0 text-muted-foreground" aria-label="Viewed" /> : null}
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums"><span className="text-[color:var(--cohere-deep-green)] dark:text-[color:var(--cohere-pale-green)]">+{file.additions}</span> <span className="text-[color:var(--cohere-coral)]">−{file.deletions}</span></span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums"><span className="text-[color:var(--diff-added)]">+{file.additions}</span> <span className="text-[color:var(--diff-deleted)]">−{file.deletions}</span></span>
                 </DropdownMenuItem>
               );
             })}
@@ -126,6 +134,8 @@ export function PullRequestCodeTab({ projectId, number, headSha }: { projectId: 
         </div>
       ) : null}
       <ThreadDiffCodeView
+        key={hiddenPullRequestFiles.join()}
+        initiallyCollapsed={hidden}
         entries={entries}
         threadId={`pull:${projectId}:${number}:${headSha}`}
         viewedEntryIds={viewed}

@@ -34,6 +34,7 @@ export const ArrowLeft: IconComponent = (props) => <Glyph line="M13 8H3M7.25 3.7
 export const ArrowRightLeft: IconComponent = (props) => <Glyph line="M2.75 5.25h10.5M10.75 2.75l2.5 2.5-2.5 2.5M13.25 10.75H2.75M5.25 8.25l-2.5 2.5 2.5 2.5" {...props} />
 export const ArrowUp: IconComponent = (props) => <Glyph line="M8 13V3M3.75 7.25 8 3l4.25 4.25" {...props} />
 export const ArrowUpRight: IconComponent = (props) => <Glyph line="M4.5 11.5l7-7M5.75 4.5h5.75v5.75" {...props} />
+export const Ban: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM3.93 3.93l8.14 8.14" {...props} />
 export const Book: IconComponent = (props) => <Glyph line="M12.5 10.75H5a1.5 1.5 0 0 0 0 3h7.5V2.25H5.5a2 2 0 0 0-2 2v8" {...props} />
 export const Bot: IconComponent = (props) => <Glyph line="M5.5 5h5a2.75 2.75 0 0 1 2.75 2.75v2.75a2.75 2.75 0 0 1 -2.75 2.75h-5a2.75 2.75 0 0 1 -2.75 -2.75v-2.75a2.75 2.75 0 0 1 2.75 -2.75zM8 5V2.5" solid="M5.15 9.1a.85 .85 0 1 0 1.7 0a.85 .85 0 1 0 -1.7 0zM9.15 9.1a.85 .85 0 1 0 1.7 0a.85 .85 0 1 0 -1.7 0z" {...props} />
 export const Chain: IconComponent = (props) => <Glyph line="M6.5 4.5h-1a3.5 3.5 0 0 0 0 7h1M9.5 4.5h1a3.5 3.5 0 0 1 0 7h-1M5.75 8h4.5" {...props} />
@@ -52,6 +53,7 @@ export const CircleDashed: IconComponent = (props) => <Glyph line="M6.88 2.36A5.
 export const CircleHelp: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM6.4 6.3a1.65 1.65 0 1 1 2.5 1.45c-.55.32-.9.6-.9 1.1" solid="M7.2 11a.8 .8 0 1 0 1.6 0a.8 .8 0 1 0 -1.6 0z" {...props} />
 export const CircleX: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM6.1 6.1l3.8 3.8M9.9 6.1 6.1 9.9" {...props} />
 export const Clock: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0zM8 4.75V8l2 1.5" {...props} />
+export const Code: IconComponent = (props) => <Glyph line="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" {...props} />
 export const Columns: IconComponent = (props) => <Glyph line="M5.5 2.5h5a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3h-5a3 3 0 0 1 -3 -3v-5a3 3 0 0 1 3 -3zM8 2.5v11" {...props} />
 export const Compose: IconComponent = (props) => <Glyph line="M7.25 3h-2A2.75 2.75 0 0 0 2.5 5.75v5a2.75 2.75 0 0 0 2.75 2.75h5A2.75 2.75 0 0 0 13 10.75v-2M12 2.6a1.2 1.2 0 0 1 1.7 1.7l-3.4 3.4c-.3.3-.6.45-1 .5L8 8.3l.1-1.3c.05-.4.2-.7.5-1z" {...props} />
 export const Contrast: IconComponent = (props) => <Glyph line="M2.25 8a5.75 5.75 0 1 0 11.5 0a5.75 5.75 0 1 0 -11.5 0z" solid="M8 4.5a3.5 3.5 0 0 1 0 7z" {...props} />

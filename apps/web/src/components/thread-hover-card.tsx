@@ -49,8 +49,8 @@ function ThreadPullRequest({
         {detail ? (
           <>
             <span className="shrink-0 tabular-nums">
-              <span className="text-emerald-600 dark:text-emerald-400">+{detail.additions.toLocaleString()}</span>{" "}
-              <span className="text-destructive">-{detail.deletions.toLocaleString()}</span>
+              <span className="text-[color:var(--diff-added)]">+{detail.additions.toLocaleString()}</span>{" "}
+              <span className="text-[color:var(--diff-deleted)]">-{detail.deletions.toLocaleString()}</span>
             </span>
             <img src={detail.author.avatarUrl} alt="" title={detail.author.login} className="size-5 shrink-0 rounded-full bg-muted object-cover" />
           </>
