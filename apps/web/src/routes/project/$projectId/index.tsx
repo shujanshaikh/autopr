@@ -91,6 +91,7 @@ function ProjectOverviewPage() {
   const createThread = useMutation(api.threads.create);
   const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [startingPrompt, setStartingPrompt] = useState<string>();
+  const [startingWithAttachments, setStartingWithAttachments] = useState(false);
   const [isOpeningPullRequest, setIsOpeningPullRequest] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [selectedBranchChoice, setSelectedBranch] = useState<string>();
@@ -153,7 +154,10 @@ function ProjectOverviewPage() {
     if (!project || promptControlsDisabled) return;
     const prompt = (initialPrompt ?? promptValue).trim();
     setIsCreatingThread(true);
-    if (prompt) setStartingPrompt(prompt);
+    if (prompt) {
+      setStartingPrompt(prompt);
+      setStartingWithAttachments(initialPrompt === undefined);
+    }
     setError(undefined);
     try {
       const uploadedImages = initialPrompt === undefined ? await resolvePromptImages() : [];
@@ -184,6 +188,7 @@ function ProjectOverviewPage() {
       setError(threadError instanceof Error ? threadError.message : "Could not create a thread.");
       setIsCreatingThread(false);
       setStartingPrompt(undefined);
+      setStartingWithAttachments(false);
     }
   }, [
     clearPromptImages,
@@ -218,7 +223,20 @@ function ProjectOverviewPage() {
   if (!project) return <ProjectUnavailable loading={project === undefined} />;
 
   if (startingPrompt !== undefined) {
-    return <ThreadStartPreview prompt={startingPrompt} header={DEFAULT_THREAD_TITLE} />;
+    return (
+      <ThreadStartPreview
+        prompt={startingPrompt}
+        attachments={startingWithAttachments
+          ? promptImages.map((image) => ({
+              id: image.id,
+              filename: image.filename,
+              mediaType: image.mediaType,
+              url: image.previewUrl,
+            }))
+          : undefined}
+        header={DEFAULT_THREAD_TITLE}
+      />
+    );
   }
 
   return (
