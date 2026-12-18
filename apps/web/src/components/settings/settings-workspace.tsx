@@ -15,19 +15,19 @@ import {
   Drive,
   Folder,
   GitBranch,
+  GitHub,
   LogOut,
   Pencil,
+  Sailboat,
   Search,
   Sliders,
+  Sparkle,
   type IconComponent,
 } from "@autopr/ui/components/icons";
 import { useTheme } from "next-themes";
 import { useState, type ComponentProps, type ReactNode } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { BoatLogo } from "#/components/icons/boat-logo";
-import { GitHubLogo } from "#/components/icons/github-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { PALETTES, setPalette, usePalette } from "#/lib/palette";
@@ -56,7 +56,7 @@ interface SettingsTabDefinition {
   group: string;
   description: string;
   keywords: string;
-  icon: IconComponent | typeof OpenAILogo | typeof BoatLogo | typeof GitHubLogo;
+  icon: IconComponent;
 }
 
 const SETTINGS_TABS = [
@@ -74,7 +74,7 @@ const SETTINGS_TABS = [
     group: "Account",
     description: "The GitHub account the agent works as, and the repositories it can reach.",
     keywords: "github connect disconnect reconnect sign in account app install repositories repos access push pull requests",
-    icon: GitHubLogo,
+    icon: GitHub,
   },
   {
     id: "models",
@@ -82,7 +82,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "Choose how the agent accesses models.",
     keywords: "claude gpt chatgpt plan subscription anthropic openai api key model provider",
-    icon: OpenAILogo,
+    icon: Sparkle,
   },
   {
     id: "sandboxes",
@@ -90,7 +90,7 @@ const SETTINGS_TABS = [
     group: "Agents",
     description: "The Boat account your sandboxes run on, and when they are deleted.",
     keywords: "boat sandbox account connect sign in bring your own cleanup delete unused days merged",
-    icon: BoatLogo,
+    icon: Sailboat,
   },
   {
     id: "git",
