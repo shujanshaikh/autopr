@@ -8,7 +8,8 @@ import { findOwnedProject, requireOwnedProject, requireOwnedThread } from "./lib
 import { deleteProjectData } from "./lib/cascadeDelete";
 import { ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
-import { mostRecentProject } from "./lib/projectRecency";
+import { projectListRow, projectRecord } from "./lib/projectListRow";
+import { MARK_OPENED_THROTTLE_MS, mostRecentProject, shouldSkipMarkOpened } from "./lib/projectRecency";
 import { isValidModelId, projectSettingsValidator, storedModelSelection } from "./lib/projectSettings";
 import { nextSandboxEnvironmentRevision } from "./lib/sandboxEnvironment";
 import {
@@ -115,7 +116,8 @@ export const get = query({
   },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
-    return identity ? yield* findOwnedProject(args.projectId, identity.subject) : null;
+    const project = identity ? yield* findOwnedProject(args.projectId, identity.subject) : null;
+    return project ? projectRecord(project) : null;
   })),
 });
 
@@ -124,6 +126,7 @@ const authorProjects = (authorId: string) =>
 
 export const latest = query({
   args: {},
+  returns: v.union(v.object({ projectId: v.string() }), v.null()),
   handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
     const identity = yield* currentIdentity;
     if (!identity) {
@@ -135,7 +138,8 @@ export const latest = query({
       .withIndex("by_author", (q) => q.eq("authorId", identity.subject))
       .collect());
 
-    return mostRecentProject(projects) ?? null;
+    const project = mostRecentProject(projects);
+    return project ? { projectId: project.projectId } : null;
   })),
 });
 
@@ -147,7 +151,7 @@ export const list = query({
       return [];
     }
 
-    return yield* authorProjects(identity.subject);
+    return (yield* authorProjects(identity.subject)).map(projectListRow);
   })),
 });
 
@@ -158,10 +162,17 @@ export const markOpened = mutation({
   returns: v.null(),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const project = yield* requireOwnedProject(args.projectId);
-    const lastOpenedAt = yield* Clock.currentTimeMillis;
+    const now = yield* Clock.currentTimeMillis;
+
+    if (project.lastOpenedAt !== undefined && now - project.lastOpenedAt < MARK_OPENED_THROTTLE_MS) {
+      const projects = yield* authorProjects(project.authorId);
+      if (shouldSkipMarkOpened(project, projects, now)) {
+        return null;
+      }
+    }
 
     yield* dbWrite((db) => db.patch(project._id, {
-      lastOpenedAt,
+      lastOpenedAt: now,
     }));
 
     return null;

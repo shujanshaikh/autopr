@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { shellQuote } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { Effect, Option, type Redacted } from "effect";
 
 import { GithubApi } from "#/lib/github-api";
@@ -71,7 +72,7 @@ const assignments = (values: Record<string, string>) =>
   Object.entries(values).map(([name, value]) => `${name}=${shellQuote(value)}`).join("\n");
 
 const pullRequestStart = Effect.fnUntraced(function* (
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   pullRequestNumber: number,
   baseBranch: string,
@@ -107,7 +108,7 @@ export const renameCheckedOutBranch = (repo: SandboxRepo, from: string, to: stri
 
 export const checkoutThreadBranch = Effect.fn("checkoutThreadBranch")(function* (
   repo: SandboxRepo,
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   { baseBranch, featureBranch }: { baseBranch: string; featureBranch: string },
   token: Redacted.Redacted<string> | undefined,

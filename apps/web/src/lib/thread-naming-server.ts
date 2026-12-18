@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import {
   createGeneratedFeatureBranch,
   DEFAULT_THREAD_TITLE,
@@ -19,7 +20,7 @@ import { GithubApp } from "#/lib/github-oauth-server";
 import { openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { threadGitLock } from "#/lib/thread-git-mutation-server";
 
-const claimBranchBeforeCheckout = Effect.fnUntraced(function* (project: Doc<"projects">, threadId: string, preferredBranch: string) {
+const claimBranchBeforeCheckout = Effect.fnUntraced(function* (project: ProjectRecord, threadId: string, preferredBranch: string) {
   const token = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
   const takenBranches = yield* GithubApi.use((github) =>
     github.branchNamesStartingWith(token, project.repoOwner, project.repoName, preferredBranch));
@@ -27,7 +28,7 @@ const claimBranchBeforeCheckout = Effect.fnUntraced(function* (project: Doc<"pro
     convex.mutation(api.threads.claimFeatureBranchBeforeCheckout, { threadId, preferredBranch, takenBranches }));
 }, Effect.catch((error) => Effect.as(Effect.logWarning("Could not name the thread's branch before its checkout", error), null)));
 
-const renameCheckedOutBranch = Effect.fnUntraced(function* (project: Doc<"projects">, threadId: string, preferredBranch: string) {
+const renameCheckedOutBranch = Effect.fnUntraced(function* (project: ProjectRecord, threadId: string, preferredBranch: string) {
   const convex = yield* ConvexServer;
   yield* threadGitLock(threadId, "rename_branch");
   const thread = yield* convex.query(api.threads.get, { threadId });
@@ -65,7 +66,7 @@ const renameCheckedOutBranch = Effect.fnUntraced(function* (project: Doc<"projec
   });
 }, Effect.scoped);
 
-export const nameThread = Effect.fn("nameThread")(function* (project: Doc<"projects">, thread: Doc<"threads">, requestMessage?: string) {
+export const nameThread = Effect.fn("nameThread")(function* (project: ProjectRecord, thread: Doc<"threads">, requestMessage?: string) {
   const { threadId } = thread;
   const convex = yield* ConvexServer;
   const regenerating = requestMessage === undefined;

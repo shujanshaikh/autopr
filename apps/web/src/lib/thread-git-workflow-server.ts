@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import {
   phasesForGitWorkflowAction,
   type GitWorkflowAction,
@@ -150,7 +151,7 @@ export function gitConflictResponse(error: ThreadGitMutationConflictError) {
   return flatErrorResponse(new ApiError({ status: 409, code: "GIT_OPERATION_CONFLICT", message: error.message }));
 }
 
-function threadRemote(project: Doc<"projects">, thread: Doc<"threads">) {
+function threadRemote(project: ProjectRecord, thread: Doc<"threads">) {
   const imported = thread.pullRequest?.imported;
   return {
     repository: imported?.headRepository ?? `${project.repoOwner}/${project.repoName}`,
@@ -171,7 +172,7 @@ interface GitAccess {
 }
 
 const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
-  project: Doc<"projects">,
+  project: ProjectRecord,
   thread: Doc<"threads">,
   action: GitWorkflowAction,
 ) {
@@ -216,7 +217,7 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
 
 export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* (options: {
   request: Request;
-  project: Doc<"projects">;
+  project: ProjectRecord;
   thread: Doc<"threads">;
   sandbox: ReadySandbox;
   input: GitWorkflowRequest;
@@ -478,7 +479,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
 });
 
 export const pullThreadBranch = Effect.fn("pullThreadBranch")(function* (options: {
-  project: Doc<"projects">;
+  project: ProjectRecord;
   thread: Doc<"threads">;
   sandbox: ReadySandbox;
 }) {
