@@ -336,6 +336,26 @@ describe("bashTool in-sandbox capture", () => {
     }
   }));
 
+  it.live("runs directly when Node cannot start but never retries a command that exited 127", () => Effect.gen(function* () {
+    let attempts = 0;
+    const { dir, run } = yield* makeHarness((provider) => ({
+      ...provider,
+      exec: (id, input) => {
+        attempts++;
+        if (attempts === 1) return Promise.resolve({ exitCode: 127, timedOut: false });
+        return provider.exec(id, input);
+      },
+    }));
+    try {
+      expect(yield* run({ command: "printf recovered" })).toMatchObject({ ok: true, text: "recovered" });
+      expect(attempts).toBe(2);
+      expect(yield* run({ command: "printf once; exit 127" })).toMatchObject({ ok: false });
+      expect(attempts).toBe(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+
   it.live("falls back cleanly on memory sandboxes and when the runner cannot start", () => Effect.gen(function* () {
     const mem = yield* Effect.promise(() => memorySession({
       handlers: {
