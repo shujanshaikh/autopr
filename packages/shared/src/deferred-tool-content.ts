@@ -90,7 +90,7 @@ export function deferMachineToolOutput(
   if (!output.ok || output.text.length < MIN_DEFERRED_TOOL_CHARS) return output;
   return {
     ok: true,
-    text: "",
+    text: source.piece === undefined ? "Full output will be available in the saved reply." : "",
     deferredContent: {
       threadId: source.threadId,
       messageId: source.messageId,

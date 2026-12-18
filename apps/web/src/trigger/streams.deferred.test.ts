@@ -35,14 +35,14 @@ describe("deferToolOutputs", () => {
       {
         type: "tool-output-available",
         toolCallId: "call-read",
-        output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-read" } },
+        output: { ok: true, text: expect.stringContaining("saved reply"), deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-read" } },
       },
       chunks[3],
       {
         type: "tool-output-available",
         toolCallId: "call-bash",
         dynamic: true,
-        output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-bash" } },
+        output: { ok: true, text: expect.stringContaining("saved reply"), deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-bash" } },
       },
     ]);
     expect(chunks[2]).toEqual({ type: "tool-output-available", toolCallId: "call-read", output: { ok: true, text: longOutput } });
@@ -68,7 +68,7 @@ describe("deferToolOutputs", () => {
     expect(streamed[8]).toEqual({
       type: "tool-output-available",
       toolCallId: "call-prelim",
-      output: { ok: true, text: "", deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-prelim" } },
+      output: { ok: true, text: expect.stringContaining("saved reply"), deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-prelim" } },
     });
   });
 });

@@ -44,7 +44,7 @@ describe("deferMachineToolContent", () => {
 
     expect(output).toEqual({
       ok: true,
-      text: "",
+      text: "Full output will be available in the saved reply.",
       deferredContent: { threadId: "thread-1", messageId: "message-1", toolCallId: "call-1" },
     });
     expect(deferredToolContent(output)).toEqual({
@@ -107,7 +107,7 @@ describe("a deferred output on the client", () => {
 
     const read = readMachineToolPart(part);
 
-    expect(read).toMatchObject({ state: "output-available", output: { content: "", details: {} } });
+    expect(read).toMatchObject({ state: "output-available", output: { content: "Full output will be available in the saved reply.", details: {} } });
     expect(deferredToolContent("output" in read ? read.output : undefined)).toEqual({
       threadId: "thread-1",
       messageId: "message-1",

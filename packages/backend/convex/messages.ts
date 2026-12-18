@@ -415,7 +415,7 @@ type AgentHistory = { threadId: string; title: string; older: boolean; messages:
 
 export const listThreadFromAgent = action({
   args: { ...agentHistoryArgs, persistenceToken: v.string(), replay: v.optional(v.boolean()) },
-  handler: (ctx, { persistenceToken, replay, ...args }): Promise<AgentHistory | null> =>
+  handler: (ctx, { persistenceToken, replay, ...args }): Promise<(AgentHistory & { supportsLiveToolContent: true }) | null> =>
     runDefaultAction(ctx, Effect.gen(function* () {
       const tokenHash = yield* hashAgentPersistenceToken(persistenceToken);
       const found: (Omit<AgentHistory, "messages"> & { authorId: string; messages: MessageDoc[] }) | null = yield* runQuery(
@@ -442,6 +442,7 @@ export const listThreadFromAgent = action({
         threadId: found.threadId,
         title: found.title,
         older: found.older,
+        supportsLiveToolContent: true as const,
         messages: newestFirst.reverse().map(({ message, parts }): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts, urls) })),
       };
     })),
