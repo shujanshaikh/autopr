@@ -159,7 +159,7 @@ export function ProjectPicker({
               repositoriesError={repositoriesError}
               installUrl={githubAccount.data?.installUrl}
               refreshing={repositoriesQuery.isFetching}
-              onRefresh={() => void repositoriesQuery.refresh()}
+              onRefresh={() => void repositoriesQuery.refetch()}
               activeProject={activeProject}
               onDeleteProject={onDeleteProject}
               onClose={close}

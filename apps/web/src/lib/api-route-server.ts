@@ -18,7 +18,7 @@ import { WORKOS_ACCESS_TOKEN_HEADER } from "#/lib/workos-access-token";
 import { Unauthorized } from "#/lib/workos-session";
 
 export const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
-export const PRIVATE_REVALIDATE_CACHE_CONTROL = "private, max-age=60, stale-while-revalidate=300";
+export const PRIVATE_REVALIDATE_CACHE_CONTROL = "private, no-cache";
 
 function weakEtag(body: string) {
   return `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 24)}"`;

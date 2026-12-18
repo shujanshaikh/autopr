@@ -79,7 +79,6 @@ describe("ProjectPicker", () => {
     await waitFor(() => {
       const repoCalls = fetchMock.mock.calls.filter((call) => requestUrl(call[0]) === "/api/github/repositories");
       expect(repoCalls).toHaveLength(2);
-      expect(repoCalls[1]?.[1]).toMatchObject({ cache: "no-cache" });
     });
   });
 
