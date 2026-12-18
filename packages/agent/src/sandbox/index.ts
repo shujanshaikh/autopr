@@ -14,6 +14,8 @@ export {
 } from "./environment";
 export {
   SandboxError,
+  SandboxFileNotFound,
+  SandboxFileTooLarge,
   SandboxNotFound,
   SandboxProviderFailure,
   SandboxRefused,

@@ -193,6 +193,7 @@ export function useThreadChatDiff({
   const { workspaceDiffEntries } = workspaceDiff;
   const { autoRefresh: diffAutoRefresh } = usePierreDiffPreferences();
   const latestFileToolCall = useMemo(() => latestFileToolCallKey(messages), [messages]);
+  const workspaceChangeKey = `${gitStatusInvalidatedAt ?? 0}:${latestFileToolCall}`;
   const threadDiff = useThreadDiff({
     projectId,
     threadId,
@@ -200,7 +201,7 @@ export function useThreadChatDiff({
     enabled: diffEnabled && diffPanelOpen,
     watching: diffPanelOpen,
     autoRefresh: diffAutoRefresh,
-    changeKey: `${gitStatusInvalidatedAt ?? 0}:${latestFileToolCall}`,
+    changeKey: workspaceChangeKey,
   });
   const toolDiffEntries = useMemo(() => [
     ...persistedDiffEntries,
@@ -232,6 +233,7 @@ export function useThreadChatDiff({
     setDiffScope,
     toolDiffEntries,
     diffEntries,
+    workspaceChangeKey,
   };
 }
 

@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@autopr/ui/components/p
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
 import { cn } from "@autopr/ui/lib/utils";
 import type { FunctionReturnType } from "convex/server";
-import { GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, Network, PanelRight, Plus, Split, Terminal, X } from "lucide-react";
+import { Files, GitBranch, GitPullRequest, Globe, KeyRound, List, Maximize2, Minimize2, Monitor, Network, PanelRight, Plus, Split, Terminal, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { SandboxRuntimeStatus } from "./sandbox-stream-tab";
@@ -14,7 +14,7 @@ import { DiffTotals } from "./thread-diff-panel-states";
 import type { ComposerInsert } from "#/lib/composer-quote";
 import { SubagentStatusMark, type ThreadSubagent, type ThreadSubagentLink } from "./thread-subagents";
 
-export type ThreadDiffPanelTabKind = "overview" | "diff" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "subagent";
+export type ThreadDiffPanelTabKind = "overview" | "diff" | "files" | "pull-request" | "desktop" | "browser" | "terminal" | "environment" | "side-thread" | "subagent";
 
 export type ThreadDiffPanelVisibleTab = {
   id: string;
@@ -45,6 +45,7 @@ export type ThreadPanelTabDefinition = {
 export const PANEL_TAB_KINDS: ThreadPanelTabDefinition[] = [
   { kind: "overview", label: "Overview", menuLabel: "Overview", icon: List, description: "Summary of this thread" },
   { kind: "diff", label: "Diffs", menuLabel: "Diffs", icon: GitBranch, description: "Review changes in this thread" },
+  { kind: "files", label: "Files", menuLabel: "Files", icon: Files, description: "Browse the project's files" },
   { kind: "pull-request", label: "Pull requests", menuLabel: "Pull requests", icon: GitPullRequest, description: "Browse repository pull requests" },
   { kind: "desktop", label: "Desktop", menuLabel: "Desktop", icon: Monitor, description: "View the sandbox desktop" },
   { kind: "browser", label: "Browser", menuLabel: "Browser", icon: Globe, description: "Use Chrome in the sandbox" },

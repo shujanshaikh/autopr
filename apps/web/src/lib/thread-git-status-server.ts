@@ -101,7 +101,8 @@ const gitFileStatus = (code: string): ThreadGitFileDiff["status"] =>
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const MAX_DIFF_COMMITS = 100;
 const OMITTED_PATCH_MARKER = "~autopr-patch-omitted";
-const SECTION = "\0\0\x1e";
+export const SECTION = "\0\0\x1e";
+export const PRINT_SECTION = "printf '\\0\\0\\036'";
 const MAX_DIFF_OUTPUT_LENGTH = 8_000_000;
 const MAX_NAME_LIST_LENGTH = 2_000_000;
 const PATCH_LIMIT_AWK = [
@@ -152,6 +153,34 @@ function diffRangeScript(scope: ThreadDiffScope) {
   }
 }
 
+export const resolveMergeBase = (baseBranch: string) =>
+  `since=$(git merge-base ${shellQuote(`refs/remotes/origin/${baseBranch}`)} HEAD 2>/dev/null || git merge-base ${shellQuote(`refs/heads/${baseBranch}`)} HEAD 2>/dev/null || git rev-parse -q --verify HEAD || echo ${EMPTY_TREE})`;
+
+export const runHashed = Effect.fnUntraced(function* (
+  repo: SandboxRepo,
+  body: readonly string[],
+  options: { since?: string; failureMessage: string },
+) {
+  const result = yield* repo.run([
+    "set -e",
+    "set -o pipefail",
+    "out=$(mktemp)",
+    "trap 'rm -f \"$out\"' EXIT",
+    "(",
+    ...body.map((line) => `  ${line}`),
+    ") > \"$out\"",
+    "hash=$(git hash-object --no-filters \"$out\")",
+    "printf '%s\\n' \"$hash\"",
+    `[ "$hash" = ${shellQuote(options.since ?? "")} ] || cat "$out"`,
+  ].join("\n"));
+  if (result.exitCode !== 0) {
+    return yield* new SandboxGitError({ message: repo.redact(result.output) || options.failureMessage });
+  }
+  const newline = result.stdout.indexOf("\n");
+  const hash = result.stdout.slice(0, newline);
+  return { hash, output: hash === options.since ? undefined : result.stdout.slice(newline + 1) };
+});
+
 export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   threadId: string;
@@ -162,12 +191,12 @@ export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: Sandb
   const diff = (args: string) =>
     `git -c core.quotePath=false diff --no-ext-diff --no-renames ${args} "$from" "$to" --`;
   const body = [
-    `since=$(git merge-base ${shellQuote(`refs/remotes/origin/${options.baseBranch}`)} HEAD 2>/dev/null || git merge-base ${shellQuote(`refs/heads/${options.baseBranch}`)} HEAD 2>/dev/null || git rev-parse -q --verify HEAD || echo ${EMPTY_TREE})`,
+    resolveMergeBase(options.baseBranch),
     `git log -z --format='%H%x1f%ct%x1f%<(200,trunc)%s' -n ${MAX_DIFF_COMMITS} "$since..HEAD" 2>/dev/null || true`,
-    `printf '\\0\\0\\036'`,
+    PRINT_SECTION,
     `turns=$(git for-each-ref --sort=refname --format='%(refname:lstrip=-1)%09%(objectname)%09%(contents:subject)' ${shellQuote(`${turnsRef}/`)})`,
     "printf '%s' \"$turns\"",
-    `printf '\\0\\0\\036'`,
+    PRINT_SECTION,
     "to=",
     ...diffRangeScript(options.scope),
     `[ "$from" != none ] || exit 0`,
@@ -182,28 +211,12 @@ export const readThreadDiff = Effect.fn("readThreadDiff")(function* (repo: Sandb
     "  to=$(GIT_INDEX_FILE=\"$dir/index\" git write-tree)",
     "fi",
     `${diff("--name-status -z")} | { head -c ${MAX_NAME_LIST_LENGTH}; cat >/dev/null; }`,
-    `printf '\\0\\0\\036'`,
+    PRINT_SECTION,
     `${diff("--unified=3")} | awk -v max=${MAX_FILE_DIFF_LENGTH} -v budget=${MAX_DIFF_OUTPUT_LENGTH} -v files=${MAX_PERSISTED_CHANGED_FILES} '${PATCH_LIMIT_AWK}'`,
   ];
-  const result = yield* repo.run([
-    "set -e",
-    "set -o pipefail",
-    "out=$(mktemp)",
-    "trap 'rm -f \"$out\"' EXIT",
-    "(",
-    ...body.map((line) => `  ${line}`),
-    ") > \"$out\"",
-    "hash=$(git hash-object --no-filters \"$out\")",
-    "printf '%s\\n' \"$hash\"",
-    `[ "$hash" = ${shellQuote(options.since ?? "")} ] || cat "$out"`,
-  ].join("\n"));
-  if (result.exitCode !== 0) {
-    return yield* new SandboxGitError({ message: repo.redact(result.output) || "Could not read the diff." });
-  }
-  const newline = result.stdout.indexOf("\n");
-  const hash = result.stdout.slice(0, newline);
-  if (hash === options.since) return { hash, unchanged: true } satisfies ThreadDiffRead;
-  return { hash, ...parseThreadDiff(result.stdout.slice(newline + 1)) } satisfies ThreadDiffRead;
+  const { hash, output } = yield* runHashed(repo, body, { since: options.since, failureMessage: "Could not read the diff." });
+  if (output === undefined) return { hash, unchanged: true } satisfies ThreadDiffRead;
+  return { hash, ...parseThreadDiff(output) } satisfies ThreadDiffRead;
 });
 
 export function parseThreadDiff(stdout: string): ThreadDiff {

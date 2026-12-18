@@ -2,7 +2,7 @@ import { countPatchLines, encodeThreadDiffScope, type ThreadDiffEntry, type Thre
 import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
 import { stringHash } from "#/lib/thread-diff";
@@ -84,29 +84,25 @@ const withEntries = <Diff extends { files: ThreadGitFileDiff[] }>(diff: Diff) =>
 
 const REFRESH_DEBOUNCE_MS = 500;
 
-export function useThreadDiff(options: {
-  projectId: string;
-  threadId: string;
-  scope: ThreadDiffScope;
+export function useThreadRead<Data extends object>(options: {
+  queryKey: readonly unknown[];
   enabled: boolean;
   watching: boolean;
   autoRefresh: boolean;
   changeKey: string;
+  read: (previous: Data | undefined) => Promise<Data>;
 }) {
-  const { projectId, threadId, scope, enabled, watching, autoRefresh, changeKey } = options;
+  const { queryKey, enabled, watching, autoRefresh, changeKey, read } = options;
   const [attemptedKey, setAttemptedKey] = useState<string>();
   const queryClient = useQueryClient();
-  const queryKey = ["thread", projectId, threadId, "diff", encodeThreadDiffScope(scope)];
   const query = useQuery({
     queryKey,
     enabled,
-    queryFn: async (): Promise<ThreadDiff & { hash: string; changeKey: string }> => {
+    queryFn: async () => {
       setAttemptedKey(changeKey);
-      const previous = queryClient.getQueryData<ThreadDiff & { hash: string; changeKey: string }>(queryKey);
-      const read = await fetchThreadDiff({ projectId, threadId, scope, since: previous?.hash });
-      return read.unchanged ? { ...previous!, changeKey } : { ...read, changeKey };
+      const previous = queryClient.getQueryData<{ value: Data; changeKey: string }>(queryKey);
+      return { value: await read(previous?.value), changeKey };
     },
-    select: withEntries,
     staleTime: Infinity,
     retry: 1,
   });
@@ -122,13 +118,35 @@ export function useThreadDiff(options: {
   }, [autoRefresh, changeKey, enabled, isFetching, needsRefresh, refetch, watching]);
 
   return {
-    diff: query.data,
+    data: query.data?.value,
     pending: query.isLoading,
     refreshing: isFetching && !query.isLoading,
     error: query.error ?? undefined,
     outdated,
     refresh: () => void refetch(),
   };
+}
+
+export function useThreadDiff(options: {
+  projectId: string;
+  threadId: string;
+  scope: ThreadDiffScope;
+  enabled: boolean;
+  watching: boolean;
+  autoRefresh: boolean;
+  changeKey: string;
+}) {
+  const { projectId, threadId, scope, ...refresh } = options;
+  const { data, ...state } = useThreadRead<ThreadDiff & { hash: string }>({
+    ...refresh,
+    queryKey: ["thread", projectId, threadId, "diff", encodeThreadDiffScope(scope)],
+    read: async (previous) => {
+      const read = await fetchThreadDiff({ projectId, threadId, scope, since: previous?.hash });
+      return read.unchanged ? previous! : read;
+    },
+  });
+  const diff = useMemo(() => data && withEntries(data), [data]);
+  return { diff, ...state };
 }
 
 export type ThreadDiffState = ReturnType<typeof useThreadDiff>;
