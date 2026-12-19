@@ -76,6 +76,17 @@ function createThreadDiffCodeViewItem(
   };
 }
 
+function createThreadDiffItemParser(threadId: string) {
+  const cache = new WeakMap<DiffCodeEntry, CodeViewItem<undefined>>();
+  return (entry: DiffCodeEntry) => {
+    const cached = cache.get(entry);
+    if (cached) return cached;
+    const item = createThreadDiffCodeViewItem(entry, threadId, false);
+    cache.set(entry, item);
+    return item;
+  };
+}
+
 const CODE_VIEW_CSS = `
 [data-diffs-header] {
   container-name: autopr-sticky-diff-header;
@@ -300,20 +311,14 @@ export function ThreadDiffCodeView({
   const [copiedTarget, setCopiedTarget] = useState<string | undefined>();
 
   const entryById = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
-  const parsedItems = useMemo(
-    () => entries.map((entry) => createThreadDiffCodeViewItem(entry, threadId, false)),
-    [entries, threadId],
-  );
+  const parseEntry = useMemo(() => createThreadDiffItemParser(threadId), [threadId]);
   const items = useMemo(
-    () => parsedItems.map((item) => {
-      const collapsed = collapsedEntryIds.has(item.id);
-      return {
-        ...item,
-        collapsed,
-        version: (item.version ?? 0) + (collapsed ? 1 : 0),
-      } satisfies CodeViewItem<undefined>;
+    () => entries.map((entry) => {
+      const item = parseEntry(entry);
+      if (!collapsedEntryIds.has(item.id)) return item;
+      return { ...item, collapsed: true, version: (item.version ?? 0) + 1 };
     }),
-    [collapsedEntryIds, parsedItems],
+    [collapsedEntryIds, entries, parseEntry],
   );
 
   useEffect(() => () => {
