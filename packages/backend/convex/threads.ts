@@ -1369,8 +1369,7 @@ export interface RunFinishedFromAgent {
 
 const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, stopped: boolean) {
   const latest = yield* dbRead((db) => db.get(thread._id));
-  const targets = latest ? yield* subagentWakeTargets(latest, runId) : [];
-  return stopped ? targets.filter((target) => target !== thread.threadId) : targets;
+  return latest ? yield* subagentWakeTargets(latest, { runId, stopped }) : [];
 });
 
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
@@ -1461,7 +1460,8 @@ export const markRunFinishedFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const stopped = activeRun(thread)?.stopped === true;
+    const running = activeRun(thread);
+    const stopped = running?.stopped === true || (args.outcome === "cancelled" && running?.runId !== args.runId);
     const autopilot = yield* applyRunFinished(thread, {
       runId: args.runId,
       outcome: args.outcome,
