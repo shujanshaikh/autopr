@@ -1335,10 +1335,9 @@ export interface RunFinishedFromAgent {
   readonly wake: string[];
 }
 
-const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, stopped: boolean) {
+const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, stopped: boolean) {
   const latest = yield* dbRead((db) => db.get(thread._id));
-  const targets = latest ? yield* subagentWakeTargets(latest) : [];
-  return stopped ? targets.filter((target) => target !== thread.threadId) : targets;
+  return latest ? yield* subagentWakeTargets(latest, { runId, stopped }) : [];
 });
 
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
@@ -1358,7 +1357,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.issue.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.issue.runId, stopped) };
   })),
 });
 
@@ -1429,7 +1428,8 @@ export const markRunFinishedFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const stopped = activeRun(thread)?.stopped === true;
+    const running = activeRun(thread);
+    const stopped = running?.stopped === true || (args.outcome === "cancelled" && running?.runId !== args.runId);
     const autopilot = yield* applyRunFinished(thread, {
       runId: args.runId,
       outcome: args.outcome,
@@ -1438,7 +1438,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.runId, stopped) };
   })),
 });
 

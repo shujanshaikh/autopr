@@ -221,11 +221,11 @@ export const pendingReports = query({
 });
 
 export const wakeTargets = query({
-  args: { threadId: v.string() },
+  args: { threadId: v.string(), runId: v.optional(v.string()), stopped: v.optional(v.boolean()) },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const thread = yield* findOwnedThread(args.threadId, yield* currentUserId);
     if (!thread) return null;
-    return { authorId: thread.authorId, organizationId: yield* identityOrganizationId, threadIds: yield* subagentWakeTargets(thread) };
+    return { authorId: thread.authorId, organizationId: yield* identityOrganizationId, threadIds: yield* subagentWakeTargets(thread, args) };
   })),
 });
 

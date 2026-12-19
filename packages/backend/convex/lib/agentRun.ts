@@ -6,7 +6,7 @@ import type { Doc } from "../_generated/dataModel";
 import { findOwnedThread } from "./auth";
 import { boundedError } from "./errors";
 import { dbWrite } from "./functions";
-import { machineOwnerId, subagentDescendants, type SubagentState } from "./subagent";
+import { findSubagentAncestor, machineOwnerId, subagentDescendants, type SubagentState } from "./subagent";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
 
@@ -66,8 +66,9 @@ export const endRun = Effect.fnUntraced(function* (
   const settled = Boolean(running) || Boolean(runId && runId !== lastRun?.runId);
   const state = settled && thread.subagent?.startedAt ? thread.subagent : undefined;
   const subagent: SubagentState | undefined = !state ? undefined
-    : running?.stopped ? { ...state, rest: "idle" }
-    : { ...state, rest: "done", ...((yield* descendantsOutstanding(thread, now)) ? {} : { reportAt: now }) };
+    : running?.stopped ? { ...state, rest: "idle", deferredReportAt: undefined }
+    : (yield* descendantsOutstanding(thread, now)) ? { ...state, rest: "done", deferredReportAt: now }
+    : { ...state, rest: "done", deferredReportAt: undefined, reportAt: now, reportReleasedByRunId: runId };
   yield* dbWrite((db) => db.patch(thread._id, {
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
     ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
@@ -79,6 +80,7 @@ export const endRun = Effect.fnUntraced(function* (
     updatedAt: now,
     ...patch,
   }));
+  if (subagent && running?.stopped) yield* releaseDeferredReport(subagent, thread.authorId, running.runId, now);
   const machine = yield* machineThread(thread);
   if (machine !== thread) {
     yield* dbWrite((db) => db.patch(machine._id, { gitStatusInvalidatedAt: now, gitStatusInvalidationReason: "agent_changes" }));
@@ -88,4 +90,13 @@ export const endRun = Effect.fnUntraced(function* (
 const descendantsOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads">, now: number) {
   const descendants = yield* subagentDescendants(thread);
   return descendants.some((descendant) => isThreadBusy(descendant, now) || descendant.subagent?.reportAt !== undefined);
+});
+
+const releaseDeferredReport = Effect.fnUntraced(function* (stopped: SubagentState, authorId: string, runId: string, now: number) {
+  const ancestor = yield* findSubagentAncestor(stopped, authorId, (state) => state.deferredReportAt !== undefined);
+  if (!ancestor) return;
+  const { parent, subagent } = ancestor;
+  if (isThreadBusy(parent, now) || (yield* descendantsOutstanding(parent, now))) return;
+  const { deferredReportAt, ...state } = subagent;
+  yield* dbWrite((db) => db.patch(parent._id, { subagent: { ...state, reportAt: deferredReportAt, reportReleasedByRunId: runId } }));
 });
