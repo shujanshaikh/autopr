@@ -96,24 +96,34 @@ export const pendingSubagentReports = Effect.fnUntraced(function* (parent: Pick<
   return (yield* subagentsOf(parent)).filter((child) => child.subagent?.reportAt !== undefined);
 });
 
-export const ancestorWithReport = Effect.fnUntraced(function* (state: SubagentState, authorId: string) {
+export const findSubagentAncestor = Effect.fnUntraced(function* (
+  state: SubagentState,
+  authorId: string,
+  matches: (ancestor: SubagentState) => boolean,
+) {
   let parentId = state.parentThreadId;
   while (true) {
     const parent = yield* findOwnedThread(parentId, authorId);
     if (!parent?.subagent) return;
     const { subagent } = parent;
-    if (subagent.deferredReportAt !== undefined || subagent.reportAt !== undefined) return { parent, subagent };
+    if (matches(subagent)) return { parent, subagent };
     parentId = subagent.parentThreadId;
   }
 });
 
-export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">, runId = thread.lastRun?.runId) {
+export const subagentWakeTargets = Effect.fnUntraced(function* (
+  thread: Doc<"threads">,
+  { runId = thread.lastRun?.runId, stopped }: { runId?: string; stopped?: boolean },
+) {
   const state = thread.subagent;
-  if (state && runId && (state.rest === "idle" || runId !== thread.lastRun?.runId)) {
-    const report = (yield* ancestorWithReport(state, thread.authorId))?.subagent;
-    if (report?.reportAt !== undefined && report.reportReleasedByRunId === runId) return [report.parentThreadId];
+  if (state?.rest === "idle" || runId !== thread.lastRun?.runId) {
+    if (!state || !runId) return [];
+    const releasedByRun = (report: SubagentState) => report.reportAt !== undefined && report.reportReleasedByRunId === runId;
+    if (releasedByRun(state)) return [state.parentThreadId];
+    const released = yield* findSubagentAncestor(state, thread.authorId, releasedByRun);
+    return released ? [released.subagent.parentThreadId] : [];
   }
   const parentId = state?.reportAt !== undefined ? state.parentThreadId : undefined;
-  const ownReports = yield* pendingSubagentReports(thread);
+  const ownReports = stopped ? [] : yield* pendingSubagentReports(thread);
   return [...(parentId ? [parentId] : []), ...(ownReports.length > 0 ? [thread.threadId] : [])];
 });
