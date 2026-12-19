@@ -81,6 +81,7 @@ const settled = (wake: string[] = []): ConvexAnswer => (name) => Effect.succeed(
 function runServices(answer: ConvexAnswer = settled()) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const sent: UIMessageChunk[] = [];
+  const writes: Array<UIMessageChunk["type"] | "pipe"> = [];
   const layer = Layer.mergeAll(
     Layer.succeed(AgentConvex, AgentConvex.of({
       action: (ref, args) => {
@@ -91,10 +92,12 @@ function runServices(answer: ConvexAnswer = settled()) {
     })),
     Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: (chunk: UIMessageChunk) => Effect.sync(() => {
+        writes.push(chunk.type);
         sent.push(chunk);
       }),
       pipe: (stream) => Effect.tryPromise({
         try: async (signal) => {
+          writes.push("pipe");
           const reader = stream.getReader();
           signal.addEventListener("abort", () => void reader.cancel(), { once: true });
           for (let next = await reader.read(); !next.done; next = await reader.read()) sent.push(next.value);
@@ -106,6 +109,7 @@ function runServices(answer: ConvexAnswer = settled()) {
   return {
     layer,
     sent,
+    writes,
     get chunks() {
       return sent.map((chunk) => chunk.type);
     },
@@ -394,7 +398,7 @@ describe("streamAgentTurn", () => {
 
   it.live("continues a turn on a new worker from the saved parts without repeating them", () => Effect.gen(function* () {
     const session = yield* Effect.promise(() => machine());
-    const model = scriptedModel({ text: "Both steps are done." });
+    const model = scriptedModel({ text: "Done." });
     scripted.model = model;
     const saved = [
       { type: "step-start" },
@@ -416,8 +420,14 @@ describe("streamAgentTurn", () => {
     expect(prompt).toContain("File written.");
     expect(prompt).toContain("restarted before this call finished");
     expect(prompt).toContain("This turn moved to a new worker");
-    expect(services.sent.filter((chunk) => chunk.type === "tool-input-available")).toHaveLength(2);
-    expect(services.sent.filter((chunk) => chunk.type === "tool-output-error")).toHaveLength(1);
+    expect(services.writes).toEqual(["start", "pipe", "message-metadata", "finish"]);
+    expect(services.chunks()).toEqual([
+      "start",
+      "start-step", "tool-input-available", "tool-output-available", "finish-step",
+      "start-step", "tool-input-available", "tool-output-error", "finish-step",
+      "start-step", "text-start", "text-delta", "text-end", "finish-step",
+      "message-metadata", "finish",
+    ]);
 
     const final = services.saves().at(-1);
     expect(services.savedParts().map((part) => [part.type, part.state])).toEqual([
