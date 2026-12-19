@@ -39,11 +39,12 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { DEFAULT_USER_PREFERENCES } from "@autopr/backend/convex/lib/userPreferences";
 import { describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
 import { Cause, Effect, Exit, Layer, Option, Redacted } from "effect";
 import { beforeEach } from "vite-plus/test";
 
 import { startThreadAgentTurn } from "./agent-turn-start-server";
-import { ConvexServer } from "./convex-server";
+import { ConvexCallError, ConvexServer } from "./convex-server";
 import { saveHarnessKey, updateChatGPT } from "./harness-keys-server";
 import { WorkOSSession } from "./workos-session";
 import { fakeWorkOSLayer, resetFakeVault } from "./workos-vault-store.fake";
@@ -85,7 +86,8 @@ const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
 const convex = (() => {
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
     const answer = answers[getFunctionName(ref)];
-    return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${getFunctionName(ref)}`));
+    if (!answer) return Effect.die(new Error(`Unexpected Convex call ${getFunctionName(ref)}`));
+    return Effect.try({ try: () => answer(args), catch: (cause) => ConvexCallError.fromCause(cause) });
   });
   return { query: call, mutation: call, action: call } as never;
 })();
@@ -107,6 +109,26 @@ beforeEach(() => {
 const withAnthropicKey = saveHarnessKey("user-1", "anthropic", "sk-ant-test-1234").pipe(Effect.provide(fakeWorkOSLayer));
 
 describe("startThreadAgentTurn", () => {
+  it.live("waits for the original run when a duplicate reaches dispatch first", () => Effect.gen(function* () {
+    yield* withAnthropicKey;
+    fakes.machine = Effect.succeed(machine);
+    const assistantMessageId = "assistant-1";
+    const turn = vi.spyOn(answers, "messages:createTurn").mockImplementation(() => {
+      throw new ConvexError({ code: "AGENT_TURN_EXISTS", assistantMessageId });
+    });
+    const get = vi.spyOn(answers, "threads:get")
+      .mockReturnValueOnce(thread)
+      .mockReturnValueOnce({ ...thread, run: { status: "queued", assistantMessageId, expiresAt: Date.now() + 60_000 } })
+      .mockReturnValue({ ...thread, run: { status: "running", assistantMessageId, runId: "original" } });
+    try {
+      expect(yield* (startTurn as Effect.Effect<unknown, unknown>)).toEqual({ assistantMessageId, runId: "original" });
+      expect(fakes.triggered).toEqual([]);
+    } finally {
+      turn.mockRestore();
+      get.mockRestore();
+    }
+  }));
+
   it.effect("asks for an API key before it prepares a machine when the user has none", () => Effect.gen(function* () {
     fakes.machine = Effect.die(new Error("prepared a machine without a key"));
     const exit = yield* Effect.exit(startTurn as Effect.Effect<unknown, unknown>);

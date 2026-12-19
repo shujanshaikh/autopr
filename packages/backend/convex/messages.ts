@@ -1,7 +1,7 @@
 import { replaySuffix } from "@autopr/agent/conversation";
 import { pilotMessageOf } from "@autopr/shared/pilot";
 import { MAX_SUBAGENT_REPORT_TURNS, subagentMessageOf } from "@autopr/shared/subagent";
-import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
+import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { assistantPieces, type AssistantPieceRequest, type AssistantSaveResult } from "@autopr/shared/assistant-pieces";
 import { COMPACTION_PART, stripClientProviderMetadata } from "@autopr/shared/assistant-parts";
@@ -9,7 +9,7 @@ import { deferMachineToolContent, machineToolContent } from "@autopr/shared/defe
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
 import { Clock, Effect, Schema, Stream, Struct } from "effect";
 import { HttpClient } from "effect/http";
@@ -623,11 +623,18 @@ export const createTurn = mutation({
         .collect()))
         .find((message) => message.role === "assistant");
 
+    const now = yield* Clock.currentTimeMillis;
     if (existingAssistant) {
-      return existingAssistant.messageId;
+      const queued = queuedRun(thread);
+      const canDispatch = replayed?.messageId === args.assistantMessageId
+        && queued?.assistantMessageId === args.assistantMessageId
+        && queued.expiresAt > now
+        && Boolean(args.agentPersistenceTokenHash)
+        && existingAssistant.agentPersistenceTokenHash === args.agentPersistenceTokenHash;
+      if (canDispatch) return existingAssistant.messageId;
+      return yield* Effect.fail(new ConvexError({ code: "AGENT_TURN_EXISTS", assistantMessageId: existingAssistant.messageId }));
     }
 
-    const now = yield* Clock.currentTimeMillis;
     if (isThreadBusy(thread, now)) {
       return yield* new ClientError({ code: "AGENT_RUN_ACTIVE" });
     }
