@@ -72,6 +72,21 @@ describe("thread message turns", () => {
     await expect(reserve("a", "grant-a")).rejects.toHaveProperty("data", duplicate);
   });
 
+  it("does not let even the original grant redispatch an expired reservation", async () => {
+    const ctx = context("owner");
+    const reserve = () => handlerOf(createTurn)(ctx, {
+      projectId: "project-1", threadId: "thread-1", userMessage: { messageId: "same", parts: [] },
+      assistantMessageId: "a", agentPersistenceTokenHash: "grant-a",
+    });
+    await reserve();
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      await expect(reserve()).rejects.toHaveProperty("data", { code: "AGENT_TURN_EXISTS", assistantMessageId: "a" });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("splits the running turn from the turns before it", async () => {
     const ctx = context("owner");
     expect(ids(await handlerOf(listEarlierTurns)(ctx, { threadId: "thread-1" }))).toEqual(["u1", "a1"]);
