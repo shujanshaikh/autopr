@@ -37,6 +37,10 @@ const apiError = (statusCode: number, message: string, responseHeaders?: Record<
 const types = (turn: AgentTurn) => turn.recorder.parts.map((part) => part.type);
 const echo = (id: string, text: string, inputTokens?: number) =>
   ({ tool: "bash", id, input: { command: `echo ${text}` }, ...(inputTokens ? { inputTokens } : {}) });
+const usage = {
+  inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
+  outputTokens: { total: 20, text: 10, reasoning: 10 },
+};
 
 describe("startAgentLoop", () => {
   it.live("runs the model's tool calls on the machine and feeds the results back until it replies", () => Effect.gen(function* () {
@@ -67,11 +71,32 @@ describe("startAgentLoop", () => {
     expect(JSON.parse(JSON.stringify(read?.parts))).toEqual(JSON.parse(JSON.stringify(turn.recorder.parts)));
   }));
 
+  it.live("streams long words in reasoning and text at Unicode code point boundaries", () => Effect.gen(function* () {
+    const run = "日".repeat(127) + "🌏";
+    const model = new MockLanguageModelV4({
+      doStream: {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          { type: "reasoning-start", id: "r" },
+          { type: "reasoning-delta", id: "r", delta: run.slice(0, -1) },
+          { type: "reasoning-delta", id: "r", delta: run.slice(-1) + "。" },
+          { type: "reasoning-end", id: "r" },
+          { type: "text-start", id: "t" },
+          { type: "text-delta", id: "t", delta: `  Here is \n${run}終わり next` },
+          { type: "text-end", id: "t" },
+          { type: "finish", finishReason: { unified: "stop", raw: "end_turn" }, usage },
+        ]),
+      },
+    });
+    const turn = yield* start({ model: { model } });
+    const chunks = yield* Stream.runCollect(turn.stream);
+
+    expect(chunks.filter((chunk) => chunk.type === "reasoning-delta").map((chunk) => chunk.delta)).toEqual([run, "。"]);
+    expect(chunks.filter((chunk) => chunk.type === "text-delta").map((chunk) => chunk.delta)).toEqual(["  Here ", "is \n", run, "終わり ", "next"]);
+    expect(yield* turn.end).toEqual({ status: "finished", reply: `Here is \n${run}終わり next` });
+  }));
+
   it.live("keeps reasoning provider metadata inside the active model loop while stripping it from recorded parts and the UI stream", () => Effect.gen(function* () {
-    const usage = {
-      inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
-      outputTokens: { total: 20, text: 10, reasoning: 10 },
-    };
     type StreamResult = Extract<NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>["doStream"], readonly unknown[]>[number];
     type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
     const steps: StreamResult[] = [
