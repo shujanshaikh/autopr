@@ -238,7 +238,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
   const runtime = useAppRuntime();
-  const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
+  const { project, thread, messages, hasEarlier, loadEarlier, loading, hydrationError } = useThreadData(projectId, threadId);
   const initialSubmitPending = initialSubmitPendingFor(messages.length, route.params);
   const git = useThreadGitStatus(projectId, threadId, {
     enabled: gitStatusEnabled(thread, initialSubmitPending),
@@ -266,8 +266,6 @@ export function ThreadScreen({ navigation, route }: Props) {
   const [renameVisible, setRenameVisible] = useState(false);
   const [renameTitle, setRenameTitle] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
-  const [awayFromLatest, setAwayFromLatest] = useState(false);
-  const listRef = useRef<FlatList>(null);
   const autoSubmitRef = useRef(false);
   const sentAnyMessageRef = useRef(false);
   const appIsActiveRef = useRef(
@@ -311,7 +309,14 @@ export function ThreadScreen({ navigation, route }: Props) {
       allowPersistedPartRemoval: !currentRunId,
     });
   }, [messages, optimisticMessage, streamingAssistant, currentRunId]);
-  const firstTitleMessage = useMemo(() => firstUserMessageForTitle(messages), [messages]);
+  const storedTitleMessage = useQuery(
+    api.messages.getFirstUserMessageForTitle,
+    hasEarlier && thread?.title === DEFAULT_THREAD_TITLE ? { threadId } : "skip",
+  );
+  const firstTitleMessage = useMemo(
+    () => hasEarlier ? storedTitleMessage : firstUserMessageForTitle(messages),
+    [hasEarlier, messages, storedTitleMessage],
+  );
   const [titleGeneration, setTitleGeneration] = useState({ threadId, attempt: 0 });
   const titleGenerationAttempt = titleAttemptFor(titleGeneration, threadId);
   const extract = useMemo(createThreadDiffExtractor, [threadId]);
@@ -368,22 +373,11 @@ export function ThreadScreen({ navigation, route }: Props) {
   }) => (
     <ThreadMessage
       message={item}
-      isLast={index === displayMessages.length - 1}
+      isLast={index === 0}
       isLive={agentWorking}
       runStartedAt={activeRunStartedAt}
     />
-  ), [activeRunStartedAt, agentWorking, displayMessages.length]);
-
-  const updateLatestPosition = useCallback((nativeEvent: {
-    contentSize: { height: number };
-    layoutMeasurement: { height: number };
-    contentOffset: { y: number };
-  }) => {
-    const distance = nativeEvent.contentSize.height
-      - nativeEvent.layoutMeasurement.height
-      - nativeEvent.contentOffset.y;
-    setAwayFromLatest(distance > 120);
-  }, []);
+  ), [activeRunStartedAt, agentWorking]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -434,15 +428,6 @@ export function ThreadScreen({ navigation, route }: Props) {
     return () => clearTimeout(timer);
   }, [prompt, runtime, threadId]);
 
-  useEffect(() => {
-    if (displayMessages.length > 0) {
-      const timer = setTimeout(() => {
-        if (!awayFromLatest) listRef.current?.scrollToEnd({ animated: true });
-      }, 80);
-      return () => clearTimeout(timer);
-    }
-  }, [awayFromLatest, displayMessages.length]);
-
   useLayoutEffect(() => {
     navigation.setOptions({
       title: thread?.title ?? route.params.title ?? "Conversation",
@@ -466,7 +451,7 @@ export function ThreadScreen({ navigation, route }: Props) {
             <FileDiff color={theme.ink} size={18} />
             {diffs.length > 0 ? (
               <View style={[styles.headerBadge, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.headerBadgeText, { color: theme.accentInk }]}>{diffs.length}</Text>
+                <Text style={[styles.headerBadgeText, { color: theme.accentInk }]}>{diffs.length}{hasEarlier ? "+" : ""}</Text>
               </View>
             ) : null}
           </Pressable>
@@ -489,6 +474,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     });
   }, [
     diffs.length,
+    hasEarlier,
     navigation,
     project?.repoName,
     projectId,
@@ -914,12 +900,9 @@ export function ThreadScreen({ navigation, route }: Props) {
       <MessageFeed
         activeRunStartedAt={activeRunStartedAt}
         awaitingAssistant={awaitingAssistant}
-        awayFromLatest={awayFromLatest}
-        listRef={listRef}
+        loadEarlier={loadEarlier}
         messages={displayMessages}
         renderMessage={renderMessage}
-        setAwayFromLatest={setAwayFromLatest}
-        updateLatestPosition={updateLatestPosition}
       />
 
       <View style={[styles.composerWrap, { backgroundColor: theme.screen }]}>

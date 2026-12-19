@@ -1,7 +1,7 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowDown, Pencil, RefreshCw, Settings2, TerminalSquare } from "lucide-react-native";
-import type { RefObject } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -56,42 +56,43 @@ export function ThreadErrorBanner({
 }
 
 export function MessageFeed({
-  listRef,
   messages,
+  loadEarlier,
   renderMessage,
-  awayFromLatest,
-  setAwayFromLatest,
-  updateLatestPosition,
   awaitingAssistant,
   activeRunStartedAt,
 }: {
-  listRef: RefObject<FlatList | null>;
   messages: DisplayMessage[];
+  loadEarlier: (() => void) | undefined;
   renderMessage: FlatListProps<DisplayMessage>["renderItem"];
-  awayFromLatest: boolean;
-  setAwayFromLatest: (away: boolean) => void;
-  updateLatestPosition: (nativeEvent: NativeScrollEvent) => void;
   awaitingAssistant: boolean;
   activeRunStartedAt: number | undefined;
 }) {
   const theme = useAppTheme();
+  const listRef = useRef<FlatList<DisplayMessage>>(null);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const newestFirst = useMemo(() => [...messages].reverse(), [messages]);
+  const onScrollEnd = ({ contentOffset, contentSize, layoutMeasurement }: NativeScrollEvent) => {
+    setAwayFromLatest(contentOffset.y > 120);
+    if (contentSize.height - contentOffset.y < layoutMeasurement.height * 1.25) loadEarlier?.();
+  };
   if (messages.length === 0) return <View style={styles.threadEmpty} />;
   return (
     <View style={styles.feed}>
       <FlatList
         ref={listRef}
-        data={messages}
+        inverted
+        removeClippedSubviews={false}
+        data={newestFirst}
         keyExtractor={(message) => message.messageId}
         contentContainerStyle={styles.messages}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
-        onContentSizeChange={() => {
-          if (!awayFromLatest) listRef.current?.scrollToEnd({ animated: false });
-        }}
-        onMomentumScrollEnd={({ nativeEvent }) => updateLatestPosition(nativeEvent)}
-        onScrollEndDrag={({ nativeEvent }) => updateLatestPosition(nativeEvent)}
+        maintainVisibleContentPosition={{ minIndexForVisible: 1, autoscrollToTopThreshold: 120 }}
+        onMomentumScrollEnd={({ nativeEvent }) => onScrollEnd(nativeEvent)}
+        onScrollEndDrag={({ nativeEvent }) => onScrollEnd(nativeEvent)}
         renderItem={renderMessage}
-        ListFooterComponent={awaitingAssistant
+        ListHeaderComponent={awaitingAssistant
           ? <AgentWorkingIndicator startedAt={activeRunStartedAt} />
           : null}
       />
@@ -99,7 +100,7 @@ export function MessageFeed({
         <Pressable
           accessibilityLabel="Scroll to latest message"
           onPress={() => {
-            listRef.current?.scrollToEnd({ animated: true });
+            listRef.current?.scrollToOffset({ offset: 0, animated: true });
             setAwayFromLatest(false);
           }}
           style={[
@@ -330,7 +331,7 @@ const styles = StyleSheet.create({
   errorWrap: { paddingHorizontal: 12, paddingTop: 10 },
   threadEmpty: { flex: 1 },
   feed: { flex: 1 },
-  messages: { paddingHorizontal: 20, paddingTop: 22, paddingBottom: 28 },
+  messages: { flexGrow: 1, justifyContent: "flex-end", paddingHorizontal: 20, paddingTop: 28, paddingBottom: 22 },
   latestButton: {
     position: "absolute",
     right: 16,
