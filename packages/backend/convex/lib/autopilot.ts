@@ -92,6 +92,10 @@ export function isCurrentReviewClaim(state: AutopilotState | undefined, claim: {
     && state.review.status === "running" && state.review.updatedAt === claim.claimedAt;
 }
 
+export function isCurrentWakeClaim(state: AutopilotState, key: string, wakeGeneration: number | undefined) {
+  return state.enabled && state.wakeGeneration === wakeGeneration && state.handledWakeKeys.includes(key);
+}
+
 export interface PullRequestSnapshot {
   state: "open" | "closed" | "merged";
   mergeable: boolean | null;
