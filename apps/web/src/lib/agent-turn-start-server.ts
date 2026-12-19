@@ -1,4 +1,4 @@
-import { activeRun } from "@autopr/shared/thread-run";
+import { activeRun, queuedRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -21,7 +21,7 @@ import { userGitConventions } from "#/lib/git-conventions-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
-import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
+import { type ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import { prepareThreadMachine } from "#/lib/thread-machine-server";
@@ -35,7 +35,7 @@ import {
   type PilotRunContext,
   type TurnModel,
 } from "#/lib/trigger-agent-contract";
-import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
+import { isTriggerRunVisibilityPending, lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
 
 export type ThreadParams = { projectId: string; threadId: string };
@@ -65,19 +65,53 @@ const turnConflictMessages = {
   THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 
-const turnConflict = <E>(error: E) => {
-  const cause = error instanceof ConvexCallError ? error.cause : undefined;
-  const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflictData)(cause.data) : Option.none();
-  return Option.match(conflict, {
-    onNone: () => error,
-    onSome: ({ code }) => new ApiError({ status: 409, code, message: turnConflictMessages[code] }),
-  });
-};
+const TurnConflict = Schema.Union([
+  TurnConflictData,
+  Schema.Struct({ code: Schema.Literal("AGENT_TURN_EXISTS"), assistantMessageId: Schema.String }),
+]);
+
+const turnConflict = Effect.fnUntraced(function* (error: ConvexCallError) {
+  const { cause } = error;
+  const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflict)(cause.data) : Option.none();
+  if (Option.isNone(conflict)) return yield* error;
+  const { code } = conflict.value;
+  if (code === "AGENT_TURN_EXISTS") return conflict.value;
+  return yield* new ApiError({ status: 409, code, message: turnConflictMessages[code] });
+});
 
 const RunMetadata = Schema.Struct({
   userMessageId: Schema.optional(Schema.Unknown),
   assistantMessageId: Schema.optional(Schema.Unknown),
 });
+
+const turnExists = () =>
+  Effect.fail(new ApiError({ status: 409, code: "AGENT_TURN_EXISTS", message: "This message has already been submitted." }));
+
+const existingTurn = Effect.fn("existingTurn")(function* (params: ThreadParams, assistantMessageId: string) {
+  const convex = yield* ConvexServer;
+  const readThread = convex.query(api.threads.get, { threadId: params.threadId });
+  let thread = yield* readThread;
+  for (let delay = 100; ; delay = Math.min(delay * 2, 1_500)) {
+    const queued = queuedRun(thread);
+    if (queued?.assistantMessageId !== assistantMessageId) break;
+    const remaining = queued.expiresAt - (yield* Clock.currentTimeMillis);
+    if (remaining <= 0) return yield* turnExists();
+    thread = yield* readThread.pipe(
+      Effect.delay(delay),
+      Effect.timeoutOrElse({ duration: remaining, orElse: turnExists }),
+    );
+  }
+  const running = activeRun(thread);
+  if (running?.assistantMessageId === assistantMessageId) return { runId: running.runId, assistantMessageId };
+  if (!thread?.run && thread?.lastRun) {
+    const { runId } = thread.lastRun;
+    const lookup = yield* lookupTriggerAgentRun(runId, params).pipe(Effect.orElseSucceed(() => undefined));
+    if (lookup?.status === "found" && lookup.run.metadata?.assistantMessageId === assistantMessageId) {
+      return { runId, assistantMessageId };
+    }
+  }
+  return yield* turnExists();
+}, Effect.timeoutOrElse({ duration: "10 seconds", orElse: turnExists }));
 
 const refreshR2FileUrlsForMessages = Effect.fnUntraced(function* (messages: ReadonlyArray<UIMessage>) {
   const keys = Array.from(new Set(messages.flatMap((message) =>
@@ -144,7 +178,9 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       }
       return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "An agent run is already active for this thread." });
     }
-    yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    if (lookup.status !== "not-found" || !isTriggerRunVisibilityPending(thread, currentRunId, yield* Clock.currentTimeMillis)) {
+      yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    }
   }
 
   const requestedModel = resolveThreadModelRequest(thread, input);
@@ -179,20 +215,22 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const userMessage = input.message;
   const persistenceGrant = yield* createAgentPersistenceGrant;
-  const [assistantMessageId, [promptMessage], startedAt] = yield* Effect.all([
-    convex.mutation(api.messages.createTurn, {
-      projectId,
-      threadId,
-      userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
-      assistantMessageId: requestedAssistantMessageId,
-      agentPersistenceTokenHash: persistenceGrant.tokenHash,
-      automatic: input.automatic,
-    }).pipe(Effect.mapError(turnConflict)),
+  const startedAt = yield* Clock.currentTimeMillis;
+  const reservation = yield* convex.mutation(api.messages.createTurn, {
+    projectId,
+    threadId,
+    userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
+    assistantMessageId: requestedAssistantMessageId,
+    agentPersistenceTokenHash: persistenceGrant.tokenHash,
+    automatic: input.automatic,
+  }).pipe(Effect.catchTag("ConvexCallError", turnConflict));
+  if (typeof reservation !== "string") return yield* existingTurn(params, reservation.assistantMessageId);
+  const assistantMessageId = reservation;
+  const [idempotencyKey, reserved, [promptMessage]] = yield* Effect.all([
+    triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+    convex.query(api.threads.get, { threadId }),
     refreshR2FileUrlsForMessages([userMessage]),
-    Clock.currentTimeMillis,
   ], { concurrency: "unbounded" });
-  const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
-  const reserved = yield* convex.query(api.threads.get, { threadId });
   const [pilot, mainThreadNote, gitConventionsNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
     parentThreadId ? mainThreadExchange(parentThreadId) : Effect.succeed(undefined),

@@ -1,4 +1,4 @@
-import { activeRun } from "@autopr/shared/thread-run";
+import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { api } from "@autopr/backend/convex/_generated/api";
@@ -56,6 +56,16 @@ export class TriggerRuns extends Context.Service<TriggerRuns, {
       Effect.withSpan("TriggerRuns.cancel"),
     ),
   }));
+}
+
+const TRIGGER_RUN_VISIBILITY_GRACE_MS = 30_000;
+
+export function isTriggerRunVisibilityPending(
+  thread: { run?: ThreadRun; updatedAt: number },
+  runId: string,
+  now: number,
+) {
+  return activeRun(thread)?.runId === runId && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
 }
 
 export const lookupTriggerAgentRun = Effect.fn("lookupTriggerAgentRun")(function* (

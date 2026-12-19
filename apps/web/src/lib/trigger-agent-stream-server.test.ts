@@ -5,8 +5,8 @@ import { expect, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-import { type TriggerAgentRun, TriggerRuns } from "./trigger-agent-run-server";
-import { ensureTerminalRunFinishes, isTriggerRunVisibilityPending } from "./trigger-agent-stream-server";
+import { isTriggerRunVisibilityPending, type TriggerAgentRun, TriggerRuns } from "./trigger-agent-run-server";
+import { ensureTerminalRunFinishes } from "./trigger-agent-stream-server";
 
 const runsLayer = (run: Partial<TriggerAgentRun> | null, retrieved: Array<string> = []) =>
   Layer.succeed(TriggerRuns, TriggerRuns.of({
