@@ -6,6 +6,7 @@ import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentit
 import { createTurn } from "./messages";
 import {
   beginGitOperation,
+  handOverRunFromAgentInternal,
   markPullRequestCreated,
   markRunFinished,
   markRunFinishedFromAgentInternal,
@@ -185,6 +186,19 @@ describe("autopilot", () => {
       expect(thread().gitLease).toBeUndefined();
     },
   );
+
+  it("keeps a replacement worker from publishing after Stop names the original run and the session reconciles", async () => {
+    const { owner, thread, threadId, runId, assistantMessageId } = await startAutomaticRun();
+    const toRunId = "run-next";
+    await handlerOf(handOverRunFromAgentInternal)(owner, { ...autoGrant, fromRunId: runId, toRunId });
+    expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId, assistantMessageId })).toBe(toRunId);
+    await finishedByUser(owner, { threadId, runId: toRunId });
+    expect(thread().run).toBeUndefined();
+
+    const result = await finished(owner, { ...autoGrant, runId: toRunId, outcome: "succeeded" });
+    expect(result).toMatchObject({ autopilot: null });
+    expect(thread().gitLease).toBeUndefined();
+  });
 
   it("does not publish over another Git operation's lease", async () => {
     const { owner, thread } = context();
