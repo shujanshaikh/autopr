@@ -254,7 +254,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
       new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
     );
   }
-  const { operationId } = operation;
+  const { operationId, attempt } = operation;
 
   const failBeforeExecution = (phase: GitWorkflowPhase) => (error: unknown) => Effect.gen(function* () {
     const phaseError = toPhaseError(error, phase);
@@ -270,7 +270,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
   const workflow = Effect.gen(function* () {
     yield* Effect.addFinalizer((exit) => Exit.isSuccess(exit)
       ? Effect.void
-      : convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId }).pipe(
+      : convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId, attempt }).pipe(
           Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
         ));
 

@@ -79,6 +79,7 @@ const thread = {
 
 const operation = {
   operationId: "operation-1",
+  attempt: 2,
   requestedAction: "commit",
   status: "running",
   phaseResults: [],
@@ -151,6 +152,7 @@ describe("runThreadGitWorkflow", () => {
         "threads:releaseGitOperationLease",
         "threads:getGitOperation",
       ]);
+      assert.strictEqual(convex.calls[3]?.args.attempt, operation.attempt);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
   });
 });
