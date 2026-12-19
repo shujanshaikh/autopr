@@ -9,7 +9,7 @@ import { deferMachineToolContent, machineToolContent } from "@autopr/shared/defe
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { paginationOptsValidator } from "convex/server";
-import { getConvexSize, v } from "convex/values";
+import { v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
 import { Clock, Effect, Schema, Stream, Struct } from "effect";
 import { HttpClient } from "effect/http";
@@ -24,7 +24,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
-import { assistantPieceObjectKey, assistantPieceObjectKeys, MAX_TOOL_INDEX_BYTES, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
+import { assistantPieceObjectKey, assistantPieceObjectKeys, fitsToolIndex, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
@@ -804,7 +804,7 @@ export const patchAssistantInternal = internalMutation({
     const stored = {
       partsPieces: pieces.length > 0 ? pieces : undefined,
       partsOpenPiece: args.openPiece,
-      partsToolCallHashes: toolCallHashes.length > 0 && getConvexSize(toolCallHashes) <= MAX_TOOL_INDEX_BYTES ? toolCallHashes : undefined,
+      partsToolCallHashes: toolCallHashes.length > 0 && fitsToolIndex(toolCallHashes) ? toolCallHashes : undefined,
     };
     const kept = new Set(assistantPieceObjectKeys({ ...assistant, ...stored }));
     const replacedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));

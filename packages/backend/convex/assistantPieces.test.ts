@@ -90,8 +90,25 @@ describe("saving an assistant reply", () => {
     await patch(ctx, { ...save, base: ["a"], piece: "b", pieceToolCallHashes: [1], parts: [] });
     expect(message().partsToolCallHashes).toEqual([null, [1]]);
 
-    await patch(ctx, { ...save, base: ["a", "b"], openPiece: "c", openToolCallHashes: Array.from({ length: MAX_TOOL_INDEX_BYTES }, (_, i) => i), parts: [] });
-    expect(message()).toMatchObject({ partsPieces: ["a", "b"], partsOpenPiece: "c", partsToolCallHashes: undefined });
+    const half = Array.from({ length: MAX_TOOL_INDEX_BYTES / 16 }, (_, i) => i);
+    await patch(ctx, { ...save, base: ["a", "b"], piece: "c", pieceToolCallHashes: half, parts: [] });
+    expect(message().partsToolCallHashes).toEqual([null, [1], half]);
+
+    await patch(ctx, { ...save, base: ["a", "b", "c"], piece: "d", pieceToolCallHashes: half, parts: [] });
+    expect(message()).toMatchObject({ partsPieces: ["a", "b", "c", "d"], partsToolCallHashes: undefined });
+
+    await patch(ctx, { ...save, base: ["a", "b", "c", "d"], piece: "e", pieceToolCallHashes: [2], parts: [] });
+    expect(message().partsToolCallHashes).toEqual([null, null, null, null, [2]]);
+  });
+
+  it("stores no index when a reply has more pieces than one array can hold", async () => {
+    const pieces = Array.from({ length: 8192 }, (_, i) => `piece-${i}`);
+    const { ctx, message } = seeded({ partsPieces: pieces });
+
+    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: pieces, openPiece: "open", openToolCallHashes: [1], parts: [] });
+
+    expect(result).toMatchObject({ status: "saved" });
+    expect(message()).toMatchObject({ partsOpenPiece: "open", partsToolCallHashes: undefined });
   });
 
   it("keeps every piece indexed through a 400-step turn with three outputs in each step", async () => {
