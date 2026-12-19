@@ -67,6 +67,7 @@ export const forkThread = Effect.fnUntraced(function* (args: { threadId: string;
       parts: message.parts,
       partsPieces: message.partsPieces,
       partsOpenPiece: message.partsOpenPiece,
+      partsToolCallHashes: message.partsToolCallHashes,
       partsOwner: assistantPieceObjectKeys(message).length > 0 ? partsOwnerOf(message) : undefined,
       metadata: message.metadata,
       createdAt: message.createdAt,

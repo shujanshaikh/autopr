@@ -1,7 +1,7 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ASSISTANT_PARTS_INLINE_MAX_BYTES, ASSISTANT_PIECE_MIN_BYTES, planAssistantSave } from "./lib/assistantPieces";
+import { ASSISTANT_PARTS_INLINE_MAX_BYTES, ASSISTANT_PIECE_MIN_BYTES, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { patchAssistantInternal } from "./messages";
 
@@ -40,6 +40,18 @@ describe("planning an assistant save", () => {
     expect(decode(plan.open)).toEqual(parts);
     expect(plan.inline).toEqual([]);
   });
+
+  it("indexes outputs on their own side of the sealed and open piece boundary", () => {
+    const tool = (toolCallId: string) => ({
+      type: "tool-read", toolCallId, state: "output-available", input: {}, output: { ok: true, text: "result" },
+    } as const);
+    const plan = planAssistantSave([
+      tool("sealed"), done(ASSISTANT_PIECE_MIN_BYTES), streaming(ASSISTANT_PARTS_INLINE_MAX_BYTES), tool("open"),
+    ], true);
+
+    expect(plan.pieceToolCallHashes).toEqual([toolCallHash("sealed")]);
+    expect(plan.openToolCallHashes).toEqual([toolCallHash("open")]);
+  });
 });
 
 describe("saving an assistant reply", () => {
@@ -57,12 +69,23 @@ describe("saving an assistant reply", () => {
   }
 
   it("appends a piece to the stored ones and drops the old open piece", async () => {
-    const { ctx, message } = seeded({ partsPieces: ["a"], partsOpenPiece: "open" });
+    const { ctx, message } = seeded({ partsPieces: ["a"], partsOpenPiece: "open", partsToolCallHashes: [[1], [2]] });
 
-    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: ["a"], piece: "b", parts: [done(1)] });
+    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: ["a"], piece: "b", pieceToolCallHashes: [3], parts: [done(1)] });
 
     expect(result).toEqual({ status: "saved", pieces: ["a", "b"], removedKeys: [key("open")] });
     expect(message()).toMatchObject({ partsPieces: ["a", "b"], partsOpenPiece: undefined, parts: [done(1)] });
+    expect(message().partsToolCallHashes).toEqual([[1], [3]]);
+  });
+
+  it("leaves legacy pieces unindexed and drops an oversized index without losing pieces", async () => {
+    const { ctx, message } = seeded({ partsPieces: ["a"] });
+    const patch = handlerOf(patchAssistantInternal);
+    await patch(ctx, { ...save, base: ["a"], piece: "b", pieceToolCallHashes: [1], parts: [] });
+    expect(message().partsToolCallHashes).toEqual([null, [1]]);
+
+    await patch(ctx, { ...save, base: ["a", "b"], openPiece: "c", openToolCallHashes: Array.from({ length: 1_000 }, (_, i) => i), parts: [] });
+    expect(message()).toMatchObject({ partsPieces: ["a", "b"], partsOpenPiece: "c", partsToolCallHashes: undefined });
   });
 
   it("refuses a save built on pieces the reply no longer has", async () => {
@@ -73,11 +96,11 @@ describe("saving an assistant reply", () => {
   });
 
   it("replaces every stored piece when the worker sends the whole reply", async () => {
-    const { ctx, message } = seeded({ partsPieces: ["a", "b"], partsOpenPiece: "open" });
+    const { ctx, message } = seeded({ partsPieces: ["a", "b"], partsOpenPiece: "open", partsToolCallHashes: [[1], [2], [3]] });
 
-    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], piece: "c", parts: [] });
+    const result = await handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], piece: "c", pieceToolCallHashes: [], parts: [] });
 
     expect(result).toEqual({ status: "saved", pieces: ["c"], removedKeys: [key("a"), key("b"), key("open")] });
-    expect(message()).toMatchObject({ partsPieces: ["c"], partsOpenPiece: undefined });
+    expect(message()).toMatchObject({ partsPieces: ["c"], partsOpenPiece: undefined, partsToolCallHashes: [[]] });
   });
 });

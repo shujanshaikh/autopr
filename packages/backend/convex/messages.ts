@@ -9,9 +9,9 @@ import { deferMachineToolContent, machineToolContent } from "@autopr/shared/defe
 import { modelCostTotals } from "@autopr/shared/assistant-message-metadata";
 import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { getConvexSize, v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
-import { Clock, Effect, Schema, Stream } from "effect";
+import { Clock, Effect, Schema, Stream, Struct } from "effect";
 import { HttpClient } from "effect/http";
 
 import { internal } from "./_generated/api";
@@ -24,7 +24,7 @@ import {
   sha256Hex,
 } from "./lib/agentPersistence";
 import { recordAgentRunMetrics } from "./lib/agentMetrics";
-import { assistantPieceObjectKey, assistantPieceObjectKeys, planAssistantSave } from "./lib/assistantPieces";
+import { assistantPieceObjectKey, assistantPieceObjectKeys, MAX_TOOL_INDEX_BYTES, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
@@ -50,7 +50,7 @@ const ASSISTANT_PARTS_CONTENT_TYPE = "application/json; charset=utf-8";
 const ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS = 60;
 
 type MessageDoc = Doc<"messages">;
-type HydratedMessageDoc = MessageDoc & {
+type HydratedMessageDoc = Omit<MessageDoc, "partsToolCallHashes"> & {
   parts: UIMessage["parts"];
 };
 
@@ -285,6 +285,8 @@ export const getFirstUserMessageForTitle = query({
 
 const MAX_RECENT_MESSAGES = 20;
 
+const withoutToolIndex = (message: MessageDoc) => Struct.omit(message, ["partsToolCallHashes"]);
+
 export const listRecentInternal = internalQuery({
   args: { authorId: v.string(), threadId: v.string(), limit: v.number() },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
@@ -294,7 +296,7 @@ export const listRecentInternal = internalQuery({
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
       .order("desc")
       .take(Math.min(MAX_RECENT_MESSAGES, Math.max(1, Math.floor(args.limit)))));
-    return latest.reverse();
+    return latest.reverse().map(withoutToolIndex);
   })),
 });
 
@@ -387,7 +389,7 @@ export const listThreadForAgentInternal = internalQuery({
       authorId: thread.authorId,
       threadId: target.threadId,
       title: target.title,
-      messages: latest.slice(skip, skip + limit).reverse(),
+      messages: latest.slice(skip, skip + limit).reverse().map(withoutToolIndex),
       older: latest.length > skip + limit,
     };
   })),
@@ -519,7 +521,9 @@ export const hydrateAssistantParts = action({
 
 const findToolContentInPieces = Effect.fnUntraced(function* (message: MessageDoc, toolCallId: string) {
   const pieces = assistantPieces(message);
+  const hash = toolCallHash(toolCallId);
   for (let index = pieces.length - 1; index >= 0; index -= 1) {
+    if (message.partsToolCallHashes?.[index]?.includes(hash) === false) continue;
     const parts = yield* readAssistantPiece(message, pieces[index]!).pipe(
       Effect.catchTag("AssistantPartsBlobError", (error) =>
         error.problem === "not_found" ? Effect.succeed(undefined) : Effect.fail(error)),
@@ -760,7 +764,9 @@ export const patchAssistantInternal = internalMutation({
     assistantMessageId: v.string(),
     base: v.array(v.string()),
     piece: v.optional(v.string()),
+    pieceToolCallHashes: v.optional(v.array(v.number())),
     openPiece: v.optional(v.string()),
+    openToolCallHashes: v.optional(v.array(v.number())),
     parts: v.array(v.any()),
     agentPersistenceTokenHash: v.optional(v.string()),
     metadata: v.optional(v.any()),
@@ -792,9 +798,13 @@ export const patchAssistantInternal = internalMutation({
     }
 
     const pieces = args.piece ? [...args.base, args.piece] : args.base;
+    const toolCallHashes = args.base.map((_, index) => assistant.partsToolCallHashes?.[index] ?? null);
+    if (args.piece) toolCallHashes.push(args.pieceToolCallHashes ?? null);
+    if (args.openPiece) toolCallHashes.push(args.openToolCallHashes ?? null);
     const stored = {
       partsPieces: pieces.length > 0 ? pieces : undefined,
       partsOpenPiece: args.openPiece,
+      partsToolCallHashes: toolCallHashes.length > 0 && getConvexSize(toolCallHashes) <= MAX_TOOL_INDEX_BYTES ? toolCallHashes : undefined,
     };
     const kept = new Set(assistantPieceObjectKeys({ ...assistant, ...stored }));
     const replacedKeys = assistantPieceObjectKeys(assistant).filter((key) => !kept.has(key));
@@ -873,7 +883,9 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     assistantMessageId: args.assistantMessageId,
     base: args.pieces,
     piece: stored.piece?.piece,
+    pieceToolCallHashes: plan.pieceToolCallHashes,
     openPiece: stored.open?.piece,
+    openToolCallHashes: plan.openToolCallHashes,
     parts: plan.inline,
     metadata: args.metadata,
     agentPersistenceTokenHash: args.agentPersistenceTokenHash,

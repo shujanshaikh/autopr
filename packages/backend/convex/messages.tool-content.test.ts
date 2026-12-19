@@ -4,7 +4,7 @@ import { describe, expect } from "vite-plus/test";
 
 import type { Doc } from "./_generated/dataModel";
 import { sha256Hex } from "./lib/agentPersistence";
-import { assistantPieceObjectKey } from "./lib/assistantPieces";
+import { assistantPieceObjectKey, toolCallHash } from "./lib/assistantPieces";
 import { fakeHttpClient } from "./lib/effect.test-helper";
 import { R2Storage } from "./lib/r2";
 import { readMessageToolContent } from "./messages";
@@ -51,6 +51,41 @@ describe("readMessageToolContent", () => {
 
     expect(result).toBe("inline output");
     expect(fetched).toEqual([]);
+  }));
+
+  it.effect("reads only matching pieces for live outputs and none for a pending call", () => Effect.gen(function* () {
+    const fetched: string[] = [];
+    const first = yield* makePiece([toolPart("old", "first"), toolPart("repeat", "earlier")]);
+    const open = yield* makePiece([toolPart("repeat", "latest")]);
+    const doc = {
+      ...assistant,
+      parts: [],
+      partsPieces: [first.hash, "unrelated"],
+      partsOpenPiece: open.hash,
+      partsToolCallHashes: [[toolCallHash("old"), toolCallHash("repeat")], [], [toolCallHash("repeat")]],
+    } as unknown as Doc<"messages">;
+    const firstKey = assistantPieceObjectKey(doc, first.hash);
+    const openKey = assistantPieceObjectKey(doc, open.hash);
+    const blobs = new Map([[firstKey, first.bytes], [openKey, open.bytes]]);
+    const layers = storageLayers(blobs, fetched);
+    const read = (id: string, piece?: string) => readMessageToolContent(doc, id, piece).pipe(Effect.provide(layers));
+
+    expect(yield* read("pending")).toBeNull();
+    expect(fetched).toEqual([]);
+    expect(yield* read("old")).toBe("first");
+    expect(fetched.splice(0)).toEqual([firstKey]);
+    expect(yield* read("repeat", first.hash)).toBe("earlier");
+    expect(fetched.splice(0)).toEqual([firstKey]);
+    expect(yield* read("repeat", "stale")).toBe("latest");
+    expect(fetched.splice(0)).toEqual([openKey]);
+
+    doc.partsToolCallHashes = [null, [], [toolCallHash("old"), toolCallHash("repeat")]];
+    expect(yield* read("old")).toBe("first");
+    expect(fetched.splice(0)).toEqual([openKey, firstKey]);
+
+    blobs.delete(openKey);
+    expect(yield* read("repeat")).toBe("earlier");
+    expect(fetched).toEqual([openKey, firstKey]);
   }));
 
   it.effect("searches R2 pieces newest-first when piece is omitted, skips rotated missing blobs, and returns null if unsaved", () => Effect.gen(function* () {
