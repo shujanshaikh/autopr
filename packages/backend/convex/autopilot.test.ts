@@ -12,6 +12,7 @@ import {
   markRunStarted,
   recordAgentRunIssue,
   type RunFinishedFromAgent,
+  stopActiveTurn,
 } from "./threads";
 
 const created = handlerOf(markPullRequestCreated);
@@ -140,6 +141,35 @@ describe("autopilot", () => {
     await toggled(owner, { threadId: "thread-1", enabled: false });
     await expect(turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } })).rejects.toThrow();
   });
+
+  it.each(["no conflict", "pending conflict", "cancellation reconciled"] as const)(
+    "does not publish when an automatic worker succeeds after Stop (%s)",
+    async (scenario) => {
+      const { owner, thread } = context();
+      const { threadId, assistantMessageId } = autoTurn;
+      const runId = "run-auto";
+      await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+      await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+      await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+      await started(owner, { threadId, runId, assistantMessageId });
+      expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId, assistantMessageId })).toBe(runId);
+      if (scenario === "pending conflict") {
+        expect(await observed(owner, {
+          threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+          readiness: { status: "needs_fix", reason: "conflict" },
+          candidates: [{ kind: "conflict", key: "conflict:a1" }],
+        })).toEqual({ action: "queue" });
+      }
+      if (scenario === "cancellation reconciled") {
+        await finishedByUser(owner, { threadId, runId, cancelledAssistantMessageId: assistantMessageId });
+        expect(thread().run).toBeUndefined();
+      }
+
+      const result = await finished(owner, { ...autoGrant, runId, outcome: "succeeded" });
+      expect(result).toMatchObject({ autopilot: null });
+      expect(thread().gitLease).toBeUndefined();
+    },
+  );
 
   it("does not publish over another Git operation's lease", async () => {
     const { owner, thread } = context();
