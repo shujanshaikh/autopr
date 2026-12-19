@@ -4,7 +4,7 @@ type OpenCall = { readonly toolName: string; readonly dynamic?: boolean | undefi
 
 export class StepStream {
   private started = false;
-  private readonly blocks = new Map<string, "text-end" | "reasoning-end">();
+  private readonly blocks = new Map<string, Extract<UIMessageChunk, { type: "text-end" | "reasoning-end" }>>();
   private readonly calls = new Map<string, OpenCall>();
 
   write(chunk: UIMessageChunk): UIMessageChunk[] {
@@ -17,10 +17,10 @@ export class StepStream {
       case "custom":
         return [];
       case "text-start":
-        this.blocks.set(chunk.id, "text-end");
+        this.blocks.set(`text:${chunk.id}`, { type: "text-end", id: chunk.id });
         break;
       case "reasoning-start":
-        this.blocks.set(chunk.id, "reasoning-end");
+        this.blocks.set(`reasoning:${chunk.id}`, { type: "reasoning-end", id: chunk.id });
         next = { type: "reasoning-start", id: chunk.id };
         break;
       case "reasoning-delta":
@@ -28,10 +28,10 @@ export class StepStream {
         next = { type: "reasoning-delta", id: chunk.id, delta: chunk.delta };
         break;
       case "text-end":
-        this.blocks.delete(chunk.id);
+        this.blocks.delete(`text:${chunk.id}`);
         break;
       case "reasoning-end":
-        this.blocks.delete(chunk.id);
+        this.blocks.delete(`reasoning:${chunk.id}`);
         next = { type: "reasoning-end", id: chunk.id };
         break;
       case "tool-input-start":
@@ -58,7 +58,7 @@ export class StepStream {
   close(unfinishedCall: (toolName: string) => string): UIMessageChunk[] {
     if (!this.started) return [];
     return [
-      ...Array.from(this.blocks, ([id, type]): UIMessageChunk => ({ type, id })),
+      ...this.blocks.values(),
       ...Array.from(this.calls, ([toolCallId, { toolName, dynamic, input, complete }]): UIMessageChunk => {
         const call = { toolCallId, errorText: unfinishedCall(toolName), ...(dynamic ? { dynamic } : {}) };
         return complete ? { type: "tool-output-error", ...call } : { type: "tool-input-error", ...call, toolName, input: input ?? null };
