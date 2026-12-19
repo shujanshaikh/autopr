@@ -28,7 +28,7 @@ import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } fro
 
 import { EmptyState, ErrorNotice, LoadingState, PrimaryButton } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
-import { useThreadData } from "../hooks/useThreadData";
+import { useChangesData } from "../hooks/useThreadData";
 import {
   extractDiffEntries,
   hunkContext,
@@ -431,7 +431,7 @@ function SelectionBar({ selection, onAsk }: { selection: Selection; onAsk: () =>
 export function ChangesScreen({ navigation, route }: Props) {
   const { projectId, threadId } = route.params;
   const theme = useAppTheme();
-  const { project, thread, messages, loading, hydrationError } = useThreadData(projectId, threadId);
+  const { project, thread, messages, loading, hydrationError } = useChangesData(projectId, threadId);
   const entries = useMemo(() => extractDiffEntries(messages), [messages]);
   const runtime = useAppRuntime();
   const [viewed, setViewed] = useState<Set<string>>(new Set());
