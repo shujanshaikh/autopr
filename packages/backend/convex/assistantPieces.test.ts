@@ -1,7 +1,13 @@
 import type { UIMessage } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ASSISTANT_PARTS_INLINE_MAX_BYTES, ASSISTANT_PIECE_MIN_BYTES, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
+import {
+  ASSISTANT_PARTS_INLINE_MAX_BYTES,
+  ASSISTANT_PIECE_MIN_BYTES,
+  MAX_TOOL_INDEX_BYTES,
+  planAssistantSave,
+  toolCallHash,
+} from "./lib/assistantPieces";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { patchAssistantInternal } from "./messages";
 
@@ -84,8 +90,21 @@ describe("saving an assistant reply", () => {
     await patch(ctx, { ...save, base: ["a"], piece: "b", pieceToolCallHashes: [1], parts: [] });
     expect(message().partsToolCallHashes).toEqual([null, [1]]);
 
-    await patch(ctx, { ...save, base: ["a", "b"], openPiece: "c", openToolCallHashes: Array.from({ length: 1_000 }, (_, i) => i), parts: [] });
+    await patch(ctx, { ...save, base: ["a", "b"], openPiece: "c", openToolCallHashes: Array.from({ length: MAX_TOOL_INDEX_BYTES }, (_, i) => i), parts: [] });
     expect(message()).toMatchObject({ partsPieces: ["a", "b"], partsOpenPiece: "c", partsToolCallHashes: undefined });
+  });
+
+  it("keeps every piece indexed through a 400-step turn with three outputs in each step", async () => {
+    const { ctx, message } = seeded({});
+    const patch = handlerOf(patchAssistantInternal);
+    const hashes = Array.from({ length: 400 }, (_, step) => [step * 3, step * 3 + 1, step * 3 + 2].map((call) => toolCallHash(`call-${call}`)));
+    const pieces: string[] = [];
+    for (const [step, pieceToolCallHashes] of hashes.entries()) {
+      await patch(ctx, { ...save, base: [...pieces], piece: `piece-${step}`, pieceToolCallHashes, parts: [] });
+      pieces.push(`piece-${step}`);
+    }
+
+    expect(message()).toMatchObject({ partsPieces: pieces, partsToolCallHashes: hashes });
   });
 
   it("refuses a save built on pieces the reply no longer has", async () => {

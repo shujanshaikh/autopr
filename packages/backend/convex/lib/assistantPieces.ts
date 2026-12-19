@@ -12,7 +12,7 @@ type PieceOwner = Pick<Doc<"messages">, "role" | "authorId" | "threadId" | "mess
 
 export const ASSISTANT_PARTS_INLINE_MAX_BYTES = 32 * 1024;
 export const ASSISTANT_PIECE_MIN_BYTES = 8 * 1024;
-export const MAX_TOOL_INDEX_BYTES = 8 * 1024;
+export const MAX_TOOL_INDEX_BYTES = 32 * 1024;
 
 export const partsOwnerOf = ({ partsOwner, threadId, messageId }: Pick<PieceOwner, "partsOwner" | "threadId" | "messageId">) =>
   partsOwner ?? { threadId, messageId };
