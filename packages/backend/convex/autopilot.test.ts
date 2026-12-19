@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, assert, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { claimReview, observe, recordReview, setEnabled, settleWake, threadsForPullRequest } from "./autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
@@ -215,6 +215,40 @@ describe("autopilot", () => {
     await toggled(owner, { threadId: "thread-1", enabled: true });
     await expect(turn(owner, { ...autoTurn, userMessage: { messageId: "wake-2", parts: [] }, assistantMessageId: "a2", automatic: { wakeKey: "ci:a2" } }))
       .rejects.toThrow();
+  });
+
+  it("retries the same CI head when an earlier launch fails after re-enabling autopilot", async () => {
+    const { owner, thread } = context();
+    const threadId = "thread-1";
+    await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+    const checkCI = () => observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    expect(await checkCI()).toMatchObject({ action: "start", wake: ciWake });
+    await toggled(owner, { threadId, enabled: false });
+    await toggled(owner, { threadId, enabled: true });
+    await settled(owner, { threadId, key: ciWake.key, outcome: "failed" });
+    expect(await checkCI()).toMatchObject({ action: "start", wake: ciWake });
+  });
+
+  it.each(["busy", "failed"] as const)("ignores a stale %s result after reclaiming the same wake", async (outcome) => {
+    const { owner, thread } = context();
+    const threadId = "thread-1";
+    await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+    const reclaimCI = async () => {
+      await toggled(owner, { threadId, enabled: false });
+      await toggled(owner, { threadId, enabled: true });
+      const decision = await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+      expect(decision).toMatchObject({ action: "start", wake: ciWake });
+      assert(decision && typeof decision === "object" && "wakeGeneration" in decision);
+      assert(typeof decision.wakeGeneration === "number");
+      return { threadId, key: ciWake.key, wakeGeneration: decision.wakeGeneration };
+    };
+    const old = await reclaimCI();
+    const current = await reclaimCI();
+    const before = thread().autopilot;
+    expect(await settled(owner, { ...old, outcome })).toEqual({ idle: false, gitBusy: false });
+    expect(thread().autopilot).toEqual(before);
+    await settled(owner, { ...current, outcome });
+    expect(thread().autopilot).toMatchObject(outcome === "busy" ? { pendingWake: true, handledWakeKeys: [] } : { needsUser: true });
   });
 
   it("ignores an observation made before a toggle reset the cursor", async () => {

@@ -65,7 +65,7 @@ export const observe = mutation({
     yield* dbWrite((db) => db.patch(thread._id, {
       autopilot: observedAutopilotState(state, { ...args, decision, now }),
     }));
-    return decision;
+    return decision.action === "start" ? { ...decision, wakeGeneration: state.wakeGeneration } : decision;
   })),
 });
 
@@ -73,12 +73,15 @@ export const settleWake = mutation({
   args: {
     threadId: v.string(),
     key: v.string(),
+    wakeGeneration: v.optional(v.number()),
     outcome: v.union(v.literal("busy"), v.literal("failed")),
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
     const state = thread.autopilot;
-    if (!state) return { idle: false, gitBusy: false };
+    if (!state?.enabled || state.wakeGeneration !== args.wakeGeneration || !state.handledWakeKeys.includes(args.key)) {
+      return { idle: false, gitBusy: false };
+    }
     const now = yield* Clock.currentTimeMillis;
     const autopilot = args.outcome === "busy"
       ? {
@@ -168,6 +171,7 @@ export const setEnabled = mutation({
           enabled: args.enabled,
           needsUser: undefined,
           pendingWake: undefined,
+          wakeGeneration: (autopilot.wakeGeneration ?? 0) + 1,
           handledWakeKeys: [],
           turns: 0,
           automaticTurns: 0,
