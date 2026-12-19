@@ -11,6 +11,8 @@ import {
   beginGitOperation,
   claimFeatureBranchBeforeCheckout,
   claimThreadMachineDeletionInternal,
+  completeGitOperation,
+  completeGitOperationPhase,
   completeThreadMachineSetup,
   create,
   createFromGithubPullRequest,
@@ -29,6 +31,7 @@ import {
   recordPullRequestCiOutcome,
   recoverRun,
   releaseGitOperationLease,
+  startGitOperationPhase,
   stopActiveTurn,
   removeInternal,
   reserveWorktreeInternal,
@@ -94,8 +97,10 @@ describe("Git operation leases", () => {
   });
 
   it("only lets the current attempt release a retry's lease", async () => {
-    const { ctx } = await context();
     const operation = { threadId: "thread-1", operationId: "autopilot-run" };
+    const { ctx, thread } = await context({
+      gitLease: { operationId: operation.operationId, action: "commit_push", startedAt: Date.now() },
+    });
     const begin = (operationId: string) => handlerOf(beginGitOperation)(ctx, {
       threadId: operation.threadId, projectId: "project-1", operationId, action: "commit_push",
     });
@@ -103,8 +108,11 @@ describe("Git operation leases", () => {
     const failure = { code: "SETUP", phase: "validate", message: "Setup failed", retryable: true } as const;
 
     expect(await begin(operation.operationId)).toMatchObject({ acquired: true, operation: { attempt: 1 } });
+    await handlerOf(endGitMutation)(ctx, { threadId: operation.threadId, mutationId: operation.operationId });
+    expect(thread().gitLease).toMatchObject({ operationId: operation.operationId });
     await handlerOf(failGitOperation)(ctx, {
       ...operation,
+      attempt: 1,
       failure,
       result: { phase: failure.phase, status: "failed", startedAt: Date.now(), failure },
     });
@@ -115,6 +123,31 @@ describe("Git operation leases", () => {
     expect(await begin("other")).toMatchObject({ acquired: false, reason: "conflict" });
     await release(ctx, { ...operation, attempt: 2 });
     expect(await begin("other")).toMatchObject({ acquired: true });
+  });
+
+  it("rejects journal writes still in flight when an interrupted attempt is retried", async () => {
+    const { ctx, thread } = await context();
+    const op = { threadId: "thread-1", operationId: "ship" };
+    const first = { ...op, attempt: 1 };
+    const begin = () => handlerOf(beginGitOperation)(ctx, { ...op, projectId: "project-1", action: "commit" });
+    await begin();
+    await handlerOf(releaseGitOperationLease)(ctx, first);
+    expect(await begin()).toMatchObject({ acquired: true, operation: { attempt: 2 } });
+
+    const stale = { data: { code: "STALE_GIT_ATTEMPT" } };
+    const failure = { code: "SETUP", phase: "validate", message: "Setup failed", retryable: true } as const;
+    await expect(handlerOf(startGitOperationPhase)(ctx, { ...first, phase: "commit" })).rejects.toMatchObject(stale);
+    await expect(handlerOf(completeGitOperationPhase)(ctx, {
+      ...first, result: { phase: "commit", status: "succeeded", startedAt: Date.now() },
+    })).rejects.toMatchObject(stale);
+    await expect(handlerOf(failGitOperation)(ctx, {
+      ...first, failure, result: { phase: failure.phase, status: "failed", startedAt: Date.now(), failure },
+    })).rejects.toMatchObject(stale);
+    await expect(handlerOf(completeGitOperation)(ctx, first)).rejects.toMatchObject(stale);
+
+    expect(thread().gitLease).toMatchObject({ operationId: op.operationId });
+    await handlerOf(completeGitOperation)(ctx, { ...op, attempt: 2 });
+    expect(thread().gitLease).toBeUndefined();
   });
 });
 

@@ -6,7 +6,7 @@ import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { assert, describe, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Exit, Layer, Option, Redacted } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
@@ -130,6 +130,28 @@ const runCommit = runThreadGitWorkflow({
 );
 
 describe("runThreadGitWorkflow", () => {
+  it.effect("releases a lease acquired while the request is being interrupted", () => Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const response = yield* Deferred.make<void>();
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(response);
+        return { acquired: true, operation };
+      }),
+      "threads:releaseGitOperationLease": () => null,
+    });
+    const running = yield* Effect.forkChild(runCommit.pipe(
+      Effect.provide(workflowLayer(convex.layer, Option.none(), sandboxOnBranch("main"))),
+    ));
+    yield* Deferred.await(started);
+    const interrupted = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true });
+    yield* Deferred.succeed(response, undefined);
+    yield* Fiber.join(interrupted);
+    assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation", "threads:releaseGitOperationLease"]);
+    assert.strictEqual(convex.calls[1]?.args.attempt, operation.attempt);
+  }));
+
   it.effect("records a failing phase, releases the lease, and answers with the latest operation", () => {
     const convex = fakeConvex({
       "threads:beginGitOperation": () => ({ acquired: true, operation }),
@@ -152,7 +174,7 @@ describe("runThreadGitWorkflow", () => {
         "threads:releaseGitOperationLease",
         "threads:getGitOperation",
       ]);
-      assert.strictEqual(convex.calls[3]?.args.attempt, operation.attempt);
+      assert.deepStrictEqual(convex.calls.slice(1, 4).map(({ args }) => args.attempt), [2, 2, 2]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
   });
 });
