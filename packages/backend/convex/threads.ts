@@ -1177,7 +1177,9 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
   if (queued?.assistantMessageId !== assistantMessageId) return false;
   if (queued.expiresAt <= now) {
     const machine = yield* machineThread(thread);
-    if (isGitLeaseActive(thread, now) || isGitLeaseActive(machine, now)) return null;
+    const claimedSinceExpiry = (owner: Doc<"threads">) =>
+      owner.gitLease && owner.gitLease.startedAt >= queued.expiresAt && isGitLeaseActive(owner, now);
+    if (claimedSinceExpiry(thread) || claimedSinceExpiry(machine)) return null;
   }
   yield* dbWrite((db) => db.patch(thread._id, {
     run: { status: "running", runId, assistantMessageId },
@@ -1217,11 +1219,12 @@ export const markTaskTurnStartedInternal = internalMutation({
     yield* requireCurrentThreadSandbox(thread, args.sandboxId);
     const started = yield* setTaskRunStarted(thread, args);
     if (started !== null) return started;
+    const occurredAt = yield* Clock.currentTimeMillis;
     yield* endRun(thread, {
       runId: args.runId,
       assistantMessageId: args.assistantMessageId,
-      issue: { ...gitBlockedTurn, runId: args.runId, occurredAt: yield* Clock.currentTimeMillis },
-    });
+      issue: { ...gitBlockedTurn, runId: args.runId, occurredAt },
+    }, thread.parentThreadId ? {} : { unreadAt: occurredAt });
     return null;
   })),
 });
