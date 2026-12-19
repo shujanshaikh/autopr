@@ -340,6 +340,19 @@ describe("turns that outlive their worker", () => {
     expect(thread().lastRun).toEqual({ runId: issue.runId, stop: { diagnostic: issue } });
   });
 
+  it("keeps a failed Pilot wake visible when a stopped worker reports late", async () => {
+    const runId = "run-1";
+    const { ctx, tokenHash, thread } = await context({
+      run: { status: "running", runId, assistantMessageId: args.assistantMessageId, stopped: true },
+    });
+    await markFinished(ctx, { threadId: args.threadId, runId, cancelledAssistantMessageId: args.assistantMessageId });
+    const issue = { runId: "pilot-wake-1", message: "Pilot wake failed", occurredAt: 1 };
+    await handlerOf(recordAgentRunIssue)(ctx, { threadId: args.threadId, issue, neverLaunched: true });
+    const diagnostic = { runId, message: "Model error", occurredAt: 2 };
+    await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...args, tokenHash, issue: diagnostic });
+    expect(thread().lastRun).toEqual({ runId, issue, stop: { diagnostic } });
+  });
+
   it("keeps the worker error when the failure settles before Stop", async () => {
     const issue = { runId: "run-1", message: "Model error", errorStack: "stack", occurredAt: 1 };
     const { ctx, tokenHash, thread } = await context({
