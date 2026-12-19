@@ -233,7 +233,7 @@ describe("pull request checks", () => {
     const runs = Array.from({ length: 100 }, (_, id) => ({
       id, name: `test-${id}`, status: "completed", conclusion: "success", html_url: null,
     }));
-    const deploy = { id: 3, context: "deploy", state: "success", description: null, target_url: null };
+    const deploy = { id: 3, context: "Deploy", state: "success", description: null, target_url: null };
     vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
       const { pathname, searchParams } = new URL(url);
       const next = { Link: `<${url}&page=2>; rel="next"` };
@@ -243,26 +243,46 @@ describe("pull request checks", () => {
           : response({ check_runs: runs }, 200, next);
       }
       return searchParams.has("page")
-        ? response([{ ...deploy, id: 2, state: "failure" }, { ...deploy, id: 1, context: "preview", state: "pending" }])
+        ? response([{ ...deploy, id: 2, context: "deploy", state: "failure" }, { ...deploy, id: 1, context: "preview", state: "pending" }])
         : response([deploy], 200, next);
     }));
 
     const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
     expect(result.truncated).toBe(false);
     expect(result.checks.slice(100).map(({ name, status }) => [name, status])).toEqual([
-      ["build", "failure"], ["deploy", "success"], ["preview", "pending"],
+      ["build", "failure"], ["Deploy", "success"], ["preview", "pending"],
     ]);
   });
 
-  it("marks checks as partial when a next link remains at the page limit", async () => {
-    const fetchMock = vi.fn(async (url: URL | string) => new URL(url).pathname.endsWith("/statuses")
-      ? response([], 200, { Link: `<${url}>; rel="next"` })
-      : response({ check_runs: [] }));
-    vi.stubGlobal("fetch", fetchMock);
+  describe.each(["check-runs", "statuses"])("%s pagination", (endpoint) => {
+    function mockPages(ids: number[]) {
+      vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
+        const current = new URL(url);
+        const runs = current.pathname.endsWith("/check-runs");
+        if (!current.pathname.endsWith(`/${endpoint}`)) return response(runs ? { check_runs: [] } : []);
+        const page = Number(current.searchParams.get("page") ?? 1);
+        const id = ids[page - 1];
+        current.searchParams.set("page", String(page + 1));
+        const headers = page < ids.length ? { Link: `<${current}>; rel="next"` } : undefined;
+        return response(runs
+          ? { check_runs: [{ id, name: `test-${id}`, status: "completed", conclusion: "success", html_url: null }] }
+          : [{ id, context: `test-${id}`, state: "success", description: null, target_url: null }], 200, headers);
+      }));
+    }
 
-    const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
-    expect(result.truncated).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    it.each([5, 6])("keeps page five and reports whether more remain with %i pages", async (count) => {
+      mockPages([1, 2, 3, 4, 5, 6].slice(0, count));
+      const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+      expect(result.checks.map((check) => check.name)).toEqual(["test-1", "test-2", "test-3", "test-4", "test-5"]);
+      expect(result.truncated).toBe(count > 5);
+    });
+
+    it("counts overlapping results once and treats the shifted list as incomplete", async () => {
+      mockPages([1, 1, 2]);
+      const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+      expect(result.checks.map((check) => check.name)).toEqual(["test-1", "test-2"]);
+      expect(result.truncated).toBe(true);
+    });
   });
 
   it("sends the browser only the check fields it shows", () => {
