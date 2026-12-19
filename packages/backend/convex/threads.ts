@@ -1388,9 +1388,10 @@ const applyRunFinished = Effect.fnUntraced(function* (
   }
 
   const now = yield* Clock.currentTimeMillis;
-  const followUp = run
+  let followUp = run
     ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
     : null;
+  if (followUp?.automatic && (!thread.run || activeRun(thread)?.stopped)) followUp = null;
   yield* endRun(thread, run ?? {}, followUp?.automatic
     ? { gitLease: { operationId: autopilotPublishOperationId(followUp.runId), action: "commit_push", startedAt: now } }
     : {});
