@@ -18,9 +18,15 @@ it("reuses unchanged diff items across streaming updates within one thread", () 
   const branch = { id: "branch", file: "a.ts", patch: "--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new\n" };
   const edit = { id: "edit", file: "b.ts", patch: "", oldContent: "before\n", newContent: "after\n" };
   const props = { threadId: "one", viewedEntryIds: new Set<string>(), onViewedChange: vi.fn() };
-  const items = () => vi.mocked(CodeView).mock.lastCall?.[0].items ?? [];
+  const shown = () => vi.mocked(CodeView).mock.lastCall?.[0];
+  const items = () => shown()?.items ?? [];
   const view = render(<ThreadDiffCodeView {...props} entries={[branch, edit]} />);
+  const first = shown();
   const [original] = items();
+
+  view.rerender(<ThreadDiffCodeView {...props} entries={[branch, { ...edit }]} />);
+  expect(shown()?.items).toBe(first?.items);
+  expect(shown()?.options).toBe(first?.options);
 
   const updated = { ...edit, newContent: "updated\n" };
   view.rerender(<ThreadDiffCodeView {...props} entries={[branch, updated]} />);
