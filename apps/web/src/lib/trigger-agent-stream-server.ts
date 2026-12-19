@@ -1,4 +1,4 @@
-import { activeRun, type ThreadRun } from "@autopr/shared/thread-run";
+import type { ThreadRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
@@ -6,6 +6,7 @@ import { Clock, Effect, Option, Ref, Stream } from "effect";
 
 import { ApiError, flatErrorResponse } from "#/lib/api-route-server";
 import {
+  isTriggerRunVisibilityPending,
   lookupTriggerAgentRun,
   reconcileThreadWithTriggerRun,
   triggerCall,
@@ -22,15 +23,6 @@ export function parseStartIndex(value: string | undefined) {
   if (value === undefined) return 0;
   const startIndex = Number.parseInt(value, 10);
   return Number.isSafeInteger(startIndex) && startIndex >= 0 ? startIndex : null;
-}
-const TRIGGER_RUN_VISIBILITY_GRACE_MS = 30_000;
-
-export function isTriggerRunVisibilityPending(
-  thread: { run?: ThreadRun; updatedAt: number },
-  runId: string,
-  now: number,
-) {
-  return activeRun(thread)?.runId === runId && now - thread.updatedAt < TRIGGER_RUN_VISIBILITY_GRACE_MS;
 }
 
 export const ensureTerminalRunFinishes = <E, R, E2, R2>(

@@ -10,7 +10,7 @@ import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { UIMessage } from "ai";
 import { ConvexError } from "convex/values";
-import { Clock, Effect, Option, Schedule, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
@@ -35,7 +35,7 @@ import {
   type PilotRunContext,
   type TurnModel,
 } from "#/lib/trigger-agent-contract";
-import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
+import { isTriggerRunVisibilityPending, lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
 
 export type ThreadParams = { projectId: string; threadId: string };
@@ -84,15 +84,23 @@ const RunMetadata = Schema.Struct({
   assistantMessageId: Schema.optional(Schema.Unknown),
 });
 
+const turnExists = () =>
+  Effect.fail(new ApiError({ status: 409, code: "AGENT_TURN_EXISTS", message: "This message has already been submitted." }));
+
 const existingTurn = Effect.fn("existingTurn")(function* (params: ThreadParams, assistantMessageId: string) {
   const convex = yield* ConvexServer;
-  const thread = yield* convex.query(api.threads.get, { threadId: params.threadId }).pipe(
-    Effect.repeat({
-      while: (current) => queuedRun(current)?.assistantMessageId === assistantMessageId,
-      schedule: Schedule.exponential("100 millis"),
-      times: 5,
-    }),
-  );
+  const readThread = convex.query(api.threads.get, { threadId: params.threadId });
+  let thread = yield* readThread;
+  for (let delay = 100; ; delay = Math.min(delay * 2, 1_500)) {
+    const queued = queuedRun(thread);
+    if (queued?.assistantMessageId !== assistantMessageId) break;
+    const remaining = queued.expiresAt - (yield* Clock.currentTimeMillis);
+    if (remaining <= 0) return yield* turnExists();
+    thread = yield* readThread.pipe(
+      Effect.delay(delay),
+      Effect.timeoutOrElse({ duration: remaining, orElse: turnExists }),
+    );
+  }
   const running = activeRun(thread);
   if (running?.assistantMessageId === assistantMessageId) return { runId: running.runId, assistantMessageId };
   if (!thread?.run && thread?.lastRun) {
@@ -102,8 +110,8 @@ const existingTurn = Effect.fn("existingTurn")(function* (params: ThreadParams, 
       return { runId, assistantMessageId };
     }
   }
-  return yield* new ApiError({ status: 409, code: "AGENT_TURN_EXISTS", message: "This message has already been submitted." });
-});
+  return yield* turnExists();
+}, Effect.timeoutOrElse({ duration: "10 seconds", orElse: turnExists }));
 
 const refreshR2FileUrlsForMessages = Effect.fnUntraced(function* (messages: ReadonlyArray<UIMessage>) {
   const keys = Array.from(new Set(messages.flatMap((message) =>
@@ -170,7 +178,9 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
       }
       return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "An agent run is already active for this thread." });
     }
-    yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    if (lookup.status !== "not-found" || !isTriggerRunVisibilityPending(thread, currentRunId, yield* Clock.currentTimeMillis)) {
+      yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    }
   }
 
   const requestedModel = resolveThreadModelRequest(thread, input);
@@ -205,22 +215,22 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const userMessage = input.message;
   const persistenceGrant = yield* createAgentPersistenceGrant;
-  const [reservation, [promptMessage], startedAt] = yield* Effect.all([
-    convex.mutation(api.messages.createTurn, {
-      projectId,
-      threadId,
-      userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
-      assistantMessageId: requestedAssistantMessageId,
-      agentPersistenceTokenHash: persistenceGrant.tokenHash,
-      automatic: input.automatic,
-    }).pipe(Effect.catchTag("ConvexCallError", turnConflict)),
-    refreshR2FileUrlsForMessages([userMessage]),
-    Clock.currentTimeMillis,
-  ], { concurrency: "unbounded" });
+  const startedAt = yield* Clock.currentTimeMillis;
+  const reservation = yield* convex.mutation(api.messages.createTurn, {
+    projectId,
+    threadId,
+    userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
+    assistantMessageId: requestedAssistantMessageId,
+    agentPersistenceTokenHash: persistenceGrant.tokenHash,
+    automatic: input.automatic,
+  }).pipe(Effect.catchTag("ConvexCallError", turnConflict));
   if (typeof reservation !== "string") return yield* existingTurn(params, reservation.assistantMessageId);
   const assistantMessageId = reservation;
-  const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
-  const reserved = yield* convex.query(api.threads.get, { threadId });
+  const [idempotencyKey, reserved, [promptMessage]] = yield* Effect.all([
+    triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+    convex.query(api.threads.get, { threadId }),
+    refreshR2FileUrlsForMessages([userMessage]),
+  ], { concurrency: "unbounded" });
   const [pilot, mainThreadNote, gitConventionsNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
     parentThreadId ? mainThreadExchange(parentThreadId) : Effect.succeed(undefined),
