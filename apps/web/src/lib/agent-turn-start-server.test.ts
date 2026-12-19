@@ -89,6 +89,8 @@ const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
   "userSettings:get": () => ({ ...DEFAULT_USER_PREFERENCES, favoriteModelKeys: [], commitStyle: "conventional" }),
   "messages:createTurn": (args) => args.assistantMessageId,
   "threads:markRunStarted": () => null,
+  "threads:markRunFinished": () => null,
+  "subagents:wakeTargets": () => null,
   "imageUploads:getUrls": () => [{ key: "uploads/bug.png", url: "https://r2.test/bug.png" }],
 };
 
@@ -160,11 +162,28 @@ describe("startThreadAgentTurn", () => {
     expect(tokenHash).toBe(turn.mock.calls[0]?.[0].agentPersistenceTokenHash);
     expect(tokenHash).not.toBe(turn.mock.calls[1]?.[0].agentPersistenceTokenHash);
 
+    const finish = vi.spyOn(answers, "threads:markRunFinished");
     fakes.retrieve.mockRejectedValueOnce({ status: 404 });
     expect(await send()).toEqual(first);
+    expect(finish).not.toHaveBeenCalled();
     expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { threadId: thread.threadId, assistantMessageId, runId: "run-1", tokenHash })).toBe(true);
     expect(fakes.triggered).toHaveLength(1);
   });
+
+  it.effect("reconciles a missing run after the visibility grace and a mismatched run immediately", () => Effect.gen(function* () {
+    yield* withAnthropicKey;
+    fakes.machine = Effect.succeed(machine);
+    const now = yield* Clock.currentTimeMillis;
+    const get = vi.spyOn(answers, "threads:get");
+    const finish = vi.spyOn(answers, "threads:markRunFinished");
+    fakes.retrieve.mockRejectedValueOnce({ status: 404 })
+      .mockResolvedValueOnce({ taskIdentifier: "autopr-agent", tags: ["project:project-1", "thread:other"] });
+    for (const [runId, updatedAt] of [["missing", now - 30_000], ["mismatched", now]] as const) {
+      get.mockReturnValueOnce({ ...thread, updatedAt, run: { status: "running", assistantMessageId: "previous", runId } });
+      yield* (startTurn as Effect.Effect<unknown, unknown>);
+      expect(finish).toHaveBeenCalledWith(expect.objectContaining({ threadId: thread.threadId, runId }));
+    }
+  }));
 
   describe("duplicate sends", () => {
     const assistantMessageId = "assistant-1";
