@@ -172,8 +172,9 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
   }
   if (decision.action !== "start") return;
 
-  const { wake } = decision;
-  const settle = (outcome: "busy" | "failed") => convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, outcome });
+  const { wake, wakeGeneration } = decision;
+  const settle = (outcome: "busy" | "failed") =>
+    convex.mutation(api.autopilot.settleWake, { threadId, key: wake.key, wakeGeneration, outcome });
   if (wake.kind === "conflict") {
     yield* fetchBaseBranch(project, thread, snapshot.detail.baseRef).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Autopilot could not fetch the base branch", Cause.squash(cause))),
@@ -188,7 +189,7 @@ const attemptWake = Effect.fn("autopilot.attemptWake")(function* (threadId: stri
       parts: [{ type: "text", text: autopilotWakeText(wake.kind, snapshot, observed.feedback, observed.reviewFindings) }],
       metadata,
     },
-    automatic: { wakeKey: wake.key, feedbackCursor: wake.feedbackCursor },
+    automatic: { wakeKey: wake.key, wakeGeneration, feedbackCursor: wake.feedbackCursor },
   }).pipe(Effect.result);
   if (started._tag === "Success") return;
 
