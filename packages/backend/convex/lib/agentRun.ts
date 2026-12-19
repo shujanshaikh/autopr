@@ -27,7 +27,11 @@ export const threadRunValidator = v.union(
   v.object({ status: v.literal("running"), runId: v.string(), assistantMessageId: v.string(), stopped: v.optional(v.boolean()) }),
 );
 
-export const lastRunValidator = v.object({ runId: v.string(), issue: v.optional(runIssueValidator) });
+export const lastRunValidator = v.object({
+  runId: v.string(),
+  issue: v.optional(runIssueValidator),
+  stop: v.optional(v.object({ diagnostic: v.optional(runIssueValidator) })),
+});
 
 export const MAX_RUN_RECOVERIES = 3;
 
@@ -62,6 +66,9 @@ export const endRun = Effect.fnUntraced(function* (
   const { runId } = finished;
   const queued = queuedRun(thread);
   const running = activeRun(thread);
+  const previous = lastRun?.runId === runId ? lastRun : undefined;
+  const stop = running?.stopped ? {} : previous?.stop;
+  const afterStop = stop && finished.issue?.runId === runId;
   const ended = !thread.parentThreadId && Boolean(running);
   const settled = Boolean(running) || Boolean(runId && runId !== lastRun?.runId);
   const state = settled && thread.subagent?.startedAt ? thread.subagent : undefined;
@@ -70,7 +77,11 @@ export const endRun = Effect.fnUntraced(function* (
     : { ...state, rest: "done", ...((yield* descendantsOutstanding(thread, now)) ? {} : { reportAt: now }) };
   yield* dbWrite((db) => db.patch(thread._id, {
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
-    ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
+    ...(runId ? { lastRun: {
+      runId,
+      issue: afterStop ? previous?.issue : finished.issue ?? lastRun?.issue,
+      stop: afterStop ? { diagnostic: finished.issue } : stop,
+    } } : {}),
     ...(ended ? { unreadAt: now } : {}),
     ...(thread.pilotThreadId && settled && !running?.stopped ? { crewReportAt: now } : {}),
     ...(subagent ? { subagent } : {}),

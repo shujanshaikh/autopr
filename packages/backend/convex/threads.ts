@@ -1301,12 +1301,13 @@ const applyRunIssue = Effect.fnUntraced(function* (
     return null;
   }
 
-  if (thread.lastRun?.issue?.runId === issue.runId && !options.replaceSameRun) {
+  const { lastRun } = thread;
+  if (!options.replaceSameRun && (lastRun?.issue?.runId === issue.runId || lastRun?.stop?.diagnostic?.runId === issue.runId)) {
     return null;
   }
 
   yield* endRun(thread, {
-    runId: neverLaunched ? thread.lastRun?.runId ?? issue.runId : issue.runId,
+    runId: neverLaunched ? lastRun?.runId ?? issue.runId : issue.runId,
     issue: boundedRunIssue(issue),
     assistantMessageId,
   });
