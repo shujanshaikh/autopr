@@ -76,6 +76,25 @@ function createThreadDiffCodeViewItem(
   };
 }
 
+function sameDiffEntries(shown: DiffCodeEntry[], latest: DiffCodeEntry[]) {
+  return shown.length === latest.length && latest.every((entry, index) => {
+    const known = shown[index];
+    return entry === known || (entry.id === known.id && entry.file === known.file && entry.patch === known.patch
+      && entry.oldContent === known.oldContent && entry.newContent === known.newContent);
+  });
+}
+
+function createThreadDiffItemParser(threadId: string) {
+  const cache = new WeakMap<DiffCodeEntry, CodeViewItem<undefined>>();
+  return (entry: DiffCodeEntry) => {
+    const cached = cache.get(entry);
+    if (cached) return cached;
+    const item = createThreadDiffCodeViewItem(entry, threadId, false);
+    cache.set(entry, item);
+    return item;
+  };
+}
+
 const CODE_VIEW_CSS = `
 [data-diffs-header] {
   container-name: autopr-sticky-diff-header;
@@ -268,7 +287,7 @@ function HeaderMetadata({
 }
 
 export function ThreadDiffCodeView({
-  entries,
+  entries: latestEntries,
   threadId,
   viewedEntryIds,
   deepLink,
@@ -298,22 +317,18 @@ export function ThreadDiffCodeView({
   const [collapsedEntryIds, setCollapsedEntryIds] = useState<Set<string>>(() => new Set(initiallyCollapsed));
   const [selectedLines, setSelectedLines] = useState<CodeViewLineSelection | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<string | undefined>();
+  const [entries, setEntries] = useState(latestEntries);
+  if (entries !== latestEntries && !sameDiffEntries(entries, latestEntries)) setEntries(latestEntries);
 
   const entryById = useMemo(() => new Map(entries.map((entry) => [entry.id, entry])), [entries]);
-  const parsedItems = useMemo(
-    () => entries.map((entry) => createThreadDiffCodeViewItem(entry, threadId, false)),
-    [entries, threadId],
-  );
+  const parseEntry = useMemo(() => createThreadDiffItemParser(threadId), [threadId]);
   const items = useMemo(
-    () => parsedItems.map((item) => {
-      const collapsed = collapsedEntryIds.has(item.id);
-      return {
-        ...item,
-        collapsed,
-        version: (item.version ?? 0) + (collapsed ? 1 : 0),
-      } satisfies CodeViewItem<undefined>;
+    () => entries.map((entry) => {
+      const item = parseEntry(entry);
+      if (!collapsedEntryIds.has(item.id)) return item;
+      return { ...item, collapsed: true, version: (item.version ?? 0) + 1 };
     }),
-    [collapsedEntryIds, parsedItems],
+    [collapsedEntryIds, entries, parseEntry],
   );
 
   useEffect(() => () => {
