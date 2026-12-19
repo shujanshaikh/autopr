@@ -1367,9 +1367,9 @@ export interface RunFinishedFromAgent {
   readonly wake: string[];
 }
 
-const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, stopped: boolean) {
+const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, stopped: boolean) {
   const latest = yield* dbRead((db) => db.get(thread._id));
-  const targets = latest ? yield* subagentWakeTargets(latest) : [];
+  const targets = latest ? yield* subagentWakeTargets(latest, runId) : [];
   return stopped ? targets.filter((target) => target !== thread.threadId) : targets;
 });
 
@@ -1390,7 +1390,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.issue.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.issue.runId, stopped) };
   })),
 });
 
@@ -1470,7 +1470,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.runId, stopped) };
   })),
 });
 

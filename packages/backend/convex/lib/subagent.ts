@@ -4,6 +4,7 @@ import { type Infer, v } from "convex/values";
 import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
+import { findOwnedThread } from "./auth";
 import { dbRead } from "./functions";
 
 export const subagentPlacementValidator = v.union(v.literal("shared"), v.literal("fresh"));
@@ -16,7 +17,9 @@ export const subagentStateValidator = v.object({
   machineThreadId: v.optional(v.string()),
   startedAt: v.optional(v.number()),
   rest: v.optional(v.union(v.literal("done"), v.literal("idle"))),
+  deferredReportAt: v.optional(v.number()),
   reportAt: v.optional(v.number()),
+  reportReleasedByRunId: v.optional(v.string()),
 });
 
 export type SubagentState = Infer<typeof subagentStateValidator>;
@@ -93,8 +96,24 @@ export const pendingSubagentReports = Effect.fnUntraced(function* (parent: Pick<
   return (yield* subagentsOf(parent)).filter((child) => child.subagent?.reportAt !== undefined);
 });
 
-export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">) {
-  const parentId = thread.subagent?.reportAt !== undefined ? thread.subagent.parentThreadId : undefined;
+export const ancestorWithReport = Effect.fnUntraced(function* (state: SubagentState, authorId: string) {
+  let parentId = state.parentThreadId;
+  while (true) {
+    const parent = yield* findOwnedThread(parentId, authorId);
+    if (!parent?.subagent) return;
+    const { subagent } = parent;
+    if (subagent.deferredReportAt !== undefined || subagent.reportAt !== undefined) return { parent, subagent };
+    parentId = subagent.parentThreadId;
+  }
+});
+
+export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">, runId = thread.lastRun?.runId) {
+  const state = thread.subagent;
+  if (state && runId && (state.rest === "idle" || runId !== thread.lastRun?.runId)) {
+    const report = (yield* ancestorWithReport(state, thread.authorId))?.subagent;
+    if (report?.reportAt !== undefined && report.reportReleasedByRunId === runId) return [report.parentThreadId];
+  }
+  const parentId = state?.reportAt !== undefined ? state.parentThreadId : undefined;
   const ownReports = yield* pendingSubagentReports(thread);
   return [...(parentId ? [parentId] : []), ...(ownReports.length > 0 ? [thread.threadId] : [])];
 });

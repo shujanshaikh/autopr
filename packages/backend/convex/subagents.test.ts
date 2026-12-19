@@ -18,6 +18,7 @@ import {
   markTaskTurnStartedInternal,
   recordAgentRunIssueFromAgentInternal,
   removeInternal,
+  stopActiveTurn,
   type RunFinishedFromAgent,
 } from "./threads";
 
@@ -271,6 +272,47 @@ describe("subagents", () => {
     const pending = await handlerOf(pendingReports)(ctx, { threadId: child.threadId }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
     await runTurn(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
     expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
+  });
+
+  it("releases a finished child's report only once when its last nested turn stops", async () => {
+    const { ctx, thread } = context();
+    const child = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: child.threadId, placement: "shared" });
+    const { threadId } = await draftChild(ctx, child.threadId);
+    await placed(ctx, { threadId, placement: "shared" });
+    const startNested = async (id: string) => {
+      const assistantMessageId = `assistant-${id}`;
+      const runId = `run-${id}`;
+      await turn(ctx, {
+        projectId: "p1", threadId, assistantMessageId, agentPersistenceTokenHash: "hash",
+        userMessage: { messageId: `user-${id}`, parts: [] },
+      });
+      await started(ctx, { threadId, assistantMessageId, runId });
+      return {
+        stop: () => handlerOf(stopActiveTurn)(ctx, { threadId, runId }),
+        reconcile: () => finished(ctx, { threadId, runId, cancelledAssistantMessageId: assistantMessageId }),
+        finish: () => handlerOf(markRunFinishedFromAgentInternal)(ctx, { threadId, runId, assistantMessageId, tokenHash: "hash", outcome: "cancelled" }),
+      };
+    };
+
+    const nested = await startNested("nested");
+    await runTurn(ctx, child.threadId, "child");
+    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+    await nested.stop();
+    await nested.reconcile();
+    expect(thread(threadId).subagent?.reportAt).toBeUndefined();
+    const pending = await handlerOf(pendingReports)(ctx, { threadId: "parent" }) as { reports: SubagentReportEntry[] };
+    expect(pending.reports).toMatchObject([{ threadId: child.threadId, status: "done" }]);
+
+    const replacement = await startNested("pending");
+    await replacement.stop();
+    expect(await replacement.finish()).toMatchObject({ wake: [] });
+    expect(await nested.finish()).toMatchObject({ wake: ["parent"] });
+    await message(ctx, "parent", "report", subagentReportMetadata(pending.reports));
+    const again = await startNested("again");
+    await again.stop();
+    expect(await again.finish()).toMatchObject({ wake: [] });
+    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
   });
 
   it("holds a report while any deeper subagent is still working", async () => {
