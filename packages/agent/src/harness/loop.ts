@@ -107,6 +107,14 @@ const keepPartialReply = Effect.fnUntraced(function* (loop: Loop, from: number, 
   return messages.length > 0;
 });
 
+function wordChunk(buffer: string) {
+  const prefix = /^.{128}/su.exec(buffer)?.[0];
+  const word = /^\s*\S+\s+/.exec(prefix ?? buffer)?.[0];
+  if (word) return word;
+  if (prefix === buffer && !prefix.isWellFormed()) return;
+  return prefix;
+}
+
 const requestReply = Effect.fnUntraced(function* (loop: Loop) {
   const { model, instructions, tools, describeError } = loop.options;
   const { conversation } = yield* Ref.get(loop.state);
@@ -131,7 +139,7 @@ const requestReply = Effect.fnUntraced(function* (loop: Loop) {
     maxRetries: 0,
     timeout: { firstChunkMs: Duration.toMillis(LONGEST_SILENCE), chunkMs: Duration.toMillis(LONGEST_SILENCE) },
     abortSignal: AbortSignal.any([abortSignal, unanswered.signal]),
-    experimental_transform: smoothStream({ chunking: "word", delayInMs: null }),
+    experimental_transform: smoothStream({ chunking: wordChunk, delayInMs: null }),
     ...(model.reasoning ? { reasoning: model.reasoning } : {}),
     ...(model.providerOptions ? { providerOptions: model.providerOptions } : {}),
     onLanguageModelCallEnd: ({ usage }) => runSync(meterReply(loop, usage)),
