@@ -121,14 +121,14 @@ export function AgentModelPicker({
         align="start"
         side={side}
         sideOffset={8}
-        className="pointer-events-none flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 max-md:data-[side=bottom]:flex-col md:max-h-none md:flex-row md:items-start"
+        className="pointer-events-none flex max-h-(--available-height) w-auto max-w-[calc(100vw-1.5rem)] flex-col-reverse items-stretch gap-2 border-0 bg-transparent p-0 shadow-none ring-0 max-md:overflow-y-auto max-md:overscroll-contain max-md:data-[side=bottom]:flex-col md:max-h-none md:flex-row md:items-start"
       >
         <Command
           value={highlighted}
           onValueChange={setHighlighted}
           onKeyDown={rowHover.cancel}
           disablePointerSelection
-          className="pointer-events-auto flex h-auto max-h-[22rem] min-h-40 w-[min(20rem,calc(100vw-1.5rem))] shrink overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover p-0 shadow-xl md:shrink-0 **:data-[slot=command-input-wrapper]:border-border/60 **:data-[slot=command-input-wrapper]:p-1 **:data-[slot=command-input-wrapper]:**:data-[slot=input-group]:bg-transparent"
+          className="pointer-events-auto flex h-auto max-h-[22rem] min-h-28 md:min-h-40 w-[min(20rem,calc(100vw-1.5rem))] shrink overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover p-0 shadow-xl md:shrink-0 **:data-[slot=command-input-wrapper]:border-border/60 **:data-[slot=command-input-wrapper]:p-1 **:data-[slot=command-input-wrapper]:**:data-[slot=input-group]:bg-transparent"
         >
           <CommandInput placeholder="Search models" className="h-8 text-[13px]" />
           <CommandList onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1">
