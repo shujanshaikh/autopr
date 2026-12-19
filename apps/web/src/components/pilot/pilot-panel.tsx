@@ -192,27 +192,31 @@ function CrewRow({ thread, onRemove }: { thread: WorkspaceThread; onRemove: () =
   const observed = thread.autopilot?.enabled ? autopilotStatus(thread.autopilot) : undefined;
   return (
     <li className="group/crew flex min-h-11 items-center gap-3 border-b border-border/60 px-3 py-2 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <Link
-          to="/project/$projectId/thread/$threadId"
-          params={{ projectId: thread.projectId, threadId: thread.threadId }}
-          className={cn("block truncate text-[13px] font-medium hover:underline", archived ? "text-muted-foreground" : "text-foreground")}
-        >
-          {thread.title}
-        </Link>
-        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{thread.featureBranch ?? "no branch"}</p>
+      <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+        <div className="min-w-0 sm:flex-1">
+          <Link
+            to="/project/$projectId/thread/$threadId"
+            params={{ projectId: thread.projectId, threadId: thread.threadId }}
+            className={cn("block truncate text-[13px] font-medium hover:underline", archived ? "text-muted-foreground" : "text-foreground")}
+          >
+            {thread.title}
+          </Link>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{thread.featureBranch ?? "no branch"}</p>
+        </div>
+        <div className="mt-1 flex items-center gap-3 sm:mt-0 sm:shrink-0">
+          {pullRequest ? <CrewPullRequestLink pullRequest={pullRequest} observed={observed} signal={signal} /> : null}
+          <span className={cn("shrink-0 text-[12px] sm:w-16 sm:text-right", crewActivityTone(activity))}>
+            {archived ? "Settled" : crewStatusLabels[activity]}
+          </span>
+          <span className="hidden w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground sm:inline">{formatRelativeTime(thread.updatedAt)}</span>
+        </div>
       </div>
-      {pullRequest ? <CrewPullRequestLink pullRequest={pullRequest} observed={observed} signal={signal} /> : null}
-      <span className={cn("shrink-0 text-right text-[12px] sm:w-16", crewActivityTone(activity))}>
-        {archived ? "Settled" : crewStatusLabels[activity]}
-      </span>
-      <span className="hidden w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground sm:inline">{formatRelativeTime(thread.updatedAt)}</span>
       <button
         type="button"
         aria-label={`Remove ${thread.title} from crew`}
         title="Remove from crew"
         onClick={onRemove}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground outline-none transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/45 group-hover/crew:opacity-100 sm:opacity-0"
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground outline-none transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 max-sm:-mr-1.5 max-sm:size-9 pointer-coarse:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/45 group-hover/crew:opacity-100 sm:opacity-0"
       >
         <X className="size-3.5" aria-hidden="true" />
       </button>
@@ -306,7 +310,7 @@ export function PilotOverview({
 
   return (
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[720px] space-y-7 px-6 py-7 sm:px-8">
+      <div className="mx-auto w-full max-w-[720px] space-y-7 px-4 py-5 sm:px-8 sm:py-7">
         <header className="flex items-center gap-3">
           <PilotFace face={state?.face} className="size-10 rounded-[11px]" />
           <div className="min-w-0 flex-1">
@@ -357,7 +361,7 @@ export function PilotOverview({
 export function PilotDigest({ digest }: { digest: PilotDigestState }) {
   return (
     <div className="minimal-scrollbar min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[720px] px-6 py-7 sm:px-8">
+      <div className="mx-auto w-full max-w-[720px] px-4 py-5 sm:px-8 sm:py-7">
         {digest.markdown?.trim() ? (
           <>
             {digest.updatedAt ? (
