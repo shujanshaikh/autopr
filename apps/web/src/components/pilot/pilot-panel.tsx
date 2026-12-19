@@ -315,7 +315,7 @@ export function PilotOverview({
           <PilotFace face={state?.face} className="size-10 rounded-[11px]" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-[17px] font-semibold tracking-[-0.01em] text-foreground">{pilot.title}</h1>
-            <p className="truncate text-[12.5px] text-muted-foreground">
+            <p className="text-[12.5px] text-muted-foreground">
               Pilot · {crewText}
               {workingText}
             </p>
