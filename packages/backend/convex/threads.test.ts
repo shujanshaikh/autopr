@@ -217,6 +217,7 @@ describe("side threads", () => {
       threadId: sideThreadId, runId: "run-1", assistantMessageId: "a1", tokenHash, sandboxId: "parent-machine",
     });
     expect(thread(sideThreadId)).toMatchObject({ run: undefined, lastRun: { issue: { runId: "run-1" } } });
+    expect(thread(sideThreadId)?.unreadAt).toBeUndefined();
     expect(parent.gitLease).toMatchObject({ operationId: "git-1" });
     await expect(handlerOf(createTurn)(ctx, {
       projectId: "project-1", threadId: sideThreadId, userMessage: { messageId: "u2", parts: [] }, assistantMessageId: "a2",
@@ -345,6 +346,7 @@ describe("turns that outlive their worker", () => {
     expect(thread()).toMatchObject({
       lastRun: { runId: "run-1", issue: { message: expect.stringContaining("Git") } },
       crewReportAt: expect.any(Number),
+      unreadAt: expect.any(Number),
     });
     expect(thread().gitLease).toMatchObject({ operationId: "ship" });
     await release();
@@ -354,10 +356,13 @@ describe("turns that outlive their worker", () => {
     expect(thread().run).toBeUndefined();
   });
 
-  it("honors a live reservation during a Git mutation that did not require idle", async () => {
-    const { ctx, tokenHash } = await context(reserved);
-    expect(await handlerOf(beginGitMutation)(ctx, { threadId: args.threadId, mutationId: "pull", action: "pull" }))
+  it.each([0, 60_001])("starts the worker after %i ms if a branch rename began during its reservation", async (delay) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const { ctx, tokenHash } = await context({ run: { ...reserved.run, expiresAt: now + 60_000 } });
+    expect(await handlerOf(beginGitMutation)(ctx, { threadId: args.threadId, mutationId: "rename", action: "rename_branch" }))
       .toMatchObject({ acquired: true });
+    clock.mockReturnValue(now + delay);
     expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
   });
 

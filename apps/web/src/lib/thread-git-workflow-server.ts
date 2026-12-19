@@ -240,7 +240,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     return flatErrorResponse(new ApiError({
       status: 409,
       code: "AGENT_RUN_ACTIVE",
-      message: "The thread or one of its side threads is working. Wait for it to finish before shipping its work.",
+      message: "A thread or subagent is using this workspace. Wait for it to finish before shipping.",
     }));
   }
   if (!begin.acquired) {
