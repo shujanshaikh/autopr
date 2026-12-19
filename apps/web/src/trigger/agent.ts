@@ -19,7 +19,6 @@ import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
-import { deferMachineToolContent } from "@autopr/shared/deferred-tool-content";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
 import type { FunctionReturnType } from "convex/server";
@@ -468,12 +467,8 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   }).pipe(Effect.timeout("10 seconds"), Effect.ignore);
 
   const deferredSource = { threadId: options.threadId, messageId: options.assistantMessageId };
-  const replayed = replayChunks(prepared.deferOutputs
-    ? prepared.partial.map((part) => deferMachineToolContent(part, deferredSource))
-    : prepared.partial);
-  const live = Stream.toReadableStream(turn.stream);
-  const lost = yield* Effect.forEach(replayed, (chunk) => stream.append(chunk), { discard: true }).pipe(
-    Effect.andThen(stream.pipe(prepared.deferOutputs ? live.pipeThrough(deferToolOutputs(deferredSource)) : live)),
+  const chunks = Stream.toReadableStream(Stream.prepend(turn.stream, replayChunks(prepared.partial)));
+  const lost = yield* stream.pipe(prepared.deferOutputs ? chunks.pipeThrough(deferToolOutputs(deferredSource)) : chunks).pipe(
     Effect.as(undefined),
     Effect.catchIf((error) => !isAbortError(error), (error) => Effect.succeed(error)),
     Effect.onInterrupt(() => saveStopped),
