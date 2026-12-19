@@ -1477,11 +1477,28 @@ const releaseGitLease = Effect.fnUntraced(function* (thread: Doc<"threads">, ope
   }));
 });
 
-const requireGitOperation = Effect.fnUntraced(function* (threadId: string, operationId: string) {
-  const operation = yield* dbRead((db) => db.query("gitOperations")
-    .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique());
+const findGitOperation = (operationId: string) => dbRead((db) => db.query("gitOperations")
+  .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique());
+
+const gitAttemptArgs = v.object({ threadId: v.string(), operationId: v.string(), attempt: v.number() });
+
+const requireGitAttempt = Effect.fnUntraced(function* ({ threadId, operationId, attempt }: Infer<typeof gitAttemptArgs>) {
+  const thread = yield* requireOwnedThread(threadId);
+  const operation = yield* findGitOperation(operationId);
   if (!operation || operation.threadId !== threadId) return yield* new ClientError({ code: "OPERATION_NOT_FOUND" });
-  return operation;
+  if (thread.gitLease?.operationId !== operationId || operation.status !== "running" || operation.attempt !== attempt) {
+    return yield* new ClientError({ code: "STALE_GIT_ATTEMPT" });
+  }
+  return { thread, operation };
+});
+
+const finalizeGitLease = Effect.fnUntraced(function* (threadId: string, operationId: string, attempt?: number) {
+  const thread = yield* requireOwnedThread(threadId);
+  if (thread.gitLease?.operationId !== operationId) return null;
+  const operation = yield* findGitOperation(operationId);
+  const activeAttempt = operation?.threadId === threadId && operation.status === "running" ? operation.attempt : undefined;
+  if (activeAttempt === attempt) yield* releaseGitLease(thread, operationId);
+  return null;
 });
 
 export const beginGitMutation = mutation({
@@ -1516,20 +1533,14 @@ export const endGitMutation = mutation({
     mutationId: v.string(),
   },
   returns: v.null(),
-  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    yield* releaseGitLease(yield* requireOwnedThread(args.threadId), args.mutationId);
-    return null;
-  })),
+  handler: (ctx, args) => runMutationHandler(ctx, finalizeGitLease(args.threadId, args.mutationId)),
 });
 
 export const getGitOperation = query({
   args: { threadId: v.string(), operationId: v.string() },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
-    const operation = yield* dbRead((db) => db
-      .query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
-      .unique());
+    const operation = yield* findGitOperation(args.operationId);
     return operation?.threadId === thread.threadId ? operation : null;
   })),
 });
@@ -1566,10 +1577,7 @@ export const beginGitOperation = mutation({
     if (args.requireIdle && [thread, ...yield* listOwnedSideThreads(thread)].some((candidate) => isThreadBusy(candidate, now))) {
       return { acquired: false as const, reason: "busy" as const, activeAction: undefined, operation: null };
     }
-    const existing = yield* dbRead((db) => db
-      .query("gitOperations")
-      .withIndex("by_operation_id", (q) => q.eq("operationId", args.operationId))
-      .unique());
+    const existing = yield* findGitOperation(args.operationId);
 
     if (existing && (
       existing.threadId !== args.threadId ||
@@ -1640,13 +1648,11 @@ function replacePhaseResult(
 
 export const startGitOperationPhase = mutation({
   args: {
-    threadId: v.string(),
-    operationId: v.string(),
+    ...gitAttemptArgs.fields,
     phase: gitWorkflowPhaseValidator,
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    yield* requireOwnedThread(args.threadId);
-    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const { operation } = yield* requireGitAttempt(args);
     const now = yield* Clock.currentTimeMillis;
     const result = { phase: args.phase, status: "running" as const, startedAt: now };
     yield* dbWrite((db) => db.patch(operation._id, {
@@ -1661,8 +1667,7 @@ export const startGitOperationPhase = mutation({
 
 export const completeGitOperationPhase = mutation({
   args: {
-    threadId: v.string(),
-    operationId: v.string(),
+    ...gitAttemptArgs.fields,
     result: gitWorkflowPhaseResultValidator,
     branch: v.optional(v.string()),
     baseBranch: v.optional(v.string()),
@@ -1673,8 +1678,7 @@ export const completeGitOperationPhase = mutation({
     pullRequestUrl: v.optional(v.string()),
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    yield* requireOwnedThread(args.threadId);
-    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const { operation } = yield* requireGitAttempt(args);
     const phaseResults = replacePhaseResult(operation.phaseResults, args.result);
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(operation._id, {
@@ -1696,14 +1700,12 @@ export const completeGitOperationPhase = mutation({
 
 export const failGitOperation = mutation({
   args: {
-    threadId: v.string(),
-    operationId: v.string(),
+    ...gitAttemptArgs.fields,
     result: gitWorkflowPhaseResultValidator,
     failure: gitWorkflowFailureValidator,
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const thread = yield* requireOwnedThread(args.threadId);
-    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const { thread, operation } = yield* requireGitAttempt(args);
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(operation._id, {
       status: "failed",
@@ -1719,10 +1721,9 @@ export const failGitOperation = mutation({
 });
 
 export const completeGitOperation = mutation({
-  args: { threadId: v.string(), operationId: v.string() },
+  args: gitAttemptArgs,
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const thread = yield* requireOwnedThread(args.threadId);
-    const operation = yield* requireGitOperation(args.threadId, args.operationId);
+    const { thread, operation } = yield* requireGitAttempt(args);
     const now = yield* Clock.currentTimeMillis;
     yield* dbWrite((db) => db.patch(operation._id, {
       status: "succeeded",
@@ -1737,11 +1738,8 @@ export const completeGitOperation = mutation({
 });
 
 export const releaseGitOperationLease = mutation({
-  args: { threadId: v.string(), operationId: v.string() },
-  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    yield* releaseGitLease(yield* requireOwnedThread(args.threadId), args.operationId);
-    return null;
-  })),
+  args: gitAttemptArgs,
+  handler: (ctx, args) => runMutationHandler(ctx, finalizeGitLease(args.threadId, args.operationId, args.attempt)),
 });
 
 export const updateGitStatus = mutation({

@@ -4,9 +4,11 @@ vi.mock("@tanstack/react-start/server-only", () => ({}));
 
 import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { assert, describe, it } from "@effect/vitest";
+import { fakeDb, handlerOf } from "@autopr/backend/convex/lib/fakeDb.test-helper";
+import { beginGitOperation, failGitOperation, releaseGitOperationLease } from "@autopr/backend/convex/threads";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Exit, Layer, Option, Redacted } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
@@ -79,6 +81,7 @@ const thread = {
 
 const operation = {
   operationId: "operation-1",
+  attempt: 2,
   requestedAction: "commit",
   status: "running",
   phaseResults: [],
@@ -129,6 +132,57 @@ const runCommit = runThreadGitWorkflow({
 );
 
 describe("runThreadGitWorkflow", () => {
+  it.effect("releases a lease acquired while the request is being interrupted", () => Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const response = yield* Deferred.make<void>();
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(response);
+        return { acquired: true, operation };
+      }),
+      "threads:releaseGitOperationLease": () => null,
+    });
+    const running = yield* Effect.forkChild(runCommit.pipe(
+      Effect.provide(workflowLayer(convex.layer, Option.none(), sandboxOnBranch("main"))),
+    ));
+    yield* Deferred.await(started);
+    const interrupted = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true });
+    yield* Deferred.succeed(response, undefined);
+    yield* Fiber.join(interrupted);
+    assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation", "threads:releaseGitOperationLease"]);
+    assert.strictEqual(convex.calls[1]?.args.attempt, operation.attempt);
+  }));
+
+  it.effect("keeps the retry locked when an interrupted validation failure arrives late", () => Effect.gen(function* () {
+    const { db } = fakeDb({ threads: [{ ...thread, authorId: "owner" }] });
+    const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
+    const begin = handlerOf(beginGitOperation);
+    const fail = handlerOf(failGitOperation);
+    const release = handlerOf(releaseGitOperationLease);
+    const pending = yield* Deferred.make<Parameters<typeof fail>[1]>();
+    const convex = fakeConvex({
+      "threads:beginGitOperation": (args) => Effect.promise(async () => begin(ctx, args as Parameters<typeof begin>[1])),
+      "threads:failGitOperation": (args) =>
+        Deferred.succeed(pending, args as Parameters<typeof fail>[1]).pipe(Effect.andThen(Effect.never)),
+      "threads:releaseGitOperationLease": (args) => Effect.promise(async () => release(ctx, args as Parameters<typeof release>[1])),
+    });
+    const running = yield* Effect.forkChild(runCommit.pipe(
+      Effect.provide(workflowLayer(convex.layer, Option.none(), sandboxOnBranch("main"))),
+    ));
+    const failure = yield* Deferred.await(pending);
+    yield* Fiber.interrupt(running);
+    expect(failure).toMatchObject({ attempt: 1, failure: { phase: "validate" } });
+
+    yield* Effect.promise(async () => {
+      const start = (operationId: string) =>
+        begin(ctx, { threadId: thread.threadId, projectId: project.projectId, action: "commit", operationId });
+      expect(await start(operation.operationId)).toMatchObject({ acquired: true, operation: { attempt: 2 } });
+      await expect(fail(ctx, failure)).rejects.toMatchObject({ data: { code: "STALE_GIT_ATTEMPT" } });
+      expect(await start("other")).toMatchObject({ acquired: false, reason: "conflict" });
+    });
+  }));
+
   it.effect("records a failing phase, releases the lease, and answers with the latest operation", () => {
     const convex = fakeConvex({
       "threads:beginGitOperation": () => ({ acquired: true, operation }),
@@ -151,6 +205,7 @@ describe("runThreadGitWorkflow", () => {
         "threads:releaseGitOperationLease",
         "threads:getGitOperation",
       ]);
+      assert.deepStrictEqual(convex.calls.slice(1, 4).map(({ args }) => args.attempt), [2, 2, 2]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
   });
 });
