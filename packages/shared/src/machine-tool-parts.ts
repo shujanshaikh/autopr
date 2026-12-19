@@ -1,6 +1,6 @@
 import { createTwoFilesPatch } from "diff";
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from "ai";
-import { Predicate } from "effect";
+import { Equal, Predicate } from "effect";
 
 import { deferredToolContent, isMachineToolOutput, MACHINE_TOOLS, type MachineToolOutput } from "./deferred-tool-content";
 import { createdFileContent, patchHunks } from "./patch";
@@ -9,6 +9,7 @@ import { getToolName, isToolUIPart } from "./ui-message-parts";
 
 type Part = UIMessage["parts"][number];
 type ToolPart = ToolUIPart | DynamicToolUIPart;
+type OutputPart = Extract<ToolPart, { state: "output-available" }>;
 
 const MAX_DIFF_SOURCE_CHARS = 2 * 1024 * 1024;
 
@@ -110,7 +111,7 @@ function shownDetails(slug: string, input: unknown) {
   };
 }
 
-function readResult(part: Extract<ToolPart, { state: "output-available" }>, slug: string): ToolPart {
+function readResult(part: OutputPart, slug: string): ToolPart {
   const { output, state: _state, preliminary, ...call } = part;
   if (preliminary) return { ...call, state: "input-available" } as ToolPart;
   const result = toolResult(slug, output);
@@ -125,15 +126,20 @@ function readResult(part: Extract<ToolPart, { state: "output-available" }>, slug
     : { ...call, state: "output-error", errorText: result.text || "Tool failed." }) as ToolPart;
 }
 
-const readParts = new WeakMap<object, Part>();
+const readParts = new WeakMap<Part, { source: OutputPart; read: ToolPart }>();
 
-export function readMachineToolPart(part: Part): Part {
+export function readMachineToolPart(part: Part, previous?: Part): Part {
   if (!isToolUIPart(part) || part.state !== "output-available") return part;
+  const known = readParts.get(part);
+  if (known && known.source.input === part.input && known.source.output === part.output
+    && known.source.preliminary === part.preliminary) return known.read;
   const slug = getToolName(part);
   if (!MACHINE_TOOLS.has(slug) && slug !== "apply_patch") return part;
-  const known = readParts.get(part);
-  if (known) return known;
-  const read = readResult(part, slug);
-  readParts.set(part, read);
+  const source = { ...part };
+  const prior = previous && readParts.get(previous);
+  const read = prior && !part.preliminary && (slug === "apply_patch" || slug === "edit") && Equal.equals(prior.source, source)
+    ? prior.read
+    : readResult(source, slug);
+  readParts.set(part, { source, read });
   return read;
 }

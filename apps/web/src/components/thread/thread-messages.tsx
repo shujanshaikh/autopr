@@ -402,7 +402,7 @@ export function ThreadMessages({
     ) : null}
   
     {keyedMessages.map(({ message, messageKey }, messageIndex) => {
-      const filteredParts = message.parts.filter(Boolean).map(readMachineToolPart);
+      const filteredParts = message.parts.filter(Boolean).map((part) => readMachineToolPart(part));
       type GroupedItem =
         | { kind: "single"; part: (typeof filteredParts)[number]; stableKey: string }
         | { kind: "explore-group"; tools: { part: ToolPart; stableKey: string }[] };

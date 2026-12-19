@@ -2,7 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { GitChangedFile } from "@autopr/backend/convex/lib/gitStatus";
 import { hasFinalToolState } from "@autopr/shared/assistant-parts";
 import { toolSlugFromPart } from "@autopr/shared/tool-parts";
-import { extractThreadDiffEntries, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
+import { createThreadDiffExtractor, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
 import type { UIMessage } from "ai";
 import { useQuery as useConvexQuery } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -182,10 +182,11 @@ export function useThreadChatDiff({
   onDiffPanelOpenChange: (open: boolean) => void;
   onDiffCountChange: (count: number, estimated: boolean) => void;
 }) {
+  const extractThreadDiffEntries = useMemo(createThreadDiffExtractor, [threadId]);
   const persistedDiffEntries = useMemo(() => extractThreadDiffEntries(messages).map((entry) => ({
     ...entry,
     file: repoRelativePath(entry.file, worktreePath),
-  })), [messages, worktreePath]);
+  })), [extractThreadDiffEntries, messages, worktreePath]);
   const [diffScopeState, setDiffScopeState] = useState<{ threadId: string; scope: ThreadDiffScope }>();
   const diffScope: ThreadDiffScope = diffScopeState?.threadId === threadId ? diffScopeState.scope : { kind: "branch" };
   const setDiffScope = useCallback((scope: ThreadDiffScope) => setDiffScopeState({ threadId, scope }), [threadId]);
