@@ -4,7 +4,9 @@ vi.mock("@tanstack/react-start/server-only", () => ({}));
 
 import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
-import { assert, describe, it } from "@effect/vitest";
+import { fakeDb, handlerOf } from "@autopr/backend/convex/lib/fakeDb.test-helper";
+import { beginGitOperation, failGitOperation, releaseGitOperationLease } from "@autopr/backend/convex/threads";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
@@ -150,6 +152,35 @@ describe("runThreadGitWorkflow", () => {
     yield* Fiber.join(interrupted);
     assert.deepStrictEqual(convex.names(), ["threads:beginGitOperation", "threads:releaseGitOperationLease"]);
     assert.strictEqual(convex.calls[1]?.args.attempt, operation.attempt);
+  }));
+
+  it.effect("keeps the retry locked when an interrupted validation failure arrives late", () => Effect.gen(function* () {
+    const { db } = fakeDb({ threads: [{ ...thread, authorId: "owner" }] });
+    const ctx = { db, auth: { getUserIdentity: async () => ({ subject: "owner" }) } };
+    const begin = handlerOf(beginGitOperation);
+    const fail = handlerOf(failGitOperation);
+    const release = handlerOf(releaseGitOperationLease);
+    const pending = yield* Deferred.make<Parameters<typeof fail>[1]>();
+    const convex = fakeConvex({
+      "threads:beginGitOperation": (args) => Effect.promise(async () => begin(ctx, args as Parameters<typeof begin>[1])),
+      "threads:failGitOperation": (args) =>
+        Deferred.succeed(pending, args as Parameters<typeof fail>[1]).pipe(Effect.andThen(Effect.never)),
+      "threads:releaseGitOperationLease": (args) => Effect.promise(async () => release(ctx, args as Parameters<typeof release>[1])),
+    });
+    const running = yield* Effect.forkChild(runCommit.pipe(
+      Effect.provide(workflowLayer(convex.layer, Option.none(), sandboxOnBranch("main"))),
+    ));
+    const failure = yield* Deferred.await(pending);
+    yield* Fiber.interrupt(running);
+    expect(failure).toMatchObject({ attempt: 1, failure: { phase: "validate" } });
+
+    yield* Effect.promise(async () => {
+      const start = (operationId: string) =>
+        begin(ctx, { threadId: thread.threadId, projectId: project.projectId, action: "commit", operationId });
+      expect(await start(operation.operationId)).toMatchObject({ acquired: true, operation: { attempt: 2 } });
+      await expect(fail(ctx, failure)).rejects.toMatchObject({ data: { code: "STALE_GIT_ATTEMPT" } });
+      expect(await start("other")).toMatchObject({ acquired: false, reason: "conflict" });
+    });
   }));
 
   it.effect("records a failing phase, releases the lease, and answers with the latest operation", () => {

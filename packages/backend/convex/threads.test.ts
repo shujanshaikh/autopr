@@ -130,11 +130,12 @@ describe("Git operation leases", () => {
     const op = { threadId: "thread-1", operationId: "ship" };
     const first = { ...op, attempt: 1 };
     const begin = () => handlerOf(beginGitOperation)(ctx, { ...op, projectId: "project-1", action: "commit" });
+    const stale = { data: { code: "STALE_GIT_ATTEMPT" } };
     await begin();
     await handlerOf(releaseGitOperationLease)(ctx, first);
+    await expect(handlerOf(startGitOperationPhase)(ctx, { ...first, phase: "commit" })).rejects.toMatchObject(stale);
     expect(await begin()).toMatchObject({ acquired: true, operation: { attempt: 2 } });
 
-    const stale = { data: { code: "STALE_GIT_ATTEMPT" } };
     const failure = { code: "SETUP", phase: "validate", message: "Setup failed", retryable: true } as const;
     await expect(handlerOf(startGitOperationPhase)(ctx, { ...first, phase: "commit" })).rejects.toMatchObject(stale);
     await expect(handlerOf(completeGitOperationPhase)(ctx, {
