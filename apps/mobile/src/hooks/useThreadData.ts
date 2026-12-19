@@ -32,17 +32,19 @@ export function useThreadData(projectId: string, threadId: string) {
     () => latest && status !== "LoadingFirstPage" ? [...results].reverse().concat(latest) : undefined,
     [latest, results, status],
   );
-  const [shown, setShown] = useState<{ threadId: string; rows: Messages }>();
-  const previous = shown?.threadId === threadId && status !== "Exhausted" ? shown.rows : undefined;
+  const [shown, setShown] = useState<{ threadId: string; rows: Messages; reachedStart: boolean }>();
+  const known = shown?.threadId === threadId ? shown : undefined;
+  const reachedStart = status === "Exhausted" || Boolean(known?.reachedStart && known.rows.length);
+  const previous = status !== "Exhausted" ? known?.rows : undefined;
   const { rows, missing } = useMemo(() => restoreHistory(previous, live), [previous, live]);
   useEffect(() => {
-    if (!missing && live) setShown({ threadId, rows: live });
+    if (!missing && live) setShown({ threadId, rows: live, reachedStart });
     if (missing && status === "CanLoadMore") loadMore(Math.min(missing, PAGE_SIZE));
-  }, [live, loadMore, missing, status, threadId]);
+  }, [live, loadMore, missing, reachedStart, status, threadId]);
   const data = useThreadMessages(projectId, threadId, rows);
   return {
     ...data,
-    hasEarlier: status !== "Exhausted",
+    hasEarlier: !reachedStart,
     loadEarlier: status === "CanLoadMore" && !missing ? () => loadMore(PAGE_SIZE) : undefined,
   };
 }

@@ -451,7 +451,7 @@ export function ThreadScreen({ navigation, route }: Props) {
             <FileDiff color={theme.ink} size={18} />
             {diffs.length > 0 ? (
               <View style={[styles.headerBadge, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.headerBadgeText, { color: theme.accentInk }]}>{diffs.length}</Text>
+                <Text style={[styles.headerBadgeText, { color: theme.accentInk }]}>{diffs.length}{hasEarlier ? "+" : ""}</Text>
               </View>
             ) : null}
           </Pressable>
@@ -474,6 +474,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     });
   }, [
     diffs.length,
+    hasEarlier,
     navigation,
     project?.repoName,
     projectId,
