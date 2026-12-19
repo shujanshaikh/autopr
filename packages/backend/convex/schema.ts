@@ -235,6 +235,7 @@ export default defineSchema({
     parts: v.array(v.any()),
     partsPieces: v.optional(v.array(v.string())),
     partsOpenPiece: v.optional(v.string()),
+    partsToolCallHashes: v.optional(v.array(v.union(v.array(v.number()), v.null()))),
     partsOwner: v.optional(v.object({ threadId: v.string(), messageId: v.string() })),
     agentPersistenceTokenHash: v.optional(v.string()),
     metadata: v.optional(v.any()),
