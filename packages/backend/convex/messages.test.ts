@@ -8,6 +8,7 @@ import { fakeActionCtx } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { r2 } from "./lib/r2";
 import {
+  createTurn,
   earlierTurnsCost,
   getOwnedR2UrlsInternal,
   hydrateAssistantParts,
@@ -20,6 +21,7 @@ import {
   pageEarlierTurns,
   replayWithinBudget,
 } from "./messages";
+import { markTaskTurnStartedInternal } from "./threads";
 
 const message = (messageId: string, role: "user" | "assistant", createdAt: number, authorId = "owner") => ({
   threadId: "thread-1",
@@ -49,6 +51,27 @@ function context(subject: string) {
 const ids = (rows: unknown) => (rows as Array<{ messageId: string }>).map((row) => row.messageId);
 
 describe("thread message turns", () => {
+  it("keeps dispatch with the grant that reserved the reply on duplicate sends", async () => {
+    const ctx = context("owner");
+    const threadId = "thread-1";
+    const reserve = (assistantMessageId: string, agentPersistenceTokenHash: string) => handlerOf(createTurn)(ctx, {
+      projectId: "project-1", threadId, userMessage: { messageId: "same", parts: [] }, assistantMessageId, agentPersistenceTokenHash,
+    });
+    const duplicate = { code: "AGENT_TURN_EXISTS", assistantMessageId: "a" };
+    expect(await reserve("a", "grant-a")).toBe("a");
+    await expect(reserve("b", "grant-b")).rejects.toHaveProperty("data", duplicate);
+    await expect(reserve("a", "grant-b")).rejects.toHaveProperty("data", duplicate);
+    expect(await reserve("a", "grant-a")).toBe("a");
+    expect(ids(await ctx.db.query("messages").collect())).toEqual(["u1", "a1", "u2", "a2", "same", "a"]);
+
+    const start = (tokenHash: string) => handlerOf(markTaskTurnStartedInternal)(ctx, {
+      threadId, assistantMessageId: "a", tokenHash, runId: "run-a",
+    });
+    await expect(start("grant-b")).rejects.toMatchObject({ data: { code: "AGENT_PERSISTENCE_GRANT_INVALID" } });
+    expect(await start("grant-a")).toBe(true);
+    await expect(reserve("a", "grant-a")).rejects.toHaveProperty("data", duplicate);
+  });
+
   it("splits the running turn from the turns before it", async () => {
     const ctx = context("owner");
     expect(ids(await handlerOf(listEarlierTurns)(ctx, { threadId: "thread-1" }))).toEqual(["u1", "a1"]);
