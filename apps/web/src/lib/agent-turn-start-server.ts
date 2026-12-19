@@ -42,7 +42,7 @@ export type ThreadParams = { projectId: string; threadId: string };
 
 export interface AgentTurnInput extends AgentChatClientInput {
   readonly message: UIMessage;
-  readonly automatic?: { readonly wakeKey: string; readonly feedbackCursor?: string };
+  readonly automatic?: { readonly wakeKey: string; readonly wakeGeneration: number | undefined; readonly feedbackCursor?: string };
 }
 
 const TurnConflictData = Schema.Struct({

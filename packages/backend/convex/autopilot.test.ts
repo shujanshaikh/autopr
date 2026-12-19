@@ -100,6 +100,7 @@ describe("autopilot", () => {
     expect(await settled(owner, { threadId: "thread-1", key: review.key, outcome: "busy" })).toEqual({ idle: true, gitBusy: false });
     expect(thread().autopilot).toMatchObject({ pendingWake: true, turns: 0, handledWakeKeys: [] });
     expect(thread().autopilot).toMatchObject({ feedbackCursor: (cursor as { feedbackCursor: string }).feedbackCursor });
+    expect(await settled(owner, { threadId: "thread-1", key: review.key, outcome: "busy" })).toEqual({ idle: false, gitBusy: false });
   });
 
   it("reports a Git lease holding a wake so the worker can schedule another evaluation", async () => {
@@ -229,7 +230,7 @@ describe("autopilot", () => {
     expect(await checkCI()).toMatchObject({ action: "start", wake: ciWake });
   });
 
-  it.each(["busy", "failed"] as const)("ignores a stale %s result after reclaiming the same wake", async (outcome) => {
+  async function reclaimedCIWake() {
     const { owner, thread } = context();
     const threadId = "thread-1";
     await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
@@ -244,6 +245,18 @@ describe("autopilot", () => {
     };
     const old = await reclaimCI();
     const current = await reclaimCI();
+    return { owner, thread, old, current };
+  }
+
+  it("only lets the current launch reserve a reclaimed wake", async () => {
+    const { owner, old, current } = await reclaimedCIWake();
+    const reserve = (wakeGeneration: number) => turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key, wakeGeneration } });
+    await expect(reserve(old.wakeGeneration)).rejects.toMatchObject({ data: { code: "AUTOPILOT_WAKE_STALE" } });
+    await expect(reserve(current.wakeGeneration)).resolves.toBe(autoTurn.assistantMessageId);
+  });
+
+  it.each(["busy", "failed"] as const)("ignores a stale %s result after reclaiming the same wake", async (outcome) => {
+    const { owner, thread, old, current } = await reclaimedCIWake();
     const before = thread().autopilot;
     expect(await settled(owner, { ...old, outcome })).toEqual({ idle: false, gitBusy: false });
     expect(thread().autopilot).toEqual(before);

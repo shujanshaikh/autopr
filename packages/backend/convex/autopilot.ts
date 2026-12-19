@@ -9,6 +9,7 @@ import {
   decideAutopilotWake,
   initialAutopilotState,
   isCurrentReviewClaim,
+  isCurrentWakeClaim,
   observedAutopilotState,
   parsePullRequestKey,
   pullRequestKey,
@@ -79,7 +80,7 @@ export const settleWake = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
     const state = thread.autopilot;
-    if (!state?.enabled || state.wakeGeneration !== args.wakeGeneration || !state.handledWakeKeys.includes(args.key)) {
+    if (!state || !isCurrentWakeClaim(state, args.key, args.wakeGeneration)) {
       return { idle: false, gitBusy: false };
     }
     const now = yield* Clock.currentTimeMillis;
