@@ -1156,6 +1156,7 @@ export const markSandboxAwakeFromAgent = action({
 const setTaskRunStarted = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   { runId, assistantMessageId }: { runId: string; assistantMessageId: string },
+  source: "server" | "worker",
 ) {
   const now = yield* Clock.currentTimeMillis;
   const queued = queuedRun(thread);
@@ -1166,6 +1167,13 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
   const active = activeRun(thread);
   if (active) return active.runId === runId;
   if (queued?.assistantMessageId !== assistantMessageId) return false;
+  if (queued.expiresAt <= now) {
+    const machine = yield* machineThread(thread);
+    if (isGitLeaseActive(thread, now) || isGitLeaseActive(machine, now)) {
+      if (source === "worker") yield* dbWrite((db) => db.patch(thread._id, { run: undefined }));
+      return false;
+    }
+  }
   yield* dbWrite((db) => db.patch(thread._id, {
     run: { status: "running", runId, assistantMessageId },
     lastRun: thread.lastRun && { runId: thread.lastRun.runId },
@@ -1186,7 +1194,7 @@ export const markRunStarted = mutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
-    return yield* setTaskRunStarted(thread, args);
+    return yield* setTaskRunStarted(thread, args, "server");
   })),
 });
 
@@ -1202,7 +1210,7 @@ export const markTaskTurnStartedInternal = internalMutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread } = yield* requireAgentPersistenceGrant(args);
     yield* requireCurrentThreadSandbox(thread, args.sandboxId);
-    return yield* setTaskRunStarted(thread, args);
+    return yield* setTaskRunStarted(thread, args, "worker");
   })),
 });
 

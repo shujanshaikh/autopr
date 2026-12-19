@@ -6,6 +6,7 @@ import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "./lib/threadWorktree";
 import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
+  beginGitOperation,
   claimFeatureBranchBeforeCheckout,
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
@@ -203,7 +204,9 @@ describe("side threads", () => {
     const { ctx, thread } = await sideContext();
     const sideThreadId = await createSide(ctx, "parent");
     const parent = thread("parent")!;
+    await ctx.db.patch(thread(sideThreadId)!._id, { run: { status: "queued", assistantMessageId: "a1", expiresAt: Date.now() - 1 } });
     await ctx.db.patch(parent._id, { gitLease: { operationId: "git-1", action: "commit", startedAt: Date.now() } });
+    expect(await handlerOf(markRunStarted)(ctx, { threadId: sideThreadId, runId: "run-1", assistantMessageId: "a1" })).toBe(false);
     await expect(handlerOf(createTurn)(ctx, {
       projectId: "project-1", threadId: sideThreadId, userMessage: { messageId: "u1", parts: [] }, assistantMessageId: "a1",
     })).rejects.toMatchObject({ data: { code: "GIT_OPERATION_ACTIVE" } });
@@ -286,6 +289,47 @@ describe("turns that outlive their worker", () => {
     const { ctx, tokenHash, thread } = await context(reserved);
     expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
     expect(thread().run).toEqual({ status: "running", runId: "run-1", assistantMessageId: "assistant-1" });
+    expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
+  });
+
+  async function expiredTurnUnderGitLease() {
+    const { ctx, tokenHash, thread } = await context({ run: { ...reserved.run, expiresAt: Date.now() - 1 } });
+    expect(await handlerOf(beginGitOperation)(ctx, {
+      threadId: args.threadId, projectId: "project-1", operationId: "ship", action: "commit_push_create_pr", requireIdle: true,
+    })).toMatchObject({ acquired: true });
+
+    const run = { ...args, runId: "run-1" };
+    return {
+      thread,
+      serverStart: () => handlerOf(markRunStarted)(ctx, run),
+      workerStart: () => handlerOf(markTaskTurnStartedInternal)(ctx, { ...run, tokenHash, sandboxId: "thread-machine-1" }),
+      release: () => ctx.db.patch(thread()._id, { gitLease: undefined }),
+    };
+  }
+
+  it("refuses a late server start but lets the worker start after Git releases the workspace", async () => {
+    const { thread, serverStart, workerStart, release } = await expiredTurnUnderGitLease();
+    expect(await serverStart()).toBe(false);
+    expect(thread().run).toMatchObject({ status: "queued" });
+    expect(thread().gitLease).toMatchObject({ operationId: "ship" });
+    await release();
+    expect(await workerStart()).toBe(true);
+  });
+
+  it("refuses a late worker while Git holds the workspace and prevents the server from reviving it", async () => {
+    const { thread, serverStart, workerStart, release } = await expiredTurnUnderGitLease();
+    expect(await workerStart()).toBe(false);
+    expect(thread().gitLease).toMatchObject({ operationId: "ship" });
+    await release();
+    expect(await serverStart()).toBe(false);
+    expect(thread().run).toBeUndefined();
+  });
+
+  it("lets a delayed worker start if the Git lease has already expired", async () => {
+    const { ctx, tokenHash } = await context({
+      run: { ...reserved.run, expiresAt: 1 },
+      gitLease: { operationId: "old", action: "commit", startedAt: 2 },
+    });
     expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
   });
 
