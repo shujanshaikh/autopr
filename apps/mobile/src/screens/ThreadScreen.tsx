@@ -2,6 +2,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import type { RunStreamError } from "@autopr/shared/run-stream";
+import { createThreadDiffExtractor } from "@autopr/shared/thread-diff";
 import { activeRun } from "@autopr/shared/thread-run";
 import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -313,7 +314,8 @@ export function ThreadScreen({ navigation, route }: Props) {
   const firstTitleMessage = useMemo(() => firstUserMessageForTitle(messages), [messages]);
   const [titleGeneration, setTitleGeneration] = useState({ threadId, attempt: 0 });
   const titleGenerationAttempt = titleAttemptFor(titleGeneration, threadId);
-  const diffs = useMemo(() => extractDiffEntries(displayMessages), [displayMessages]);
+  const extract = useMemo(createThreadDiffExtractor, [threadId]);
+  const diffs = useMemo(() => extractDiffEntries(displayMessages, extract), [displayMessages, extract]);
   const { agentWorking, running, canStop, awaitingAssistant } = agentActivity({
     thread,
     sending,

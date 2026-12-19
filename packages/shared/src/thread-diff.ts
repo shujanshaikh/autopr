@@ -53,13 +53,27 @@ function diffStatus(diff: ToolDiffPayload): ThreadDiffEntry["status"] {
   return "modified";
 }
 
-export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id" | "parts">[]): ThreadDiffEntry[] {
+type DiffMessage = Pick<UIMessage, "id" | "parts">;
+
+const countsByDiff = new WeakMap<ToolDiffPayload, ReturnType<typeof countPatchLines>>();
+
+export function createThreadDiffExtractor() {
+  let last: DiffMessage | undefined;
+  return (messages: readonly DiffMessage[]) => {
+    const previous = last;
+    last = messages.at(-1);
+    return extractThreadDiffEntries(messages, previous);
+  };
+}
+
+export function extractThreadDiffEntries(messages: readonly DiffMessage[], previous?: DiffMessage): ThreadDiffEntry[] {
   const entries: ThreadDiffEntry[] = [];
 
   for (const message of messages) {
+    const previousParts = message.id === previous?.id ? previous.parts : undefined;
     for (let index = 0; index < message.parts.length; index += 1) {
       const rawPart = message.parts[index];
-      const part = rawPart ? readMachineToolPart(rawPart) : undefined;
+      const part = rawPart ? readMachineToolPart(rawPart, previousParts?.[index]) : undefined;
       if (!part || !isToolUIPart(part)) continue;
       const output = "output" in part ? part.output : undefined;
       if (!isContentDetailsOutput(output) || !isToolDiffPayload(output.details.diff)) continue;
@@ -69,15 +83,18 @@ export function extractThreadDiffEntries(messages: readonly Pick<UIMessage, "id"
       const file = typeof output.details.path === "string"
         ? output.details.path
         : diff.fileName ?? "Changed file";
-      const { additions, deletions } = countPatchLines(patch);
+      let counts = countsByDiff.get(diff);
+      if (!counts) {
+        counts = countPatchLines(patch);
+        countsByDiff.set(diff, counts);
+      }
 
       entries.push({
         id: `${message.id}:${index}`,
         messageId: message.id,
         file,
         patch,
-        additions,
-        deletions,
+        ...counts,
         status: diffStatus(diff),
         oldContent: diff.oldContent,
         newContent: diff.newContent,

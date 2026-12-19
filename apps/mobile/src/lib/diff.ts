@@ -174,8 +174,9 @@ export function hunkRange(content: string) {
 
 export function extractDiffEntries(
   messages: readonly Pick<ThreadDisplayMessage, "messageId" | "parts">[],
+  extract = extractThreadDiffEntries,
 ): ThreadDiffEntry[] {
-  return extractThreadDiffEntries(messages.map((message) => ({
+  return extract(messages.map((message) => ({
     id: message.messageId,
     parts: message.parts,
   })));

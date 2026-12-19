@@ -1,7 +1,11 @@
 import type { UIMessage } from "ai";
-import { describe, expect, it } from "vite-plus/test";
+import { createTwoFilesPatch, parsePatch } from "diff";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { extractThreadDiffEntries } from "./thread-diff";
+import { readMachineToolPart } from "./machine-tool-parts";
+import { createThreadDiffExtractor, extractThreadDiffEntries } from "./thread-diff";
+
+vi.mock("diff", { spy: true });
 
 const message = (...parts: object[]) => ({ id: "assistant-1", parts: parts as UIMessage["parts"] });
 
@@ -15,6 +19,41 @@ const tool = (type: string, input: unknown, output: unknown, extra: object = {})
 });
 
 describe("extractThreadDiffEntries", () => {
+  it("builds and counts a finished patch once across cloned snapshots", () => {
+    const extract = createThreadDiffExtractor();
+    const snapshot = (diff = "@@\n-x\n+y", status = "completed") => message(tool("tool-apply_patch", {
+      operation: { type: "update_file", path: "a.ts", diff },
+    }, { status }, { toolCallId: "call-1" }));
+    const first = snapshot();
+    const next = snapshot();
+    next.parts.push({ type: "text", text: "Done" });
+    vi.clearAllMocks();
+    expect(extract([first])).toMatchObject([{ additions: 1, deletions: 1 }]);
+    expect(extract([next])).toMatchObject([{ additions: 1, deletions: 1 }]);
+    readMachineToolPart(next.parts[0]!);
+    expect(createTwoFilesPatch).toHaveBeenCalledTimes(1);
+    expect(parsePatch).toHaveBeenCalledTimes(1);
+
+    expect(extract([snapshot("@@\n-x\n+z\n+w")])).toMatchObject([{ additions: 2, newContent: "z\nw\n" }]);
+    expect(extract([snapshot("@@\n-x\n+z\n+w", "failed")])).toEqual([]);
+  });
+
+  it("handles an in-place SDK update from preliminary to finished, then a replay and message switch", () => {
+    const extract = createThreadDiffExtractor();
+    const edit = (extra = {}) => tool("dynamic-tool", {
+      path: "a.ts", edits: [{ oldText: "old", newText: "new" }],
+    }, { ok: true, text: "Edited." }, { toolName: "edit", ...extra });
+    const published = { ...edit(), preliminary: true };
+    expect(extract([message(published)])).toEqual([]);
+    published.preliminary = false;
+    expect(extract([message({ ...published })])).toHaveLength(1);
+    expect(extract([message(edit({ state: "input-available", output: undefined }))])).toEqual([]);
+    expect(extract([message()])).toEqual([]);
+    expect(extract([message(edit())])).toHaveLength(1);
+    const other = { ...message(edit()), id: "assistant-2" };
+    expect(extract([other])).toMatchObject([{ id: "assistant-2:0", messageId: "assistant-2" }]);
+  });
+
   it("extracts stored edit tool diffs and counts their changes", () => {
     expect(extractThreadDiffEntries([message(tool("tool-edit", { path: "src/a.ts" }, {
       content: "Edited.",
