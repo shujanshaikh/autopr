@@ -6,7 +6,7 @@ import type { GithubPullRequestTimelineItem } from "#/lib/github-api";
 const actor = { login: "alice" };
 const snapshot: PullRequestSnapshot = {
   detail: { number: 7, author: { login: "owner" }, state: "open", mergeable: true, mergeableState: "clean", headSha: "abcdef1234", baseRef: "main" },
-  checks: { failed: 0, pending: 0, failedNames: [] },
+  checks: { failed: 0, pending: 0, truncated: false, failedNames: [] },
   timeline: [],
   unresolvedReviewThreads: 0,
 };

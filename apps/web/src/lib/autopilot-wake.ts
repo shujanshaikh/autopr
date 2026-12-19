@@ -21,7 +21,7 @@ type FeedbackItem = Extract<GithubPullRequestTimelineItem, { body: string }>;
 
 export interface PullRequestSnapshot {
   readonly detail: Pick<GithubPullRequestDetail, "number" | "author" | "state" | "mergedAt" | "mergeable" | "mergeableState" | "headSha" | "baseRef">;
-  readonly checks: Pick<GithubPullRequestChecksSummary, "failed" | "pending" | "failedNames">;
+  readonly checks: Pick<GithubPullRequestChecksSummary, "failed" | "pending" | "truncated" | "failedNames">;
   readonly timeline: readonly GithubPullRequestTimelineItem[];
   readonly unresolvedReviewThreads: number;
 }
