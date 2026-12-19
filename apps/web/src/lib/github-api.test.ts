@@ -229,6 +229,62 @@ describe("pull request checks", () => {
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain(`/commits/${basePull.head.sha}/statuses`);
   });
 
+  it("reads check 101 and keeps only the newest status per context across pages", async () => {
+    const runs = Array.from({ length: 100 }, (_, id) => ({
+      id, name: `test-${id}`, status: "completed", conclusion: "success", html_url: null,
+    }));
+    const deploy = { id: 3, context: "Deploy", state: "success", description: null, target_url: null };
+    vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
+      const { pathname, searchParams } = new URL(url);
+      const next = { Link: `<${url}&page=2>; rel="next"` };
+      if (pathname.endsWith("/check-runs")) {
+        return searchParams.has("page")
+          ? response({ check_runs: [{ ...runs[0], id: 100, name: "build", conclusion: "failure" }] })
+          : response({ check_runs: runs }, 200, next);
+      }
+      return searchParams.has("page")
+        ? response([{ ...deploy, id: 2, context: "deploy", state: "failure" }, { ...deploy, id: 1, context: "preview", state: "pending" }])
+        : response([deploy], 200, next);
+    }));
+
+    const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+    expect(result.truncated).toBe(false);
+    expect(result.checks.slice(100).map(({ name, status }) => [name, status])).toEqual([
+      ["build", "failure"], ["Deploy", "success"], ["preview", "pending"],
+    ]);
+  });
+
+  describe.each(["check-runs", "statuses"])("%s pagination", (endpoint) => {
+    function mockPages(ids: number[]) {
+      vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
+        const current = new URL(url);
+        const runs = current.pathname.endsWith("/check-runs");
+        if (!current.pathname.endsWith(`/${endpoint}`)) return response(runs ? { check_runs: [] } : []);
+        const page = Number(current.searchParams.get("page") ?? 1);
+        const id = ids[page - 1];
+        current.searchParams.set("page", String(page + 1));
+        const headers = page < ids.length ? { Link: `<${current}>; rel="next"` } : undefined;
+        return response(runs
+          ? { check_runs: [{ id, name: `test-${id}`, status: "completed", conclusion: "success", html_url: null }] }
+          : [{ id, context: `test-${id}`, state: "success", description: null, target_url: null }], 200, headers);
+      }));
+    }
+
+    it.each([5, 6])("keeps page five and reports whether more remain with %i pages", async (count) => {
+      mockPages([1, 2, 3, 4, 5, 6].slice(0, count));
+      const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+      expect(result.checks.map((check) => check.name)).toEqual(["test-1", "test-2", "test-3", "test-4", "test-5"]);
+      expect(result.truncated).toBe(count > 5);
+    });
+
+    it("counts overlapping results once and treats the shifted list as incomplete", async () => {
+      mockPages([1, 1, 2]);
+      const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+      expect(result.checks.map((check) => check.name)).toEqual(["test-1", "test-2"]);
+      expect(result.truncated).toBe(true);
+    });
+  });
+
   it("sends the browser only the check fields it shows", () => {
     const view = pullRequestChecksView({
       headSha: basePull.head.sha,
