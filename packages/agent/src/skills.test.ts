@@ -8,7 +8,7 @@ import { Effect } from "effect";
 import { discoverSkills } from "./skills";
 import { hostProvider, hostSession } from "./test/host";
 
-it.live("batches bounded skill headers without a head process per file and preserves root precedence", () => Effect.gen(function* () {
+const discoverWithout = (command: "head" | "perl") => Effect.gen(function* () {
   const dir = mkdtempSync(join(tmpdir(), "autopr-skills-"));
   const drive = ".autopr/drive/t1";
   const write = (root: string, folder: string, name: string, description: string) => {
@@ -21,17 +21,17 @@ it.live("batches bounded skill headers without a head process per file and prese
     const first = write(".agents", "a 'quoted' folder", "shared", "First");
     write(".agents", "b", "shared", "Second");
     write(".claude", "shared", "shared", "Third");
-    const other = write(".claude", "other", "other", "Other");
+    const other = write(".claude", "café", "other", "Other");
     write(".claude", "oversize", "oversize", "x".repeat(16 * 1024));
     const pilot = write(`${drive}/pilot`, "example", "ignored", "Pilot");
     write(`${drive}/project`, "example", "ignored", "Project");
     write(`${drive}/personal`, "example", "ignored", "Personal");
 
-    writeFileSync(join(dir, "head"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(dir, command), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const host = hostProvider();
     const session = yield* Effect.promise(() => hostSession(dir, {
       ...host,
-      exec: (id, input) => host.exec(id, { ...input, env: { ...input.env, PATH: `${dir}:${process.env.PATH}` } }),
+      exec: (id, input) => host.exec(id, { ...input, env: { ...input.env, PATH: `${dir}:${process.env.PATH}`, PERL_UNICODE: "O" } }),
     }));
     expect(yield* discoverSkills(session, drive, true)).toEqual([
       { name: "example", description: "Pilot", path: pilot, source: "drive" },
@@ -41,4 +41,8 @@ it.live("batches bounded skill headers without a head process per file and prese
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}));
+});
+
+it.live("batches bounded skill headers without a head process per file and preserves root precedence", () => discoverWithout("head"));
+
+it.live("falls back to the shell reader when Perl cannot run", () => discoverWithout("perl"));
