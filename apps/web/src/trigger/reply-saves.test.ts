@@ -23,12 +23,16 @@ function server(answers: Array<AssistantSaveResult | "fail">) {
 describe("replySaves", () => {
   it.effect("sends only the parts after the pieces the server already stored", () => Effect.gen(function* () {
     const save = replySaves();
-    const convex = server([{ status: "saved", pieces: ["p1"], flushed: 2 }]);
+    const convex = server([
+      { status: "saved", pieces: ["p1"], flushed: 2 },
+      { status: "saved", pieces: ["p1", "p2"], flushed: 1 },
+    ]);
 
     yield* save([text("a"), text("b"), text("c")], convex.send);
     yield* save([text("a"), text("b"), text("c"), text("d")], convex.send);
+    yield* save([text("a"), text("b"), text("c"), text("d")], convex.send);
 
-    expect(convex.texts()).toEqual([[[], ["a", "b", "c"]], [["p1"], ["c", "d"]]]);
+    expect(convex.texts()).toEqual([[[], ["a", "b", "c"]], [["p1"], ["c", "d"]], [["p1", "p2"], ["d"]]]);
   }));
 
   it.effect("sends the whole reply again after a save fails, since it may have been stored", () => Effect.gen(function* () {
@@ -61,5 +65,35 @@ describe("replySaves", () => {
     yield* save([text("A"), text("b")], convex.send);
 
     expect(convex.texts()).toEqual([[[], ["a", "b"]], [[], ["A", "b"]]]);
+  }));
+
+  it.effect("resends a tool result that changed in place during a save", () => Effect.gen(function* () {
+    const save = replySaves();
+    const convex = server([{ status: "saved", pieces: ["p1"], flushed: 1 }]);
+    const output = { text: "first" };
+    const parts: Parts = [{ type: "tool-read", toolCallId: "read", state: "output-available", input: {}, output }];
+
+    yield* save(parts, (slice) => Effect.gen(function* () {
+      yield* Effect.yieldNow;
+      output.text = "updated";
+      return yield* convex.send(slice);
+    }));
+    yield* save(parts, convex.send);
+
+    expect(convex.sent).toMatchObject([
+      { pieces: [], parts: [{ output: { text: "first" } }] },
+      { pieces: [], parts: [{ output: { text: "updated" } }] },
+    ]);
+  }));
+
+  it.effect("reuses a piece when a restored tool result omits an undefined field", () => Effect.gen(function* () {
+    const save = replySaves();
+    const convex = server([{ status: "saved", pieces: ["p1"], flushed: 1 }]);
+    const tool = { type: "tool-read", toolCallId: "read", state: "output-available", input: {} } as const;
+
+    yield* save([{ ...tool, output: { text: "a", detail: undefined } }], convex.send);
+    yield* save([{ ...tool, output: { text: "a" } }, text("b")], convex.send);
+
+    expect(convex.sent[1]).toEqual({ pieces: ["p1"], parts: [text("b")] });
   }));
 });
