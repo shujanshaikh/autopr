@@ -229,6 +229,42 @@ describe("pull request checks", () => {
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain(`/commits/${basePull.head.sha}/statuses`);
   });
 
+  it("reads check 101 and keeps only the newest status per context across pages", async () => {
+    const runs = Array.from({ length: 100 }, (_, id) => ({
+      id, name: `test-${id}`, status: "completed", conclusion: "success", html_url: null,
+    }));
+    const deploy = { id: 3, context: "deploy", state: "success", description: null, target_url: null };
+    vi.stubGlobal("fetch", vi.fn(async (url: URL | string) => {
+      const { pathname, searchParams } = new URL(url);
+      const next = { Link: `<${url}&page=2>; rel="next"` };
+      if (pathname.endsWith("/check-runs")) {
+        return searchParams.has("page")
+          ? response({ check_runs: [{ ...runs[0], id: 100, name: "build", conclusion: "failure" }] })
+          : response({ check_runs: runs }, 200, next);
+      }
+      return searchParams.has("page")
+        ? response([{ ...deploy, id: 2, state: "failure" }, { ...deploy, id: 1, context: "preview", state: "pending" }])
+        : response([deploy], 200, next);
+    }));
+
+    const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+    expect(result.truncated).toBe(false);
+    expect(result.checks.slice(100).map(({ name, status }) => [name, status])).toEqual([
+      ["build", "failure"], ["deploy", "success"], ["preview", "pending"],
+    ]);
+  });
+
+  it("marks checks as partial when a next link remains at the page limit", async () => {
+    const fetchMock = vi.fn(async (url: URL | string) => new URL(url).pathname.endsWith("/statuses")
+      ? response([], 200, { Link: `<${url}>; rel="next"` })
+      : response({ check_runs: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchGithubPullRequestChecks("token", "acme", "widget", basePull.head.sha);
+    expect(result.truncated).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
   it("sends the browser only the check fields it shows", () => {
     const view = pullRequestChecksView({
       headSha: basePull.head.sha,

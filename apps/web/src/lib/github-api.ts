@@ -942,6 +942,16 @@ export class GithubApi extends Context.Service<GithubApi, {
       } satisfies GithubPullRequestDetail;
     });
 
+    const checkPages = Effect.fnUntraced(function* <S extends Schema.Decoder<unknown>>(token: Token, url: string, schema: S) {
+      let page = yield* json(token, HttpClientRequest.get(url), schema);
+      const pages = [page.data];
+      while (page.next?.startsWith(`${GITHUB_API}/`) && pages.length < MAX_PULL_REQUEST_DATA_PAGES) {
+        page = yield* json(token, HttpClientRequest.get(page.next), schema);
+        pages.push(page.data);
+      }
+      return { pages, truncated: Boolean(page.next) };
+    });
+
     const pullRequestChecks = Effect.fn("GithubApi.pullRequestChecks")(function* (
       token: Token,
       owner: string,
@@ -950,10 +960,10 @@ export class GithubApi extends Context.Service<GithubApi, {
     ) {
       const baseUrl = `${repoPath(owner, repo)}/commits/${encodeURIComponent(headSha)}`;
       const [runs, statuses] = yield* Effect.all([
-        json(token, HttpClientRequest.get(`${baseUrl}/check-runs?per_page=100&filter=latest`), CheckRunsBody),
-        json(token, HttpClientRequest.get(`${baseUrl}/statuses?per_page=100`), StatusesBody),
+        checkPages(token, `${baseUrl}/check-runs?per_page=100&filter=latest`, CheckRunsBody),
+        checkPages(token, `${baseUrl}/statuses?per_page=100`, StatusesBody),
       ], { concurrency: "unbounded" });
-      const checks: GithubPullRequestCheck[] = runs.data.check_runs.map((run) => {
+      const checks: GithubPullRequestCheck[] = runs.pages.flatMap((page) => page.check_runs).map((run) => {
         const output = normalizeCheckOutput(run.output);
         const url = httpUrl(run.html_url);
         const isGithubActions = run.app?.slug === "github-actions" || Boolean(url?.includes("/actions/runs/"));
@@ -972,7 +982,7 @@ export class GithubApi extends Context.Service<GithubApi, {
         };
       });
       const contexts = new Set<string>();
-      for (const status of statuses.data) {
+      for (const status of statuses.pages.flat()) {
         if (contexts.has(status.context)) continue;
         contexts.add(status.context);
         checks.push({
@@ -983,7 +993,7 @@ export class GithubApi extends Context.Service<GithubApi, {
           url: httpUrl(status.target_url),
         });
       }
-      return { checks, truncated: Boolean(runs.next || statuses.next), headSha } satisfies GithubPullRequestChecks;
+      return { checks, truncated: runs.truncated || statuses.truncated, headSha } satisfies GithubPullRequestChecks;
     });
 
     const checkRunAnnotations = Effect.fn("GithubApi.checkRunAnnotations")(function* (

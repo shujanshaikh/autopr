@@ -17,7 +17,7 @@ import {
 const clean: PullRequestSnapshot = {
   state: "open",
   mergeable: true,
-  checks: { failed: 0, pending: 0 },
+  checks: { failed: 0, pending: 0, truncated: false },
   unresolvedReviewThreads: 0,
   changesRequested: false,
   reviewAgent: "clean",
@@ -28,12 +28,18 @@ const state = initialAutopilotState({ enabled: true, repository: "Acme/App", pul
 describe("pullRequestReadiness", () => {
   it("is done only when CI is green, review is clean and there are no conflicts", () => {
     expect(pullRequestReadiness(clean)).toEqual({ status: "done" });
-    expect(pullRequestReadiness({ ...clean, state: "merged", checks: { failed: 2, pending: 0 } })).toEqual({ status: "done" });
+    expect(pullRequestReadiness({ ...clean, state: "merged", checks: { ...clean.checks, failed: 2 } })).toEqual({ status: "done" });
     expect(pullRequestReadiness({ ...clean, state: "closed" })).toEqual({ status: "closed" });
   });
 
+  it("waits for incomplete checks without masking a known failure", () => {
+    const checks = { ...clean.checks, truncated: true };
+    expect(pullRequestReadiness({ ...clean, checks })).toEqual({ status: "waiting", reason: "checks" });
+    expect(pullRequestReadiness({ ...clean, checks: { ...checks, failed: 1 } })).toEqual({ status: "needs_fix", reason: "ci" });
+  });
+
   it("names the first thing to fix: conflicts, then CI, then review", () => {
-    const broken = { ...clean, mergeable: false, checks: { failed: 1, pending: 0 }, changesRequested: true };
+    const broken = { ...clean, mergeable: false, checks: { ...clean.checks, failed: 1 }, changesRequested: true };
     expect(pullRequestReadiness(broken)).toEqual({ status: "needs_fix", reason: "conflict" });
     expect(pullRequestReadiness({ ...broken, mergeable: true })).toEqual({ status: "needs_fix", reason: "ci" });
     expect(pullRequestReadiness({ ...clean, changesRequested: true })).toEqual({ status: "needs_fix", reason: "review" });

@@ -92,7 +92,7 @@ export function isCurrentReviewClaim(state: AutopilotState | undefined, claim: {
 export interface PullRequestSnapshot {
   state: "open" | "closed" | "merged";
   mergeable: boolean | null;
-  checks: { failed: number; pending: number };
+  checks: { failed: number; pending: number; truncated: boolean };
   unresolvedReviewThreads: number;
   changesRequested: boolean;
   reviewAgent: ReviewAgentVerdict;
@@ -135,7 +135,7 @@ export function pullRequestReadiness(snapshot: PullRequestSnapshot): PullRequest
   if (snapshot.changesRequested || snapshot.unresolvedReviewThreads > 0 || snapshot.reviewAgent === "blocking") {
     return { status: "needs_fix", reason: "review" };
   }
-  if (snapshot.checks.pending > 0) return { status: "waiting", reason: "checks" };
+  if (snapshot.checks.pending > 0 || snapshot.checks.truncated) return { status: "waiting", reason: "checks" };
   if (snapshot.reviewAgent === "pending") return { status: "waiting", reason: "review" };
   if (snapshot.mergeable === null) return { status: "waiting", reason: "mergeability" };
   return { status: "done" };
