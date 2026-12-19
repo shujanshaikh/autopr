@@ -227,7 +227,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
   const { threadId } = thread;
   const convex = yield* ConvexServer;
 
-  const begin = yield* convex.mutation(api.threads.beginGitOperation, {
+  const acquire = convex.mutation(api.threads.beginGitOperation, {
     threadId,
     projectId,
     operationId: input.operationId,
@@ -236,43 +236,20 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     pullRequestDraft: input.pullRequestDraft,
     requireIdle: input.requireIdle,
   }).pipe(orApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not start the Git operation." }));
-  if (!begin.acquired && begin.reason === "busy") {
-    return flatErrorResponse(new ApiError({
-      status: 409,
-      code: "AGENT_RUN_ACTIVE",
-      message: "The thread or one of its side threads is working. Wait for it to finish before shipping its work.",
-    }));
-  }
-  if (!begin.acquired) {
-    return begin.reason !== "conflict" && begin.operation
-      ? Response.json(operationResponse(begin.operation), { status: begin.reason === "running" ? 202 : 200 })
-      : gitConflictResponse(new ThreadGitMutationConflictError({ activeAction: begin.activeAction }));
-  }
-  const operation = begin.operation;
-  if (!operation) {
-    return flatErrorResponse(
-      new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
-    );
-  }
-  const { operationId, attempt } = operation;
 
-  const failBeforeExecution = (phase: GitWorkflowPhase) => (error: unknown) => Effect.gen(function* () {
-    const phaseError = toPhaseError(error, phase);
-    const now = yield* Clock.currentTimeMillis;
-    yield* convex.mutation(api.threads.failGitOperation, {
-      threadId,
-      operationId,
-      ...failedGitWorkflowPhase(phaseError, phase, now, now),
-    }).pipe(Effect.catch((failError) => Effect.logError("Could not record the Git operation failure", failError)));
-    return yield* new GitWorkflowNotStarted({ failure: phaseError });
-  });
+  const workflow = Effect.fnUntraced(function* (operation: Doc<"gitOperations">) {
+    const { operationId } = operation;
+    const owner = { threadId, operationId, attempt: operation.attempt };
 
-  const workflow = Effect.gen(function* () {
-    yield* Effect.addFinalizer((exit) => Exit.isSuccess(exit)
-      ? Effect.void
-      : convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId, attempt }).pipe(
-          Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
-        ));
+    const failBeforeExecution = (phase: GitWorkflowPhase) => (error: unknown) => Effect.gen(function* () {
+      const phaseError = toPhaseError(error, phase);
+      const now = yield* Clock.currentTimeMillis;
+      yield* convex.mutation(api.threads.failGitOperation, {
+        ...owner,
+        ...failedGitWorkflowPhase(phaseError, phase, now, now),
+      }).pipe(Effect.catch((failError) => Effect.logError("Could not record the Git operation failure", failError)));
+      return yield* new GitWorkflowNotStarted({ failure: phaseError });
+    });
 
     const access = yield* resolveGitAccess(project, thread, input.action).pipe(Effect.catch(failBeforeExecution("validate")));
     const { workspace, repo } = yield* Effect.gen(function* () {
@@ -455,21 +432,53 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
       handlers,
       toPhaseError,
       journal: {
-        phaseStarted: (phase) => convex.mutation(api.threads.startGitOperationPhase, { threadId, operationId, phase }),
+        phaseStarted: (phase) => convex.mutation(api.threads.startGitOperationPhase, { ...owner, phase }),
         phaseCompleted: (result, checkpoint) =>
-          convex.mutation(api.threads.completeGitOperationPhase, { threadId, operationId, result, ...checkpoint }),
-        phaseFailed: (result, failure) => convex.mutation(api.threads.failGitOperation, { threadId, operationId, result, failure }),
+          convex.mutation(api.threads.completeGitOperationPhase, { ...owner, result, ...checkpoint }),
+        phaseFailed: (result, failure) => convex.mutation(api.threads.failGitOperation, { ...owner, result, failure }),
       },
     });
-    yield* convex.mutation(api.threads.completeGitOperation, { threadId, operationId });
+    yield* convex.mutation(api.threads.completeGitOperation, owner);
     const completed = yield* convex.query(api.threads.getGitOperation, { threadId, operationId });
     if (!completed) return yield* new GitWorkflowError({ message: "The completed Git operation could not be loaded." });
     return Response.json(operationResponse(completed));
   });
 
-  return yield* Effect.scoped(workflow).pipe(
-    Effect.catchTag("GitWorkflowNotStarted", (error) => Effect.succeed(failedOperationResponse(operationId, error.failure))),
-    Effect.catch((error) => Effect.gen(function* () {
+  const run = Effect.gen(function* () {
+    const begin = yield* Effect.acquireRelease(acquire, (result, exit) => {
+      if (!result.acquired || !result.operation || Exit.isSuccess(exit)) return Effect.void;
+      const { operationId, attempt } = result.operation;
+      return convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId, attempt }).pipe(
+        Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
+      );
+    });
+    if (!begin.acquired && begin.reason === "busy") {
+      return flatErrorResponse(new ApiError({
+        status: 409,
+        code: "AGENT_RUN_ACTIVE",
+        message: "The thread or one of its side threads is working. Wait for it to finish before shipping its work.",
+      }));
+    }
+    if (!begin.acquired) {
+      return begin.reason !== "conflict" && begin.operation
+        ? Response.json(operationResponse(begin.operation), { status: begin.reason === "running" ? 202 : 200 })
+        : gitConflictResponse(new ThreadGitMutationConflictError({ activeAction: begin.activeAction }));
+    }
+    const operation = begin.operation;
+    if (!operation) {
+      return flatErrorResponse(
+        new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
+      );
+    }
+    return yield* workflow(operation).pipe(Effect.mapError((error) => ({ error, operation })));
+  });
+
+  return yield* Effect.scoped(run).pipe(
+    Effect.catch((failure) => Effect.gen(function* () {
+      if (failure instanceof ApiError) return yield* failure;
+      const { error, operation } = failure;
+      const { operationId } = operation;
+      if (error instanceof GitWorkflowNotStarted) return failedOperationResponse(operationId, error.failure);
       const latest = yield* convex.query(api.threads.getGitOperation, { threadId, operationId }).pipe(
         Effect.orElseSucceed(() => null),
       );
