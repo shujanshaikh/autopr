@@ -51,6 +51,7 @@ export const autopilotStateValidator = v.object({
   headSha: v.optional(v.string()),
   needsUser: v.optional(v.boolean()),
   pendingWake: v.optional(v.boolean()),
+  wakeGeneration: v.optional(v.number()),
   handledWakeKeys: v.array(v.string()),
   feedbackCursor: v.string(),
   turns: v.number(),
