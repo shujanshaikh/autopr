@@ -8,7 +8,7 @@ import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
 import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
-import { claimThreadMachineDeletionInternal, createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
+import { beginGitOperation, claimThreadMachineDeletionInternal, createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
 
 const drafted = handlerOf(draft);
 const placed = handlerOf(place);
@@ -113,6 +113,24 @@ describe("subagents", () => {
     const fresh = await draftChild(ctx, "parent", "Fix the limiter");
     await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
     expect(await handlerOf(createSideThread)(ctx, { parentThreadId: fresh.threadId })).toEqual(expect.any(String));
+  });
+
+  it("keeps idle Git operations off the machine while a shared subagent is queued or running", async () => {
+    const { ctx } = context();
+    const shared = await draftChild(ctx, "parent");
+    const fresh = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: shared.threadId, placement: "shared" });
+    await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
+    await message(ctx, fresh.threadId, "independent");
+    await message(ctx, shared.threadId, "busy");
+    const ship = () => handlerOf(beginGitOperation)(ctx, {
+      threadId: "parent", projectId: "p1", operationId: "ship", action: "commit_push", requireIdle: true,
+    });
+    expect(await ship()).toMatchObject({ acquired: false, reason: "busy" });
+    await started(ctx, { threadId: shared.threadId, runId: "run-busy", assistantMessageId: "assistant-busy" });
+    expect(await ship()).toMatchObject({ acquired: false, reason: "busy" });
+    await finished(ctx, { threadId: shared.threadId, runId: "run-busy" });
+    expect(await ship()).toMatchObject({ acquired: true });
   });
 
   it("keeps a machine while a shared subagent is working on it", async () => {
