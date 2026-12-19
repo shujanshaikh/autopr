@@ -142,24 +142,39 @@ describe("autopilot", () => {
     await expect(turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } })).rejects.toThrow();
   });
 
-  it.each(["no conflict", "pending conflict", "cancellation reconciled"] as const)(
+  async function startAutomaticRun() {
+    const { owner, thread } = context();
+    const { threadId, assistantMessageId } = autoTurn;
+    const runId = "run-auto";
+    await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+    await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+    await started(owner, { threadId, runId, assistantMessageId });
+    return { owner, thread, threadId, runId, assistantMessageId };
+  }
+
+  it("publishes when the session reconciles a normal finish before the automatic worker reports success", async () => {
+    const { owner, thread, threadId, runId } = await startAutomaticRun();
+    await finishedByUser(owner, { threadId, runId });
+    expect(thread().run).toBeUndefined();
+
+    const result = await finished(owner, { ...autoGrant, runId, outcome: "succeeded" });
+    expect(result).toMatchObject({ autopilot: { automatic: true } });
+    expect(thread().gitLease).toMatchObject({ operationId: "autopilot-run-auto", action: "commit_push" });
+  });
+
+  it.each(["no conflict", "conflict before Stop", "conflict after Stop", "cancellation reconciled"] as const)(
     "does not publish when an automatic worker succeeds after Stop (%s)",
     async (scenario) => {
-      const { owner, thread } = context();
-      const { threadId, assistantMessageId } = autoTurn;
-      const runId = "run-auto";
-      await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
-      await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-      await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
-      await started(owner, { threadId, runId, assistantMessageId });
+      const { owner, thread, threadId, runId, assistantMessageId } = await startAutomaticRun();
+      const conflict = () => observed(owner, {
+        threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+        readiness: { status: "needs_fix", reason: "conflict" },
+        candidates: [{ kind: "conflict", key: "conflict:a1" }],
+      });
+      if (scenario === "conflict before Stop") expect(await conflict()).toEqual({ action: "queue" });
       expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId, assistantMessageId })).toBe(runId);
-      if (scenario === "pending conflict") {
-        expect(await observed(owner, {
-          threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
-          readiness: { status: "needs_fix", reason: "conflict" },
-          candidates: [{ kind: "conflict", key: "conflict:a1" }],
-        })).toEqual({ action: "queue" });
-      }
+      if (scenario === "conflict after Stop") expect(await conflict()).toEqual({ action: "queue" });
       if (scenario === "cancellation reconciled") {
         await finishedByUser(owner, { threadId, runId, cancelledAssistantMessageId: assistantMessageId });
         expect(thread().run).toBeUndefined();
