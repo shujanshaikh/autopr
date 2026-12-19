@@ -4,8 +4,10 @@ import { Effect } from "effect";
 
 import type { SandboxSession } from "./sandbox/handle";
 import { sdkCall } from "./sandbox/sdk-attach";
+import { shellQuote } from "./sandbox/shell";
 
 const MAX_SKILL_HEADER_BYTES = 16 * 1024;
+const MIN_BATCH_SIZE = 2;
 
 type SkillRoot = { readonly dir: string; readonly source: Skill["source"] };
 
@@ -23,9 +25,24 @@ function skillRoots(driveRoot: string | undefined, pilot = false): SkillRoot[] {
   ];
 }
 
+const READ_HEADERS = `BEGIN { binmode(STDIN); binmode(STDOUT); }
+chomp;
+my $header = "";
+if (open(my $file, "<:raw", $_)) {
+  read($file, $header, ${MAX_SKILL_HEADER_BYTES});
+  close($file);
+}
+print $_, "\\t", encode_base64($header // "", ""), "\\n";`;
+
 const discoverScript = (roots: ReadonlyArray<SkillRoot>) => [
-  `for f in ${roots.map(({ dir }) => `${dir}/*/${SKILL_FILE}`).join(" ")}; do`,
-  `  [ -f "$f" ] || continue`,
+  `files=()`,
+  `for f in ${roots.map(({ dir }) => `${shellQuote(dir)}/*/${SKILL_FILE}`).join(" ")}; do`,
+  `  [ -f "$f" ] && files+=("$f")`,
+  `done`,
+  `if (( \${#files[@]} >= ${MIN_BATCH_SIZE} )) && command -v perl >/dev/null; then`,
+  `  printf '%s\\0' "\${files[@]}" | perl -MMIME::Base64 -0 -ne ${shellQuote(READ_HEADERS)} && exit 0`,
+  `fi`,
+  `for f in "\${files[@]}"; do`,
   `  printf '%s\\t%s\\n' "$f" "$(head -c ${MAX_SKILL_HEADER_BYTES} -- "$f" | base64 | tr -d '\\n')"`,
   `done`,
 ].join("\n");
