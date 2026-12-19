@@ -571,6 +571,12 @@ export const claimIdleThreadMachineDeletionInternal = internalMutation({
 
 const deletionClaimArgs = { threadId: v.string(), sandboxId: v.optional(v.string()), attemptId: v.string() };
 
+const isThreadMachineBusy = Effect.fnUntraced(function* (thread: Doc<"threads">, now: number) {
+  return isThreadBusy(thread, now)
+    || (yield* listOwnedSideThreads(thread)).some((side) => isThreadBusy(side, now))
+    || (yield* subagentDescendants(thread)).some((child) => machineOwnerId(child) === thread.threadId && isThreadBusy(child, now));
+});
+
 export const claimThreadMachineDeletionInternal = internalMutation({
   args: { ...deletionClaimArgs, worktreeStatus: v.optional(worktreeStatusValidator) },
   returns: v.boolean(),
@@ -578,10 +584,8 @@ export const claimThreadMachineDeletionInternal = internalMutation({
     const thread = yield* machineThreadRow(args.threadId);
     const now = yield* Clock.currentTimeMillis;
     if (!thread || thread.sandboxId !== args.sandboxId || thread.worktreeStatus !== args.worktreeStatus
-      || isThreadBusy(thread, now)
       || isGitLeaseActive(thread, now)
-      || (yield* listOwnedSideThreads(thread)).some((side) => isThreadBusy(side, now))
-      || (yield* subagentDescendants(thread)).some((subagent) => machineOwnerId(subagent) === thread.threadId && isThreadBusy(subagent, now))
+      || (yield* isThreadMachineBusy(thread, now))
       || (thread.worktreeStatus === "provisioning" && now - (thread.worktreeUpdatedAt ?? 0) < WORKTREE_PROVISION_LEASE_MS)
       || (thread.sandboxDeletionClaim && thread.sandboxDeletionClaim.expiresAt > now)) return false;
     yield* dbWrite((db) => db.patch(thread._id, {
@@ -1153,6 +1157,11 @@ export const markSandboxAwakeFromAgent = action({
   })),
 });
 
+const gitBlockedTurn = {
+  stepName: "gitLease",
+  message: "Git was using the workspace when this turn tried to start. Send your message again when Git finishes.",
+};
+
 const setTaskRunStarted = Effect.fnUntraced(function* (
   thread: Doc<"threads">,
   { runId, assistantMessageId }: { runId: string; assistantMessageId: string },
@@ -1166,6 +1175,12 @@ const setTaskRunStarted = Effect.fnUntraced(function* (
   const active = activeRun(thread);
   if (active) return active.runId === runId;
   if (queued?.assistantMessageId !== assistantMessageId) return false;
+  if (queued.expiresAt <= now) {
+    const machine = yield* machineThread(thread);
+    const claimedSinceExpiry = (owner: Doc<"threads">) =>
+      owner.gitLease && owner.gitLease.startedAt >= queued.expiresAt && isGitLeaseActive(owner, now);
+    if (claimedSinceExpiry(thread) || claimedSinceExpiry(machine)) return null;
+  }
   yield* dbWrite((db) => db.patch(thread._id, {
     run: { status: "running", runId, assistantMessageId },
     lastRun: thread.lastRun && { runId: thread.lastRun.runId },
@@ -1186,7 +1201,7 @@ export const markRunStarted = mutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId);
-    return yield* setTaskRunStarted(thread, args);
+    return (yield* setTaskRunStarted(thread, args)) === true;
   })),
 });
 
@@ -1198,11 +1213,19 @@ export const markTaskTurnStartedInternal = internalMutation({
     runId: v.string(),
     sandboxId: v.optional(v.string()),
   },
-  returns: v.boolean(),
+  returns: v.union(v.boolean(), v.null()),
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread } = yield* requireAgentPersistenceGrant(args);
     yield* requireCurrentThreadSandbox(thread, args.sandboxId);
-    return yield* setTaskRunStarted(thread, args);
+    const started = yield* setTaskRunStarted(thread, args);
+    if (started !== null) return started;
+    const occurredAt = yield* Clock.currentTimeMillis;
+    yield* endRun(thread, {
+      runId: args.runId,
+      assistantMessageId: args.assistantMessageId,
+      issue: { ...gitBlockedTurn, runId: args.runId, occurredAt },
+    }, thread.parentThreadId ? {} : { unreadAt: occurredAt });
+    return null;
   })),
 });
 
@@ -1271,10 +1294,12 @@ export const markTaskTurnStartedFromAgent = action({
   returns: v.boolean(),
   handler: (ctx, args): Promise<boolean> => runDefaultAction(ctx, Effect.gen(function* () {
     const { persistenceToken, ...turn } = args;
-    return yield* runMutation(internal.threads.markTaskTurnStartedInternal, {
+    const started = yield* runMutation(internal.threads.markTaskTurnStartedInternal, {
       ...turn,
       tokenHash: yield* hashAgentPersistenceToken(persistenceToken),
     });
+    if (started === null) return yield* new ClientError({ code: "GIT_OPERATION_ACTIVE", message: gitBlockedTurn.message });
+    return started;
   })),
 });
 
@@ -1301,15 +1326,17 @@ const applyRunIssue = Effect.fnUntraced(function* (
     return null;
   }
 
-  if (thread.lastRun?.issue?.runId === issue.runId && !options.replaceSameRun) {
-    return null;
-  }
+  const previous = thread.lastRun?.issue;
+  const sameRun = previous?.runId === issue.runId;
+  if (sameRun && !options.replaceSameRun) return null;
 
-  yield* endRun(thread, {
-    runId: neverLaunched ? thread.lastRun?.runId ?? issue.runId : issue.runId,
-    issue: boundedRunIssue(issue),
-    assistantMessageId,
-  });
+  if (!sameRun || previous.stepName !== gitBlockedTurn.stepName) {
+    yield* endRun(thread, {
+      runId: neverLaunched ? thread.lastRun?.runId ?? issue.runId : issue.runId,
+      issue: boundedRunIssue(issue),
+      assistantMessageId,
+    });
+  }
   return autopilotFollowUp(thread, { runId: issue.runId, outcome: "failed", canPublish: false });
 });
 
@@ -1563,7 +1590,7 @@ export const beginGitOperation = mutation({
     yield* requireThreadMachineAvailable(thread);
 
     const now = yield* Clock.currentTimeMillis;
-    if (args.requireIdle && [thread, ...yield* listOwnedSideThreads(thread)].some((candidate) => isThreadBusy(candidate, now))) {
+    if (args.requireIdle && (yield* isThreadMachineBusy(thread, now))) {
       return { acquired: false as const, reason: "busy" as const, activeAction: undefined, operation: null };
     }
     const existing = yield* dbRead((db) => db

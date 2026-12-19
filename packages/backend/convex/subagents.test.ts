@@ -8,13 +8,27 @@ import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
 import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
-import { claimThreadMachineDeletionInternal, createSideThread, markRunFinished, markRunFinishedFromAgentInternal, markRunStarted, removeInternal, type RunFinishedFromAgent } from "./threads";
+import {
+  beginGitOperation,
+  claimThreadMachineDeletionInternal,
+  createSideThread,
+  markRunFinished,
+  markRunFinishedFromAgentInternal,
+  markRunStarted,
+  markTaskTurnStartedInternal,
+  recordAgentRunIssueFromAgentInternal,
+  removeInternal,
+  type RunFinishedFromAgent,
+} from "./threads";
 
 const drafted = handlerOf(draft);
 const placed = handlerOf(place);
 const turn = handlerOf(createTurn);
 const started = handlerOf(markRunStarted);
 const finished = handlerOf(markRunFinished);
+const shipParent = (ctx: unknown) => handlerOf(beginGitOperation)(ctx, {
+  threadId: "parent", projectId: "p1", operationId: "ship", action: "commit_push", requireIdle: true,
+});
 
 function context() {
   const { db, rows } = fakeDb({
@@ -113,6 +127,40 @@ describe("subagents", () => {
     const fresh = await draftChild(ctx, "parent", "Fix the limiter");
     await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
     expect(await handlerOf(createSideThread)(ctx, { parentThreadId: fresh.threadId })).toEqual(expect.any(String));
+  });
+
+  it("keeps idle Git operations off the machine while a shared subagent is queued or running", async () => {
+    const { ctx } = context();
+    const shared = await draftChild(ctx, "parent");
+    const fresh = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId: shared.threadId, placement: "shared" });
+    await placed(ctx, { threadId: fresh.threadId, placement: "fresh" });
+    await message(ctx, fresh.threadId, "independent");
+    await message(ctx, shared.threadId, "busy");
+    expect(await shipParent(ctx)).toMatchObject({ acquired: false, reason: "busy" });
+    await started(ctx, { threadId: shared.threadId, runId: "run-busy", assistantMessageId: "assistant-busy" });
+    expect(await shipParent(ctx)).toMatchObject({ acquired: false, reason: "busy" });
+    await finished(ctx, { threadId: shared.threadId, runId: "run-busy" });
+    expect(await shipParent(ctx)).toMatchObject({ acquired: true });
+  });
+
+  it("wakes the parent and revokes the grant when Git blocks a late shared subagent", async () => {
+    const { ctx, thread, rows } = context();
+    const { threadId } = await draftChild(ctx, "parent");
+    await placed(ctx, { threadId, placement: "shared" });
+    const grant = { threadId, assistantMessageId: "a1", tokenHash: "token-hash" };
+    await turn(ctx, {
+      projectId: "p1", threadId, assistantMessageId: grant.assistantMessageId, agentPersistenceTokenHash: grant.tokenHash,
+      userMessage: { messageId: "u1", parts: [] },
+    });
+    await ctx.db.patch(thread(threadId)._id, { run: { status: "queued", assistantMessageId: grant.assistantMessageId, expiresAt: 1 } });
+    expect(await shipParent(ctx)).toMatchObject({ acquired: true });
+    await handlerOf(markTaskTurnStartedInternal)(ctx, { ...grant, runId: "run-1", sandboxId: "machine-parent" });
+    expect(await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, {
+      ...grant, issue: { runId: "run-1", message: "Server error", occurredAt: Date.now() },
+    })).toMatchObject({ wake: ["parent"] });
+    expect(thread(threadId).lastRun?.issue?.message).toContain("Git");
+    expect(rows("messages").find((row) => row.messageId === grant.assistantMessageId)?.agentPersistenceTokenHash).toBeUndefined();
   });
 
   it("keeps a machine while a shared subagent is working on it", async () => {
