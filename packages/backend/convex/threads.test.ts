@@ -6,12 +6,15 @@ import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "./lib/threadWorktree";
 import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
+  beginGitOperation,
   claimFeatureBranchBeforeCheckout,
   claimThreadMachineDeletionInternal,
   completeThreadMachineSetup,
   create,
   createFromGithubPullRequest,
   createSideThread,
+  endGitMutation,
+  failGitOperation,
   handOverRunFromAgentInternal,
   markRunFinished,
   markSandboxAwakeFromAgentInternal,
@@ -22,6 +25,7 @@ import {
   recordAgentRunIssueFromAgentInternal,
   recordPullRequestCiOutcome,
   recoverRun,
+  releaseGitOperationLease,
   stopActiveTurn,
   removeInternal,
   reserveWorktreeInternal,
@@ -74,6 +78,40 @@ describe("persisted sandbox runtime status around agent runs", () => {
     const { ctx, thread } = await context();
     await expect(markAwake(ctx, { threadId: "thread-1", tokenHash: "wrong", assistantMessageId: "assistant-1" })).rejects.toThrow();
     expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+  });
+});
+
+describe("Git operation leases", () => {
+  it("releases an automatic publish reservation before the workflow starts", async () => {
+    const { ctx, thread } = await context({
+      gitLease: { operationId: "autopilot-run", action: "commit_push", startedAt: Date.now() },
+    });
+    await handlerOf(endGitMutation)(ctx, { threadId: "thread-1", mutationId: "autopilot-run" });
+    expect(thread().gitLease).toBeUndefined();
+  });
+
+  it("only lets the current attempt release a retry's lease", async () => {
+    const { ctx } = await context();
+    const operation = { threadId: "thread-1", operationId: "autopilot-run" };
+    const begin = (operationId: string) => handlerOf(beginGitOperation)(ctx, {
+      threadId: operation.threadId, projectId: "project-1", operationId, action: "commit_push",
+    });
+    const release = handlerOf(releaseGitOperationLease);
+    const failure = { code: "SETUP", phase: "validate", message: "Setup failed", retryable: true } as const;
+
+    expect(await begin(operation.operationId)).toMatchObject({ acquired: true, operation: { attempt: 1 } });
+    await handlerOf(failGitOperation)(ctx, {
+      ...operation,
+      failure,
+      result: { phase: failure.phase, status: "failed", startedAt: Date.now(), failure },
+    });
+    expect(await begin(operation.operationId)).toMatchObject({ acquired: true, operation: { attempt: 2 } });
+
+    await release(ctx, { ...operation, attempt: 1 });
+    await handlerOf(endGitMutation)(ctx, { threadId: operation.threadId, mutationId: operation.operationId });
+    expect(await begin("other")).toMatchObject({ acquired: false, reason: "conflict" });
+    await release(ctx, { ...operation, attempt: 2 });
+    expect(await begin("other")).toMatchObject({ acquired: true });
   });
 });
 
