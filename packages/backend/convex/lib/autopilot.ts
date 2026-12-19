@@ -56,6 +56,7 @@ export const autopilotStateValidator = v.object({
   turnsHeadSha: v.optional(v.string()),
   automaticTurns: v.number(),
   automaticAssistantMessageId: v.optional(v.string()),
+  stoppedRunId: v.optional(v.string()),
   review: v.optional(reviewAgentStateValidator),
   updatedAt: v.number(),
 });

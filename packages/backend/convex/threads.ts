@@ -1255,7 +1255,15 @@ export const stopActiveTurn = mutation({
     const thread = yield* requireOwnedThread(args.threadId);
     const run = activeRun(thread);
     if (!run || (run.runId !== args.runId && run.assistantMessageId !== args.assistantMessageId)) return null;
-    if (!run.stopped) yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, stopped: true } }));
+    if (!run.stopped) {
+      const { autopilot } = thread;
+      yield* dbWrite((db) => db.patch(thread._id, {
+        run: { ...run, stopped: true },
+        ...(autopilot?.automaticAssistantMessageId === run.assistantMessageId
+          ? { autopilot: { ...autopilot, stoppedRunId: run.runId } }
+          : {}),
+      }));
+    }
     return run.runId;
   })),
 });
@@ -1388,9 +1396,10 @@ const applyRunFinished = Effect.fnUntraced(function* (
   }
 
   const now = yield* Clock.currentTimeMillis;
-  const followUp = run
+  let followUp = run
     ? autopilotFollowUp(thread, { ...run, outcome: run.outcome ?? "failed", canPublish: !isGitLeaseActive(thread, now) })
     : null;
+  if (followUp?.automatic && (activeRun(thread)?.stopped || thread.autopilot?.stoppedRunId === followUp.runId)) followUp = null;
   yield* endRun(thread, run ?? {}, followUp?.automatic
     ? { gitLease: { operationId: autopilotPublishOperationId(followUp.runId), action: "commit_push", startedAt: now } }
     : {});
