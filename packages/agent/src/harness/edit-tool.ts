@@ -26,28 +26,40 @@ const places = (text, wanted) => {
 };
 const lineAt = (text, at) => text.slice(0, at).split("\n").length;
 const loosen = () => {
-  let copy = "";
+  const lines = [];
   const from = [];
   const to = [];
   let at = 0;
   for (const line of body.split("\n")) {
-    const start = copy.length;
-    for (const [glyph] of line.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
-      const plainGlyph = loose(glyph);
-      for (let unit = 0; unit < plainGlyph.length; unit += 1) {
-        from.push(unit === 0 ? at : -1);
-        to.push(unit === plainGlyph.length - 1 ? at + glyph.length : -1);
+    if (/^\p{ASCII}*$/u.test(line)) {
+      const trimmed = line.trimEnd();
+      lines.push(trimmed);
+      for (let unit = 0; unit < trimmed.length; unit += 1) {
+        from.push(at + unit);
+        to.push(at + unit + 1);
       }
-      copy += plainGlyph;
-      at += glyph.length;
+      at += line.length;
+    } else {
+      const start = from.length;
+      let normalized = "";
+      for (const [glyph] of line.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
+        const plainGlyph = loose(glyph);
+        for (let unit = 0; unit < plainGlyph.length; unit += 1) {
+          from.push(unit === 0 ? at : -1);
+          to.push(unit === plainGlyph.length - 1 ? at + glyph.length : -1);
+        }
+        normalized += plainGlyph;
+        at += glyph.length;
+      }
+      const trimmed = normalized.trimEnd();
+      lines.push(trimmed);
+      from.length = to.length = start + trimmed.length;
     }
-    copy = copy.slice(0, start) + copy.slice(start).trimEnd() + "\n";
-    from.length = to.length = copy.length - 1;
     from.push(at);
     to.push(at + 1);
     at += 1;
   }
-  return { copy: copy.slice(0, -1), from, to };
+  return { copy: lines.join("\n"), from, to };
 };
 let loosened;
 const locate = (edit, name) => {

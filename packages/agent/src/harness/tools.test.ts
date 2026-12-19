@@ -142,6 +142,7 @@ describe("edit", () => {
     const failing = (...edits: object[]) => Effect.map(call("edit", { path: "twice.txt", edits }), ({ ok, text }) => ok ? "applied" : text);
     const fine = { oldText: "other", newText: "changed" };
     expect(yield* failing(fine, { oldText: "same", newText: "x" })).toContain("edits[1].oldText matches on lines 1, 3");
+    expect(yield* failing(fine, { oldText: "same \n", newText: "x" })).toContain("edits[1].oldText matches on lines 1, 3");
     expect(yield* failing(fine, { oldText: "absent", newText: "x" })).toContain("edits[1].oldText was not found");
     expect(yield* failing(fine, { oldText: "other\nsame", newText: "x" })).toContain("overlap");
     expect(yield* failing({ oldText: "other", newText: "other" })).toContain("changes nothing");
@@ -154,6 +155,13 @@ describe("edit", () => {
     write("note.md", "keep “this”  \nsay “hello” — now  \nkeep – that\n");
     expect(yield* call("edit", { path: "note.md", edits: [{ oldText: "say \"hello\" - now\n", newText: "say bye\n" }] })).toMatchObject({ ok: true });
     expect(read("note.md")).toBe("keep “this”  \nsay bye\nkeep – that\n");
+  }));
+
+  it.live("maps a loose match across trimmed lines and combining marks back to the original text", () => Effect.gen(function* () {
+    const { call, write, read } = yield* machine;
+    write("note.txt", "\uFEFFﬁrst  \r\nkeep \t\r\none  \r\ncafe\u0301 too\r\n");
+    expect(yield* call("edit", { path: "note.txt", edits: [{ oldText: "one\ncafé", newText: "1\n2" }] })).toMatchObject({ ok: true });
+    expect(read("note.txt")).toBe("\uFEFFﬁrst  \r\nkeep \t\r\n1\r\n2 too\r\n");
   }));
 
   it.live("leaves the rest of a line alone when it matched text loosely", () => Effect.gen(function* () {
