@@ -4,6 +4,7 @@ import { Clock, Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
 import { findOwnedThread } from "./auth";
+import { isStoppedAutomaticRun } from "./autopilot";
 import { boundedError } from "./errors";
 import { dbWrite } from "./functions";
 import { machineOwnerId, subagentDescendants, type SubagentState } from "./subagent";
@@ -72,6 +73,9 @@ export const endRun = Effect.fnUntraced(function* (
     run: queued?.assistantMessageId === finished.assistantMessageId ? undefined : queued,
     ...(runId ? { lastRun: { runId, issue: finished.issue ?? lastRun?.issue } } : {}),
     ...(ended ? { unreadAt: now } : {}),
+    ...(thread.autopilot?.pendingWake && isStoppedAutomaticRun(thread, runId)
+      ? { autopilot: { ...thread.autopilot, pendingWake: undefined, updatedAt: now } }
+      : {}),
     ...(thread.pilotThreadId && settled && !running?.stopped ? { crewReportAt: now } : {}),
     ...(subagent ? { subagent } : {}),
     gitStatusInvalidatedAt: now,

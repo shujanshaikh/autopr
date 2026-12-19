@@ -11,7 +11,9 @@ import {
   markRunFinishedFromAgentInternal,
   markRunStarted,
   recordAgentRunIssue,
+  recordAgentRunIssueFromAgentInternal,
   type RunFinishedFromAgent,
+  stopActiveTurn,
 } from "./threads";
 
 const created = handlerOf(markPullRequestCreated);
@@ -89,6 +91,31 @@ describe("autopilot", () => {
     expect(thread().gitLease).toBeUndefined();
     expect(await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] }))
       .toEqual({ action: "start", wake: ciWake });
+  });
+
+  it.each([
+    { kind: "automatic", automatic: { wakeKey: ciWake.key }, followUp: null },
+    { kind: "user", automatic: undefined, followUp: { automatic: false } },
+  ])("handles a pending conflict when a stopped $kind run reports an error", async ({ automatic, followUp }) => {
+    const { owner, thread } = context();
+    const { threadId, assistantMessageId } = autoGrant;
+    const runId = "run-1";
+    await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+    if (automatic) {
+      await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    }
+    await turn(owner, { ...autoTurn, automatic });
+    await started(owner, { threadId, runId, assistantMessageId });
+    expect(await observed(owner, {
+      threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+      readiness: { status: "needs_fix", reason: "conflict" }, candidates: [{ kind: "conflict", key: "conflict:a1" }],
+    })).toEqual({ action: "queue" });
+    expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId })).toBe(runId);
+    const result = await handlerOf(recordAgentRunIssueFromAgentInternal)(owner, {
+      ...autoGrant, issue: { runId, message: "Model error", occurredAt: Date.now() },
+    });
+    expect(result).toMatchObject({ autopilot: followUp });
+    if (automatic) expect(await finishedByUser(owner, { threadId, runId })).toBeNull();
   });
 
   it("puts a busy start back to pending without spending a turn or moving the feedback cursor", async () => {
