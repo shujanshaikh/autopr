@@ -306,6 +306,35 @@ describe("provider failures", () => {
     }
   }));
 
+  it.live.each(["text", "reasoning"] as const)("closes interrupted blocks sharing an ID with %s first", (first) => Effect.gen(function* () {
+    const second = first === "text" ? "reasoning" : "text";
+    const model = new MockLanguageModelV4({
+      doStream: {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          { type: `${first}-start`, id: "0" },
+          { type: `${first}-delta`, id: "0", delta: "first" },
+          { type: `${second}-start`, id: "0" },
+          { type: `${second}-delta`, id: "0", delta: "second" },
+          { type: "finish", finishReason: { unified: "interrupted", raw: "interrupted" }, usage },
+        ]),
+      },
+    });
+    const turn = yield* start({ model: { model }, stopAt: 0 });
+    const chunks = yield* Stream.runCollect(turn.stream);
+
+    expect(chunks.slice(-3)).toEqual([
+      { type: `${first}-end`, id: "0" },
+      { type: `${second}-end`, id: "0" },
+      { type: "finish-step" },
+    ]);
+    expect(turn.recorder.parts).toEqual([
+      { type: "step-start" },
+      { type: first, text: "first", state: "done" },
+      { type: second, text: "second", state: "done" },
+    ]);
+  }));
+
   it.live("keeps a reply that was lost halfway and asks the model to continue it", () => Effect.gen(function* () {
     const model = scriptedModel({ text: "The bug is in", then: new Error("terminated") }, { text: " parse.js." });
     const turn = yield* start({ model: { model } });

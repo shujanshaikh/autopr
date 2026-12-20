@@ -1,25 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { TurnRecorder } from "./record";
 import { StepStream } from "./step-stream";
 
 describe("StepStream", () => {
-  it.each([
-    ["text", "reasoning"],
-    ["reasoning", "text"],
-  ] as const)("finishes interrupted %s and %s blocks that share an ID", (first, second) => {
+  it("ends a repeated block before starting its replacement", () => {
     const step = new StepStream();
-    const recorder = new TurnRecorder();
-    for (const type of [first, second]) {
-      for (const chunk of step.write({ type: `${type}-start`, id: "0" })) recorder.apply(chunk);
-      for (const chunk of step.write({ type: `${type}-delta`, id: "0", delta: type })) recorder.apply(chunk);
-    }
-    for (const chunk of step.close(() => "interrupted")) recorder.apply(chunk);
+    const start = { type: "text-start", id: "0" } as const;
+    step.write(start);
+    step.write({ type: "reasoning-start", id: "0" });
 
-    expect(recorder.parts).toEqual([
-      { type: "step-start" },
-      { type: first, text: first, state: "done" },
-      { type: second, text: second, state: "done" },
+    expect(step.write(start)).toEqual([{ type: "text-end", id: "0" }, start]);
+    expect(step.close(() => "interrupted")).toEqual([
+      { type: "reasoning-end", id: "0" },
+      { type: "text-end", id: "0" },
+      { type: "finish-step" },
     ]);
   });
 
@@ -28,12 +22,27 @@ describe("StepStream", () => {
     step.write({ type: "reasoning-start", id: "0" });
     step.write({ type: "text-start", id: "0" });
     step.write({ type: "text-start", id: "1" });
-    step.write({ type: "text-end", id: "0" });
+    const end = { type: "text-end", id: "0" } as const;
+    expect(step.write(end)).toEqual([end]);
+    expect(step.write(end)).toEqual([]);
 
     expect(step.close(() => "interrupted")).toEqual([
       { type: "reasoning-end", id: "0" },
       { type: "text-end", id: "1" },
       { type: "finish-step" },
     ]);
+  });
+
+  it("forwards preliminary output only between tool input and final output", () => {
+    const step = new StepStream();
+    const progress = { type: "tool-output-available", toolCallId: "0", output: "partial", preliminary: true } as const;
+
+    expect(step.write(progress)).toEqual([]);
+    step.write({ type: "tool-input-start", toolCallId: "0", toolName: "bash" });
+    expect(step.write(progress)).toEqual([]);
+    step.write({ type: "tool-input-available", toolCallId: "0", toolName: "bash", input: {} });
+    expect(step.write(progress)).toEqual([progress]);
+    step.write({ type: "tool-output-available", toolCallId: "0", output: "done" });
+    expect(step.write(progress)).toEqual([]);
   });
 });
