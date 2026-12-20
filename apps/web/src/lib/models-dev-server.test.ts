@@ -5,7 +5,7 @@ import { afterEach, describe, expect, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
-import { modelsDevEntry, parseModelsDev } from "./models-dev-server";
+import { modelApi, modelsDevEntry, parseModelsDev } from "./models-dev-server";
 
 const model = (id: string, released: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -32,6 +32,11 @@ describe("parseModelsDev", () => {
       broken: { id: "broken" },
     });
     expect(models.map(({ id }) => id)).toEqual(["acme/agent"]);
+  });
+
+  it("leaves out the models a provider keeps for its own apps", () => {
+    const { models } = parseModelsDev({ id: "gateway", skip: /-free$/ }, listOf(model("agent", "2026-01-01"), model("agent-free", "2026-01-02")));
+    expect(models.map(({ id }) => id)).toEqual(["agent"]);
   });
 
   it("starts with each lab's newest model, well-known labs first", () => {
@@ -78,5 +83,23 @@ describe("modelsDevEntry", () => {
     yield* TestClock.adjust("2 hours");
     expect(yield* modelsDevEntry("anthropic", "claude")).toEqual({ id: "claude" });
     expect(yield* modelsDevEntry("openai", "gpt")).toBeUndefined();
+  }));
+});
+
+describe("modelApi", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.effect("reads which API a model needs, only for providers that mix them", () => Effect.gen(function* () {
+    yield* TestClock.adjust("1 day");
+    vi.stubGlobal("fetch", async () => Response.json({ opencode: { models: {
+      claude: { provider: { npm: "@ai-sdk/anthropic", api: "https://elsewhere.example" } },
+      gpt: { provider: { npm: "@ai-sdk/openai" } },
+      gemini: { provider: { npm: "@ai-sdk/google" } },
+      deepseek: { provider: { npm: "@ai-sdk/azure", shape: "completions" } },
+      glm: {},
+    } } }));
+    const apis = yield* Effect.all(["claude", "gpt", "gemini", "deepseek", "glm", "unlisted"].map((id) => modelApi("opencode", id)));
+    expect(apis).toEqual(["anthropic", "responses", "google", "chat", "chat", "chat"]);
+    expect(yield* modelApi("openrouter", "claude")).toBeUndefined();
   }));
 });

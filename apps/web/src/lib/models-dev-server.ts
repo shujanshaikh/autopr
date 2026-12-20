@@ -63,6 +63,26 @@ const loadModelsDev = Effect.gen(function* () {
 export const modelsDevEntry = (provider: AgentProvider, modelId: string) =>
   Effect.map(loadModelsDev, (listed) => listed[provider]?.models?.[modelId]);
 
+export type ModelApi = "chat" | "responses" | "anthropic" | "google";
+
+const SDK_APIS: Readonly<Record<string, ModelApi>> = { "@ai-sdk/openai": "responses", "@ai-sdk/anthropic": "anthropic", "@ai-sdk/google": "google" };
+
+const decodeProvider = Schema.decodeUnknownOption(Schema.Struct({ provider: Schema.Struct({
+  npm: Schema.optionalKey(Schema.String),
+  shape: Schema.optionalKey(Schema.String),
+}) }));
+
+function listedApi(entry: unknown): ModelApi | undefined {
+  const { npm = "", shape } = Option.getOrUndefined(decodeProvider(entry))?.provider ?? {};
+  if (shape === "responses") return "responses";
+  return shape === "completions" || npm === "@ai-sdk/openai-compatible" ? "chat" : SDK_APIS[npm];
+}
+
+export const modelApi = (provider: AgentProvider, modelId: string): Effect.Effect<ModelApi | undefined, ModelsDevUnavailable> => {
+  const { defaultApi } = MODEL_PROVIDERS[provider];
+  return defaultApi ? Effect.map(modelsDevEntry(provider, modelId), (entry) => listedApi(entry) ?? defaultApi) : Effect.succeed(undefined);
+};
+
 const ListedModel = Schema.Struct({
   id: Schema.String,
   name: Schema.optionalKey(Schema.String),
@@ -114,7 +134,7 @@ function catalogEntry({ id, name, reasoning_options: options = [] }: ListedModel
 }
 
 export function parseModelsDev(source: NonNullable<ModelProvider["modelsDev"]>, listed: Models | undefined): ProviderModels {
-  const usable = Object.values(listed ?? {}).flatMap((value) => Option.toArray(decodeModel(value))).filter(runsThreads);
+  const usable = Object.values(listed ?? {}).flatMap((value) => Option.toArray(decodeModel(value))).filter((model) => runsThreads(model) && !source.skip?.test(model.id));
   const models = newestOfEachLabFirst(usable).map(catalogEntry);
   const offered = (id: string | undefined) => models.some((model) => model.id === id) ? id : undefined;
   return {

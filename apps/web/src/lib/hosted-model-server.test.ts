@@ -7,6 +7,7 @@ import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/
 
 import { providerModel } from "./agent-model-server";
 import { modelFamily } from "./hosted-model-server";
+import type { ModelApi } from "./models-dev-server";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,7 +22,7 @@ const history: ModelMessage[] = [
 
 const tools = { read: tool({ description: "Read a file", inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }) }) };
 
-async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort) {
+async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort, api?: ModelApi) {
   const sent: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({
@@ -31,7 +32,7 @@ async function requestOf(provider: AgentProvider, model: string, reasoningEffort
     });
     return Response.json({ error: { message: "stop here" } }, { status: 400 });
   });
-  const harness = providerModel({ provider, model, reasoningEffort, cacheKey: "thread-1" }, "test-key");
+  const harness = providerModel({ provider, model, reasoningEffort, cacheKey: "thread-1", api }, "test-key");
   await streamText({
     model: harness.model,
     messages: history,
@@ -282,5 +283,35 @@ describe("LLM Gateway", () => {
     expect(headers.get("authorization")).toBe("Bearer test-key");
     expect(body).toMatchObject({ model: "glm-5.3", reasoning_effort: "max" });
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
+
+describe("OpenCode Zen", () => {
+  const session = (headers: Headers) => [headers.get("user-agent")?.split(" ")[0], headers.get("x-opencode-session")];
+
+  it("sends each model to the API that serves it", async () => {
+    const chat = await requestOf("opencode", "glm-5.3", "max", "chat");
+    expect(chat.url).toBe("https://opencode.ai/inference/openai/v1/chat/completions");
+    expect(chat.body).toMatchObject({ reasoning_effort: "max" });
+    expect(session(chat.headers)).toEqual(["autopr", "thread-1"]);
+
+    const claude = await requestOf("opencode", "claude-opus-5-5", "high", "anthropic");
+    expect(claude.url).toBe("https://opencode.ai/inference/anthropic/v1/messages");
+    expect(claude.headers.get("x-api-key")).toBe("test-key");
+    expect(claude.body).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+    expect(session(claude.headers)).toEqual(["autopr", "thread-1"]);
+
+    const gemini = await requestOf("opencode", "gemini-4-argon", "high", "google");
+    expect(gemini.url).toBe("https://opencode.ai/inference/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse");
+    expect(gemini.headers.get("x-goog-api-key")).toBe("test-key");
+
+    const gpt = await requestOf("opencode", "gpt-6.2-sol", "max", "responses");
+    expect(gpt.url).toBe("https://opencode.ai/inference/openai/v1/responses");
+    expect(gpt.body).toMatchObject({ store: false, prompt_cache_key: "thread-1", reasoning: { effort: "max" } });
+  });
+
+  it("keeps the effort and the room to answer for models the SDKs do not know", async () => {
+    expect((await requestOf("opencode", "grok-4.7", "xhigh", "responses")).body).toMatchObject({ reasoning: { effort: "xhigh" } });
+    expect((await requestOf("opencode", "qwen3.8-flash", undefined, "anthropic")).body).toMatchObject({ max_tokens: 32_000 });
   });
 });
