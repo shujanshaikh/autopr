@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { createAlibaba } from "@ai-sdk/alibaba";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
+import { createMeta } from "@ai-sdk/meta";
 import { createMistral } from "@ai-sdk/mistral";
 import { createMoonshotAI } from "@ai-sdk/moonshotai";
 import { createXai } from "@ai-sdk/xai";
@@ -78,6 +79,12 @@ const moonshotModel: HostedModel = (selection, apiKey) => ({
   ...(selection.cacheKey ? { providerOptions: { moonshotai: { promptCacheKey: selection.cacheKey } } } : {}),
 });
 
+const metaModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createMeta({ apiKey })(selection.model), selection),
+  replayReasoning: false,
+  providerOptions: { meta: { store: false, ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}) } },
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -87,4 +94,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   moonshotai: moonshotModel,
   zai: (selection, apiKey) => hosted(createZai({ apiKey })(selection.model), selection),
   alibaba: (selection, apiKey) => hosted(createAlibaba({ apiKey })(selection.model), selection),
+  meta: metaModel,
 };
