@@ -84,7 +84,7 @@ export const endRun = Effect.fnUntraced(function* (
       stop: afterStop ? { diagnostic: finished.issue } : stop,
     } } : {}),
     ...(ended ? { unreadAt: now } : {}),
-    ...(thread.autopilot?.pendingWake && isStoppedAutomaticRun(thread, runId)
+    ...(thread.autopilot?.pendingWake && isStoppedAutomaticRun(thread, runId ?? running?.runId)
       ? { autopilot: { ...thread.autopilot, pendingWake: undefined, updatedAt: now } }
       : {}),
     ...(thread.pilotThreadId && settled && !running?.stopped ? { crewReportAt: now } : {}),

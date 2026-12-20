@@ -178,6 +178,23 @@ describe("autopilot", () => {
     return { owner, thread, run: { threadId, assistantMessageId, runId: "run-auto" } };
   }
 
+  it("discards a stopped automatic run's wake when the session omits the run ID", async () => {
+    const { owner, thread, run } = await queueAutomaticTurn();
+    const { threadId } = run;
+    await started(owner, run);
+    expect(await handlerOf(stopActiveTurn)(owner, run)).toBe(run.runId);
+    expect(await observed(owner, {
+      threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+      readiness: { status: "needs_fix", reason: "conflict" }, candidates: [{ kind: "conflict", key: "conflict:a1" }],
+    })).toEqual({ action: "queue" });
+    await finishedByUser(owner, { threadId });
+
+    const next = userTurn("user-1");
+    await turn(owner, next);
+    await started(owner, { threadId, runId: "run-user", assistantMessageId: next.assistantMessageId });
+    expect(await finishedByUser(owner, { threadId, runId: "run-user" })).toBeNull();
+  });
+
   it("still publishes if the session finishes before the worker reports success", async () => {
     const { owner, thread, run } = await queueAutomaticTurn();
     await started(owner, run);
