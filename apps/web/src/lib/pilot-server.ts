@@ -3,7 +3,6 @@ import "@tanstack/react-start/server-only";
 import { CrewError, type CrewPort } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
-import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { pilotMessageMetadata } from "@autopr/shared/pilot";
 import { ConvexError } from "convex/values";
 import { Cause, Clock, Effect, Predicate, Schedule } from "effect";
@@ -11,11 +10,9 @@ import type { HttpServerRequest } from "effect/http";
 import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
-import { chatGPTModels } from "#/lib/chatgpt-server";
-import { activeChatGPT, readHarnessKeys } from "#/lib/harness-keys-server";
-import { modelCatalog } from "#/lib/harness-catalog-server";
 import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
+import { resolveModelChoice } from "#/lib/connected-models-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, formatThreads, reportedTurn, threadDiffText } from "#/lib/pilot-report";
 import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
@@ -43,19 +40,6 @@ export function failureMessage(error: unknown, fallback: string): string {
   }
   return fallback;
 }
-
-export const resolveModelChoice = Effect.fnUntraced(function* (userId: string, model: string | undefined) {
-  const modelId = model?.trim();
-  if (!modelId) return undefined;
-  const chatgpt = activeChatGPT(yield* readHarnessKeys(userId));
-  const catalog = yield* modelCatalog;
-  const agentProvider = AGENT_PROVIDERS.find((provider) => catalog[provider].models.some((candidate) => candidate.id === modelId));
-  if (chatgpt && agentProvider !== "anthropic") {
-    const plan = yield* chatGPTModels(userId, chatgpt.id);
-    return plan.models.some((candidate) => candidate.id === modelId) ? { agentProvider: "openai" as const, agentModel: modelId } : null;
-  }
-  return agentProvider ? { agentProvider, agentModel: modelId } : null;
-});
 
 const sendToThread = (pilot: PilotIdentity, threadId: string, text: string) =>
   startThreadAgentTurn({ projectId: pilot.projectId, threadId }, {
@@ -105,9 +89,6 @@ export function makeCrewPort(owner: PilotOwner, pilot: PilotIdentity, saveDrive:
 
     start: ({ title, prompt, model }) => run("Could not start the crew thread.", Effect.gen(function* () {
       const crewModel = yield* resolveModelChoice(owner.authorId, model);
-      if (crewModel === null) {
-        return yield* new ApiError({ status: 400, code: "UNKNOWN_MODEL", message: `"${model}" is not a model this workspace can run.` });
-      }
       const threadId = yield* ConvexServer.use((convex) =>
         convex.mutation(api.pilots.startCrewThread, { pilotThreadId: pilot.threadId, title, ...crewModel }));
       const unsaved = (yield* saveDrive) ? "" : UNSAVED_DRIVE;

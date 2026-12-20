@@ -64,7 +64,7 @@ export function findSubagent(subagents: ReadonlyArray<ThreadSubagent> | undefine
 }
 
 export function subagentRefOf(slug: string, input: unknown, output: unknown) {
-  if (!isSubagentTool(slug) || slug === "subagent_list") return undefined;
+  if (!isSubagentTool(slug) || slug === "subagent_list" || slug === "subagent_models") return undefined;
   const ref = typeof input === "object" && input !== null && "subagent" in input ? input.subagent : undefined;
   if (typeof ref === "string" && ref.trim()) return ref;
   const drafted = typeof output === "string" ? /Subagent (\d+(?:\.\d+)*)/.exec(output) : null;

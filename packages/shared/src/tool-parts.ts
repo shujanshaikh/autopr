@@ -51,6 +51,7 @@ const TOOL_LABELS: Record<string, string> = {
   subagent_message: "Message subagent",
   subagent_read: "Read subagent",
   subagent_list: "Subagents",
+  subagent_models: "Subagent models",
   subagent_stop: "Stop subagent",
   subagent_diff: "Subagent diff",
   subagent_open_pr: "Open subagent pull request",
@@ -134,6 +135,7 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
         Predicate.isString(input.message) ? input.message.replace(/\s+/g, " ").trim().slice(0, 120) : "",
       ].filter(Boolean).join(": ");
     case "subagent_list":
+    case "subagent_models":
       return "";
     case "crew_start":
       return Predicate.isString(input.title) ? input.title : "";

@@ -29,6 +29,7 @@ describe("turnAgentTools", () => {
       "subagent_message",
       "subagent_read",
       "subagent_list",
+      "subagent_models",
       "subagent_stop",
       "subagent_diff",
       "subagent_open_pr",
