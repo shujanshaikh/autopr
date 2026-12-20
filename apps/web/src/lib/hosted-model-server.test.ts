@@ -209,3 +209,18 @@ describe("MiniMax", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Fireworks AI", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("fireworks-ai", "accounts/fireworks/models/kimi-k3p1-pro", "max");
+    expect(url).toBe("https://api.fireworks.ai/inference/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "accounts/fireworks/models/kimi-k3p1-pro", reasoning_effort: "max" });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+
+  it("sends US-only routers to the US address", async () => {
+    expect((await requestOf("fireworks-ai", "accounts/fireworks/routers/deepseek-v4p1-flash-1214-us-spot")).url)
+      .toBe("https://us.api.fireworks.ai/inference/v1/chat/completions");
+  });
+});

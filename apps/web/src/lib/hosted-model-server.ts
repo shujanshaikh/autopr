@@ -114,6 +114,10 @@ const compatible = (baseURL: string): HostedModel => (selection, apiKey) => host
   errorStructure: { errorSchema: ErrorBody, errorToMessage: ({ error }: z.infer<typeof ErrorBody>) => error.message },
 }), selection);
 
+const fireworks = compatible("https://api.fireworks.ai/inference/v1");
+const fireworksUS = compatible("https://us.api.fireworks.ai/inference/v1");
+const fireworksModel: HostedModel = (selection, apiKey) => (/-us(?:-|$)/.test(selection.model) ? fireworksUS : fireworks)(selection, apiKey);
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -128,4 +132,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   cerebras: cerebrasModel,
   togetherai: compatible("https://api.together.ai/v1"),
   minimax: compatible("https://api.minimax.io/v1"),
+  "fireworks-ai": fireworksModel,
 };
