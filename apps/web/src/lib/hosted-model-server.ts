@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
 import { createMistral } from "@ai-sdk/mistral";
 import { createXai } from "@ai-sdk/xai";
@@ -74,4 +75,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   vercel: vercelModel,
   xai: xaiModel,
   mistral: mistralModel,
+  deepseek: (selection, apiKey) => hosted(createDeepSeek({ apiKey })(selection.model), selection),
 };

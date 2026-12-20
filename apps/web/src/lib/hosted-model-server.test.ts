@@ -108,3 +108,13 @@ describe("Mistral", () => {
     expect((await requestOf("mistral", "ministral-14b-latest")).harness.replayReasoning).toBe(false);
   });
 });
+
+describe("DeepSeek", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("deepseek", "deepseek-v4-pro", "max");
+    expect(url).toBe("https://api.deepseek.com/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "deepseek-v4-pro", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
