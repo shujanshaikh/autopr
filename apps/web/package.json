@@ -16,6 +16,7 @@
     "trigger:deploy": "trigger deploy --config trigger.config.ts"
   },
   "dependencies": {
+    "@ai-sdk/alibaba": "^2.0.108",
     "@ai-sdk/anthropic": "^4.0.115",
     "@ai-sdk/deepseek": "^3.0.102",
     "@ai-sdk/gateway": "^4.0.176",

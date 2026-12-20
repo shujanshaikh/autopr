@@ -70,6 +70,13 @@ const PROVIDERS = {
     keyPage: "https://z.ai/manage-apikey/apikey-list",
     modelsDev: { id: "zai", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash" },
   },
+  alibaba: {
+    label: "Alibaba Cloud",
+    kind: "lab",
+    keyPage: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key",
+    keyPrefixes: ["sk-"],
+    modelsDev: { id: "alibaba", defaultModel: "qwen4-max", utilityModel: "qwen3.8-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

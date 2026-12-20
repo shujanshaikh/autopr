@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 
+import { createAlibaba } from "@ai-sdk/alibaba";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
 import { createMistral } from "@ai-sdk/mistral";
@@ -85,4 +86,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   deepseek: (selection, apiKey) => hosted(createDeepSeek({ apiKey })(selection.model), selection),
   moonshotai: moonshotModel,
   zai: (selection, apiKey) => hosted(createZai({ apiKey })(selection.model), selection),
+  alibaba: (selection, apiKey) => hosted(createAlibaba({ apiKey })(selection.model), selection),
 };
