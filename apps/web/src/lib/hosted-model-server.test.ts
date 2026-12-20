@@ -325,3 +325,13 @@ describe("OpenCode Go", () => {
     expect((await requestOf("opencode-go", "qwen4-max", "high", "anthropic")).url).toBe("https://opencode.ai/inference/go/anthropic/v1/messages");
   });
 });
+
+describe("Kimi Code", () => {
+  it("says the request comes from Autopr and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("kimi-code", "k3.1-pro", "max");
+    expect(url).toBe("https://api.kimi.ai/coding/v1/chat/completions");
+    expect(headers.get("user-agent")).toContain("autopr");
+    expect(body).toMatchObject({ model: "k3.1-pro", reasoning_effort: "max" });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first" });
+  });
+});

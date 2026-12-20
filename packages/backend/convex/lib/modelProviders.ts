@@ -165,6 +165,12 @@ const PROVIDERS = {
     modelsDev: { id: "opencode-go", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash", skip: /-free$|-contributor/ },
     defaultApi: "chat",
   },
+  "kimi-code": {
+    label: "Kimi Code",
+    kind: "lab",
+    keyPage: "https://www.kimi.ai/code/console",
+    modelsDev: { id: "kimi-code-plan-global", defaultModel: "k3.1-pro", utilityModel: "kimi-for-coding" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

@@ -198,4 +198,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   llmgateway: compatible("https://api.llmgateway.io/v1"),
   opencode: openCode("https://opencode.ai/inference"),
   "opencode-go": openCode("https://opencode.ai/inference/go"),
+  "kimi-code": compatible("https://api.kimi.ai/coding/v1", { "User-Agent": "autopr" }),
 };
