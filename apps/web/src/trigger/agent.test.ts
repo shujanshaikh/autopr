@@ -488,6 +488,19 @@ describe("streamAgentTurn", () => {
     expect(services.chunks()).toEqual(["start"]);
   }));
 
+  it.live("reports a rejected start and closes the stream before opening the workspace", () => Effect.gen(function* () {
+    const turn = payload();
+    const rejected = new AgentConvexError({ message: "Git is using the workspace" });
+    const services = runServices((name) =>
+      name === "threads:markTaskTurnStartedFromAgent" ? Effect.fail(rejected) : settled()(name, {}));
+    const result = yield* Effect.flip(settleAgentRun(turn.options, run, streamAgentTurn(turn, run.runId))).pipe(
+      Effect.provide(Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({}), fakeWorkOSLayer)),
+    );
+    expect(result).toBe(rejected);
+    expect(services.convexNames()).toEqual(["threads:markTaskTurnStartedFromAgent", "threads:recordAgentRunIssueFromAgent"]);
+    expect(services.chunks).toEqual(["start", "finish"]);
+  }));
+
   it.live("fails the turn instead of answering without the conversation when the thread moved on", () => Effect.gen(function* () {
     const session = yield* Effect.promise(() => machine());
     const model = scriptedModel({ text: "never asked" });
