@@ -40,6 +40,12 @@ const PROVIDERS = {
     keyPage: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
     modelsDev: { id: "vercel", defaultModel: "anthropic/claude-opus-5.5", utilityModel: "anthropic/claude-haiku-5.5" },
   },
+  xai: {
+    label: "xAI",
+    kind: "lab",
+    keyPage: "https://console.x.ai/team/default/api-keys",
+    modelsDev: { id: "xai", defaultModel: "grok-4.7" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

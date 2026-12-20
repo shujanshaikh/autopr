@@ -212,6 +212,9 @@ importers:
       '@ai-sdk/react':
         specifier: ^4.0.188
         version: 4.0.188(react@19.2.5)(zod@4.6.7)
+      '@ai-sdk/xai':
+        specifier: ^5.0.67
+        version: 5.0.67(zod@4.6.7)
       '@autopr/agent':
         specifier: workspace:*
         version: link:../../packages/agent
@@ -596,6 +599,12 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       react: ^18 || ~19.0.1 || ~19.1.2 || ^19.2.1
+
+  '@ai-sdk/xai@5.0.67':
+    resolution: {integrity: sha512-sM/nlPWAieB/HECqEPhEY+VTQS0ATXys7Uy4oA6DQi9HLFMtyLQApQLaeKqQZReRWXZiK18geyL+5ERLY9oo5A==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   '@antfu/install-pkg@1.1.0':
     resolution: {integrity: sha512-MGQsmw10ZyI+EJo45CdSER4zEb+p31LpDAFp2Z3gkSd1yqVZGi0Ebx++YTEMonJy4oChEMLsxZ64j8FH6sSqtQ==}
@@ -8738,6 +8747,12 @@ snapshots:
       throttleit: 2.1.0
     transitivePeerDependencies:
       - zod
+
+  '@ai-sdk/xai@5.0.67(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
 
   '@antfu/install-pkg@1.1.0':
     dependencies:

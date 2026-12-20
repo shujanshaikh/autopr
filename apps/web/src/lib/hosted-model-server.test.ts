@@ -87,3 +87,12 @@ describe("Vercel AI Gateway", () => {
     expect(JSON.stringify(body.prompt)).toContain("Read it first");
   });
 });
+
+describe("xAI", () => {
+  it("asks xAI not to store the conversation and keeps a thread on one cache key", async () => {
+    const { url, headers, body } = await requestOf("xai", "grok-4.7", "xhigh");
+    expect(url).toBe("https://api.x.ai/v1/responses");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "grok-4.7", store: false, prompt_cache_key: "thread-1", reasoning: { effort: "xhigh" } });
+  });
+});
