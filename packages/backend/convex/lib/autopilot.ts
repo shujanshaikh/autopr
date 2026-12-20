@@ -236,6 +236,7 @@ export function autopilotFollowUp(thread: Doc<"threads">, run: {
   const state = thread.autopilot;
   if (!state?.enabled) return null;
   const { runId } = run;
+  if (run.outcome === "succeeded" && state.stoppedRunId === runId) return null;
   const automaticRun = run.assistantMessageId !== undefined && state.automaticAssistantMessageId === run.assistantMessageId;
   if (run.outcome === "cancelled" && (automaticRun || !state.pendingWake)) return null;
   const automatic = run.outcome === "succeeded" && run.canPublish && automaticRun;

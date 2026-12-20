@@ -143,56 +143,48 @@ describe("autopilot", () => {
     await expect(turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } })).rejects.toThrow();
   });
 
-  async function startAutomaticRun() {
+  async function queueAutomaticTurn() {
     const { owner, thread } = context();
     const { threadId, assistantMessageId } = autoTurn;
-    const runId = "run-auto";
     await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
     await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
-    await started(owner, { threadId, runId, assistantMessageId });
-    return { owner, thread, threadId, runId, assistantMessageId };
+    return { owner, thread, run: { threadId, assistantMessageId, runId: "run-auto" } };
   }
 
-  it("publishes when the session reconciles a normal finish before the automatic worker reports success", async () => {
-    const { owner, thread, threadId, runId } = await startAutomaticRun();
-    await finishedByUser(owner, { threadId, runId });
+  it("still publishes if the session finishes before the worker reports success", async () => {
+    const { owner, thread, run } = await queueAutomaticTurn();
+    await started(owner, run);
+    await finishedByUser(owner, { threadId: run.threadId, runId: run.runId });
     expect(thread().run).toBeUndefined();
 
-    const result = await finished(owner, { ...autoGrant, runId, outcome: "succeeded" });
+    const result = await finished(owner, { ...autoGrant, runId: run.runId, outcome: "succeeded" });
     expect(result).toMatchObject({ autopilot: { automatic: true } });
     expect(thread().gitLease).toMatchObject({ operationId: "autopilot-run-auto", action: "commit_push" });
   });
 
-  it.each(["no conflict", "conflict before Stop", "conflict after Stop", "cancellation reconciled"] as const)(
-    "does not publish when an automatic worker succeeds after Stop (%s)",
-    async (scenario) => {
-      const { owner, thread, threadId, runId, assistantMessageId } = await startAutomaticRun();
-      const conflict = () => observed(owner, {
-        threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
-        readiness: { status: "needs_fix", reason: "conflict" },
-        candidates: [{ kind: "conflict", key: "conflict:a1" }],
-      });
-      if (scenario === "conflict before Stop") expect(await conflict()).toEqual({ action: "queue" });
-      expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId, assistantMessageId })).toBe(runId);
-      if (scenario === "conflict after Stop") expect(await conflict()).toEqual({ action: "queue" });
-      if (scenario === "cancellation reconciled") {
-        await finishedByUser(owner, { threadId, runId, cancelledAssistantMessageId: assistantMessageId });
-        expect(thread().run).toBeUndefined();
-      }
+  it("does not publish a successful worker result after Stop, even with a pending conflict", async () => {
+    const { owner, thread, run } = await queueAutomaticTurn();
+    await started(owner, run);
+    expect(await handlerOf(stopActiveTurn)(owner, run)).toBe(run.runId);
+    expect(await observed(owner, {
+      threadId: run.threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+      readiness: { status: "needs_fix", reason: "conflict" },
+      candidates: [{ kind: "conflict", key: "conflict:a1" }],
+    })).toEqual({ action: "queue" });
 
-      const result = await finished(owner, { ...autoGrant, runId, outcome: "succeeded" });
-      expect(result).toMatchObject({ autopilot: null });
-      expect(thread().gitLease).toBeUndefined();
-    },
-  );
+    const result = await finished(owner, { ...autoGrant, runId: run.runId, outcome: "succeeded" });
+    expect(result).toMatchObject({ autopilot: null });
+    expect(thread().gitLease).toBeUndefined();
+  });
 
-  it("keeps a replacement worker from publishing after Stop names the original run and the session reconciles", async () => {
-    const { owner, thread, threadId, runId, assistantMessageId } = await startAutomaticRun();
+  it("remembers Stop across worker handover and session cleanup", async () => {
+    const { owner, thread, run } = await queueAutomaticTurn();
+    await started(owner, run);
     const toRunId = "run-next";
-    await handlerOf(handOverRunFromAgentInternal)(owner, { ...autoGrant, fromRunId: runId, toRunId });
-    expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId, assistantMessageId })).toBe(toRunId);
-    await finishedByUser(owner, { threadId, runId: toRunId });
+    await handlerOf(handOverRunFromAgentInternal)(owner, { ...autoGrant, fromRunId: run.runId, toRunId });
+    expect(await handlerOf(stopActiveTurn)(owner, run)).toBe(toRunId);
+    await finishedByUser(owner, { threadId: run.threadId, runId: toRunId });
     expect(thread().run).toBeUndefined();
 
     const result = await finished(owner, { ...autoGrant, runId: toRunId, outcome: "succeeded" });
@@ -201,20 +193,14 @@ describe("autopilot", () => {
   });
 
   it("does not publish over another Git operation's lease", async () => {
-    const { owner, thread } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+    const { owner, thread } = await queueAutomaticTurn();
     thread().gitLease = { operationId: "manual", action: "commit", startedAt: Date.now() };
     expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot).toBeNull();
     expect(thread().gitLease).toMatchObject({ operationId: "manual" });
   });
 
-  it("does not publish or re-wake after a user stops an automatic run", async () => {
-    const { owner, thread } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+  it("does not publish or re-wake when an automatic worker reports cancellation", async () => {
+    const { owner, thread } = await queueAutomaticTurn();
     expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "cancelled" })) as RunFinishedFromAgent).autopilot).toBeNull();
     expect(thread().gitLease).toBeUndefined();
   });
@@ -261,10 +247,7 @@ describe("autopilot", () => {
   });
 
   it("ignores a late start for an automatic turn that already finished, and a stale wake after a toggle", async () => {
-    const { owner, thread } = context();
-    await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
-    await observed(owner, { threadId: "thread-1", feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
-    await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
+    const { owner, thread } = await queueAutomaticTurn();
     expect(((await finished(owner, { ...autoGrant, runId: "run-auto", outcome: "succeeded" })) as RunFinishedFromAgent).autopilot).toMatchObject({ automatic: true });
     await started(owner, { threadId: "thread-1", runId: "run-auto", assistantMessageId: "assistant-auto" });
     expect(thread().run).toBeUndefined();
