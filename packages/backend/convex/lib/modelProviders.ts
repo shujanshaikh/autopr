@@ -58,6 +58,12 @@ const PROVIDERS = {
     keyPage: "https://platform.deepseek.com/api_keys",
     modelsDev: { id: "deepseek", defaultModel: "deepseek-v4-pro", utilityModel: "deepseek-flash" },
   },
+  moonshotai: {
+    label: "Moonshot AI",
+    kind: "lab",
+    keyPage: "https://platform.kimi.ai/console/api-keys",
+    modelsDev: { id: "moonshotai", defaultModel: "kimi-k3.1-pro" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

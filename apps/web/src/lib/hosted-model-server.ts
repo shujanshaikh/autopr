@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
 import { createMistral } from "@ai-sdk/mistral";
+import { createMoonshotAI } from "@ai-sdk/moonshotai";
 import { createXai } from "@ai-sdk/xai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
@@ -70,10 +71,16 @@ const mistralModel: HostedModel = (selection, apiKey) => ({
   ...(selection.cacheKey ? { providerOptions: { mistral: { promptCacheKey: selection.cacheKey } } } : {}),
 });
 
+const moonshotModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createMoonshotAI({ apiKey })(selection.model), selection),
+  ...(selection.cacheKey ? { providerOptions: { moonshotai: { promptCacheKey: selection.cacheKey } } } : {}),
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
   xai: xaiModel,
   mistral: mistralModel,
   deepseek: (selection, apiKey) => hosted(createDeepSeek({ apiKey })(selection.model), selection),
+  moonshotai: moonshotModel,
 };

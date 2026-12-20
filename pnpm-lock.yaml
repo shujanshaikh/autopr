@@ -212,6 +212,9 @@ importers:
       '@ai-sdk/mistral':
         specifier: ^4.0.104
         version: 4.0.104(zod@4.6.7)
+      '@ai-sdk/moonshotai':
+        specifier: ^3.0.108
+        version: 3.0.108(zod@4.6.7)
       '@ai-sdk/openai':
         specifier: ^4.0.130
         version: 4.0.130(zod@4.6.7)
@@ -579,6 +582,12 @@ packages:
     peerDependenciesMeta:
       livekit-client:
         optional: true
+
+  '@ai-sdk/moonshotai@3.0.108':
+    resolution: {integrity: sha512-lHXyd+b68ZoJI/PCoVDNzCmRVWbJUAgLP0xRA7fUCo+URrst9LuDlgEib9YaJDhfKRc9gZomr6fH45nm1Crubg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   '@ai-sdk/openai@4.0.130':
     resolution: {integrity: sha512-F4eB6wRZ0df4lJhlvZGXZRWeSRI/2bSyQj7KiklBEzeXD4uYz7Q+HbveYf2nWuwhlmxX8eX5rXfCldvBqNMH9w==}
@@ -8723,6 +8732,12 @@ snapshots:
       zod: 4.6.7
 
   '@ai-sdk/mistral@4.0.104(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/moonshotai@3.0.108(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
