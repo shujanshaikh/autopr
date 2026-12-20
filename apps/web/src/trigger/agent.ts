@@ -384,6 +384,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     },
     partial: stored.partial,
     historyOptions: model.historyOptions,
+    replayReasoning: model.replayReasoning,
   });
   const instructions = harnessSystemPrompt({
     toolNames: Object.keys(tools),

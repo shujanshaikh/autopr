@@ -27,6 +27,13 @@ const PROVIDERS = {
     keyPage: "https://aistudio.google.com/api-keys",
     keyPrefixes: ["AQ.", "AIza"],
   },
+  openrouter: {
+    label: "OpenRouter",
+    kind: "gateway",
+    keyPage: "https://openrouter.ai/settings/keys",
+    keyPrefixes: ["sk-or-"],
+    modelsDev: { id: "openrouter", defaultModel: "anthropic/claude-opus-5.5", utilityModel: "anthropic/claude-haiku-5.5" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

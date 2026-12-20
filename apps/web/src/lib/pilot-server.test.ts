@@ -38,8 +38,10 @@ import { Effect } from "effect";
 import { beforeEach } from "vite-plus/test";
 
 import { ApiError } from "./api-route-server";
-import { makeCrewPort, runPilotWake } from "./pilot-server";
+import { saveHarnessKey } from "./harness-keys-server";
+import { makeCrewPort, resolveModelChoice, runPilotWake } from "./pilot-server";
 import { ConvexCallError } from "./convex-server";
+import { fakeWorkOSLayer } from "./workos-vault-store.fake";
 
 type Call = { name: string; args: Record<string, unknown> };
 type Turn = { params: { projectId: string; threadId: string }; message: { parts: Array<{ text: string }>; metadata: unknown } };
@@ -191,4 +193,19 @@ describe("crew port", () => {
     expect((yield* Effect.flip(port().stop({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
     expect((yield* Effect.flip(port().diff({ threadId: "other" }))).message).toBe("That thread is not in this Pilot's crew.");
   }));
+});
+
+describe("resolveModelChoice", () => {
+  it.effect("finds a model among connected providers only, by its ID or by provider and ID", () => Effect.gen(function* () {
+    vi.stubGlobal("fetch", async () => Response.json({ openrouter: { models: { "lab/agent:free": {
+      id: "lab/agent:free", tool_call: true, modalities: { output: ["text"] }, limit: { context: 200_000 },
+    } } } }));
+    expect(yield* resolveModelChoice("user-1", "lab/agent:free")).toBeNull();
+    yield* saveHarnessKey("user-1", "openrouter", "sk-or-v1-test");
+    const found = { agentProvider: "openrouter", agentModel: "lab/agent:free" };
+    expect(yield* resolveModelChoice("user-1", "lab/agent:free")).toEqual(found);
+    expect(yield* resolveModelChoice("user-1", "openrouter:lab/agent:free")).toEqual(found);
+    expect(yield* resolveModelChoice("user-1", "lab/unknown")).toBeNull();
+    vi.unstubAllGlobals();
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
 });

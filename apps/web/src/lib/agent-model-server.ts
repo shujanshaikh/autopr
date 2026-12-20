@@ -15,6 +15,7 @@ import { Effect, Option } from "effect";
 import { CHATGPT_RESOURCE, chatGPTModels, chatGPTSession, codexConfig, handleChatGPTLimit } from "#/lib/chatgpt-server";
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
+import { HOSTED_MODELS } from "#/lib/hosted-model-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT, type ChatGPTSession } from "#/lib/harness-keys-server";
 
 export interface ModelSelection {
@@ -147,7 +148,14 @@ function googleModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
   return { model, family: "gemini", ...reasoning, providerOptions: { google: forProvider(options) } };
 }
 
-const PROVIDER_MODELS = { anthropic: anthropicModel, openai: openaiModel, google: googleModel } satisfies Record<AgentProvider, unknown>;
+type ProviderModel = (selection: ModelSelection, apiKey: string, use: ModelUse) => HarnessModel;
+
+const PROVIDER_MODELS: Record<AgentProvider, ProviderModel> = {
+  anthropic: anthropicModel,
+  openai: openaiModel,
+  google: googleModel,
+  ...HOSTED_MODELS,
+};
 
 export function providerModel(selection: ModelSelection, apiKey: string, use: ModelUse = "agent"): HarnessModel {
   return PROVIDER_MODELS[selection.provider](selection, apiKey, use);

@@ -17,6 +17,7 @@ export interface HarnessModel {
   readonly providerOptions?: ProviderOptions | undefined;
   readonly instructionOptions?: ProviderOptions | undefined;
   readonly historyOptions?: ProviderOptions | undefined;
+  readonly replayReasoning?: boolean | undefined;
   readonly patchTool?: ((apply: (operation: PatchOperation) => Promise<PatchResult>) => Tool) | undefined;
   readonly onUsage?: ((usage: LanguageModelUsage) => Effect.Effect<void>) | undefined;
 }

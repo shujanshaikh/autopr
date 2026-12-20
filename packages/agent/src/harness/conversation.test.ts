@@ -21,6 +21,19 @@ function record(chunks: readonly UIMessageChunk[]) {
 }
 
 describe("buildConversation", () => {
+  it("replays reasoning only to a model that asks for it, and never on its own", () => {
+    const history = [said("a1", "assistant",
+      ...step({ type: "reasoning", text: "look first" }, bash("c1", "ls")),
+      ...step({ type: "reasoning", text: "only a thought" }),
+    )];
+    const replayed = (replayReasoning: boolean) =>
+      buildConversation({ history, request: { text: "Go on" }, partial: [], replayReasoning }).entries
+        .flatMap((entry) => entry.messages).filter((message) => message.role === "assistant")
+        .map(({ content }) => Array.isArray(content) ? content.map((part) => part.type) : content);
+    expect(replayed(true)).toEqual([["reasoning", "tool-call"]]);
+    expect(replayed(false)).toEqual([["tool-call"]]);
+  });
+
   it("replays earlier turns with their tool calls and results, and without reasoning", () => {
     const sent = messages([
       said("u1", "user", text("Fix the bug"), { type: "file", mediaType: "image/png", filename: "bug.png", url: "https://r2.test/bug.png" }),
