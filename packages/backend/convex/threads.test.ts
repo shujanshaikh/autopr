@@ -469,6 +469,47 @@ describe("turns that outlive their worker", () => {
     expect(thread().run).toMatchObject({ runId: "run-2" });
   });
 
+  it.each(["before", "after"])("keeps a worker error as a diagnostic %s cancellation settles a stopped run", async (when) => {
+    const issue = { runId: "run-1", message: "Model error", errorStack: "stack", occurredAt: 1 };
+    const { ctx, tokenHash, thread, rows } = await context({
+      run: { status: "running", runId: issue.runId, assistantMessageId: args.assistantMessageId },
+    });
+    expect(await handlerOf(stopActiveTurn)(ctx, { ...args, runId: issue.runId })).toBe(issue.runId);
+    if (when === "after") {
+      await markFinished(ctx, { threadId: args.threadId, runId: issue.runId, cancelledAssistantMessageId: args.assistantMessageId });
+    }
+    await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...args, tokenHash, issue });
+    expect(thread().run).toBeUndefined();
+    expect(rows("messages")[0]!.agentPersistenceTokenHash).toBeUndefined();
+    expect(thread().lastRun).toEqual({ runId: issue.runId, stop: { diagnostic: issue } });
+
+    await handlerOf(recordAgentRunIssue)(ctx, { ...args, issue: { ...issue, message: "Trigger failure" } });
+    expect(thread().lastRun).toEqual({ runId: issue.runId, stop: { diagnostic: issue } });
+  });
+
+  it("keeps a failed Pilot wake visible when a stopped worker reports late", async () => {
+    const runId = "run-1";
+    const { ctx, tokenHash, thread } = await context({
+      run: { status: "running", runId, assistantMessageId: args.assistantMessageId, stopped: true },
+    });
+    await markFinished(ctx, { threadId: args.threadId, runId, cancelledAssistantMessageId: args.assistantMessageId });
+    const issue = { runId: "pilot-wake-1", message: "Pilot wake failed", occurredAt: 1 };
+    await handlerOf(recordAgentRunIssue)(ctx, { threadId: args.threadId, issue, neverLaunched: true });
+    const diagnostic = { runId, message: "Model error", occurredAt: 2 };
+    await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...args, tokenHash, issue: diagnostic });
+    expect(thread().lastRun).toEqual({ runId, issue, stop: { diagnostic } });
+  });
+
+  it("keeps the worker error when the failure settles before Stop", async () => {
+    const issue = { runId: "run-1", message: "Model error", errorStack: "stack", occurredAt: 1 };
+    const { ctx, tokenHash, thread } = await context({
+      run: { status: "running", runId: issue.runId, assistantMessageId: args.assistantMessageId },
+    });
+    await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...args, tokenHash, issue });
+    expect(await handlerOf(stopActiveTurn)(ctx, { ...args, runId: issue.runId })).toBeNull();
+    expect(thread().lastRun).toEqual({ runId: issue.runId, issue });
+  });
+
   it("keeps the last failure on show until a new run starts", async () => {
     const issue = { runId: "run-2", message: "Failed", occurredAt: 1 };
     const { ctx, tokenHash, thread } = await context({ ...reserved, lastRun: { runId: "run-2", issue } });

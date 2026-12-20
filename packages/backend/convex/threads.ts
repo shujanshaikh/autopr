@@ -1333,7 +1333,7 @@ const applyRunIssue = Effect.fnUntraced(function* (
 
   const previous = thread.lastRun?.issue;
   const sameRun = previous?.runId === issue.runId;
-  if (sameRun && !options.replaceSameRun) return null;
+  if (!options.replaceSameRun && (sameRun || thread.lastRun?.stop?.diagnostic?.runId === issue.runId)) return null;
 
   if (!sameRun || previous.stepName !== gitBlockedTurn.stepName) {
     yield* endRun(thread, {
