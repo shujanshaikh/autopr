@@ -1495,14 +1495,8 @@ const gitOperationInputValidator = {
   pullRequestDraft: v.optional(v.boolean()),
 };
 
-const releaseGitLease = Effect.fnUntraced(function* (thread: Doc<"threads">, operationId: string, at?: number) {
-  const now = at ?? (yield* Clock.currentTimeMillis);
-  if (thread.gitLease?.operationId !== operationId) return;
-  yield* dbWrite((db) => db.patch(thread._id, {
-    gitLease: undefined,
-    updatedAt: now,
-  }));
-});
+const releaseGitLease = (thread: Doc<"threads">, updatedAt: number) =>
+  dbWrite((db) => db.patch(thread._id, { gitLease: undefined, updatedAt }));
 
 const findGitOperation = (operationId: string) => dbRead((db) => db.query("gitOperations")
   .withIndex("by_operation_id", (q) => q.eq("operationId", operationId)).unique());
@@ -1524,7 +1518,7 @@ const finalizeGitLease = Effect.fnUntraced(function* (threadId: string, operatio
   if (thread.gitLease?.operationId !== operationId) return null;
   const operation = yield* findGitOperation(operationId);
   const activeAttempt = operation?.threadId === threadId && operation.status === "running" ? operation.attempt : undefined;
-  if (activeAttempt === attempt) yield* releaseGitLease(thread, operationId);
+  if (activeAttempt === attempt) yield* releaseGitLease(thread, yield* Clock.currentTimeMillis);
   return null;
 });
 
@@ -1655,6 +1649,7 @@ export const beginGitOperation = mutation({
       }));
     }
     const operation = yield* dbRead((db) => db.get(operationId));
+    if (!operation) return yield* new ClientError({ code: "OPERATION_NOT_FOUND" });
 
     yield* dbWrite((db) => db.patch(thread._id, {
       gitLease: { operationId: args.operationId, action: args.action, startedAt: now },
@@ -1683,7 +1678,6 @@ export const startGitOperationPhase = mutation({
     const now = yield* Clock.currentTimeMillis;
     const result = { phase: args.phase, status: "running" as const, startedAt: now };
     yield* dbWrite((db) => db.patch(operation._id, {
-      status: "running",
       currentPhase: args.phase,
       phaseResults: replacePhaseResult(operation.phaseResults, result),
       updatedAt: now,
@@ -1742,7 +1736,7 @@ export const failGitOperation = mutation({
       updatedAt: now,
       completedAt: now,
     }));
-    yield* releaseGitLease(thread, args.operationId, now);
+    yield* releaseGitLease(thread, now);
     return null;
   })),
 });
@@ -1759,7 +1753,7 @@ export const completeGitOperation = mutation({
       updatedAt: now,
       completedAt: now,
     }));
-    yield* releaseGitLease(thread, args.operationId, now);
+    yield* releaseGitLease(thread, now);
     return null;
   })),
 });

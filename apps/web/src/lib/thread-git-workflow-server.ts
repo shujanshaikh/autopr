@@ -446,7 +446,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
 
   const run = Effect.gen(function* () {
     const begin = yield* Effect.acquireRelease(acquire, (result, exit) => {
-      if (!result.acquired || !result.operation || Exit.isSuccess(exit)) return Effect.void;
+      if (!result.acquired || Exit.isSuccess(exit)) return Effect.void;
       const { operationId, attempt } = result.operation;
       return convex.mutation(api.threads.releaseGitOperationLease, { threadId, operationId, attempt }).pipe(
         Effect.catch((error) => Effect.logError("Could not release the Git operation lease", error)),
@@ -464,12 +464,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         ? Response.json(operationResponse(begin.operation), { status: begin.reason === "running" ? 202 : 200 })
         : gitConflictResponse(new ThreadGitMutationConflictError({ activeAction: begin.activeAction }));
     }
-    const operation = begin.operation;
-    if (!operation) {
-      return flatErrorResponse(
-        new ApiError({ status: 500, code: "GIT_OPERATION_FAILED", message: "Could not create the Git operation checkpoint." }),
-      );
-    }
+    const { operation } = begin;
     return yield* workflow(operation).pipe(Effect.mapError((error) => ({ error, operation })));
   });
 
