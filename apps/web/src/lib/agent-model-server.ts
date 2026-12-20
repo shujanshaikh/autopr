@@ -26,6 +26,7 @@ export interface ModelSelection {
   readonly chatGPTSessionId?: string | undefined;
   readonly cacheKey?: string | undefined;
   readonly api?: ModelApi | undefined;
+  readonly details?: Readonly<Record<string, string>> | undefined;
 }
 
 type ModelUse = "agent" | "utility";
@@ -219,8 +220,10 @@ export const userModel = Effect.fn("userModel")(function* (userId: string, selec
     const session = yield* chatGPTSession(userId, selection.chatGPTSessionId);
     return yield* planModel(userId, session, selection);
   }
-  const key = yield* requireHarnessKey(yield* readHarnessKeys(userId), selection.provider);
-  return providerModel({ ...selection, api: yield* modelApi(selection.provider, selection.model) }, key);
+  const keys = yield* readHarnessKeys(userId);
+  const key = yield* requireHarnessKey(keys, selection.provider);
+  const api = yield* modelApi(selection.provider, selection.model);
+  return providerModel({ ...selection, api, details: keys.details?.[selection.provider] }, key);
 });
 
 type UtilityModel = HarnessModel & { stream?: boolean };
@@ -241,5 +244,5 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
   const key = keys[provider];
   if (!model || !key) return Option.none<UtilityModel>();
   const api = yield* modelApi(provider, model.id);
-  return Option.some<UtilityModel>(providerModel({ provider, model: model.id, api }, key, "utility"));
+  return Option.some<UtilityModel>(providerModel({ provider, model: model.id, api, details: keys.details?.[provider] }, key, "utility"));
 });

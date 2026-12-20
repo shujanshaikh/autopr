@@ -22,7 +22,7 @@ const history: ModelMessage[] = [
 
 const tools = { read: tool({ description: "Read a file", inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }) }) };
 
-async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort, api?: ModelApi) {
+async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort, api?: ModelApi, details?: Record<string, string>) {
   const sent: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({
@@ -32,7 +32,7 @@ async function requestOf(provider: AgentProvider, model: string, reasoningEffort
     });
     return Response.json({ error: { message: "stop here" } }, { status: 400 });
   });
-  const harness = providerModel({ provider, model, reasoningEffort, cacheKey: "thread-1", api }, "test-key");
+  const harness = providerModel({ provider, model, reasoningEffort, cacheKey: "thread-1", api, details }, "test-key");
   await streamText({
     model: harness.model,
     messages: history,
@@ -333,5 +333,15 @@ describe("Kimi Code", () => {
     expect(headers.get("user-agent")).toContain("autopr");
     expect(body).toMatchObject({ model: "k3.1-pro", reasoning_effort: "max" });
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first" });
+  });
+});
+
+describe("Amazon Bedrock", () => {
+  it("calls the saved region and caches Claude prompts", async () => {
+    const { url, headers, body, harness } = await requestOf("amazon-bedrock", "global.anthropic.claude-opus-5-5", "high", undefined, { region: "eu-west-1" });
+    expect(url).toBe("https://bedrock-runtime.eu-west-1.amazonaws.com/model/global.anthropic.claude-opus-5-5/converse-stream");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ additionalModelRequestFields: { output_config: { effort: "high" } } });
+    expect(harness).toMatchObject({ family: "claude", historyOptions: { bedrock: { cachePoint: { type: "default" } } } });
   });
 });
