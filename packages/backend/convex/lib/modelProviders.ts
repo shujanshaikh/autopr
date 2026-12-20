@@ -120,6 +120,12 @@ const PROVIDERS = {
     keyPage: "https://deepinfra.com/dash/keys",
     modelsDev: { id: "deepinfra", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
   },
+  baseten: {
+    label: "Baseten",
+    kind: "host",
+    keyPage: "https://app.baseten.co/settings/api_keys",
+    modelsDev: { id: "baseten", defaultModel: "zai-org/GLM-5.4", utilityModel: "zai-org/GLM-5.3-Flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
