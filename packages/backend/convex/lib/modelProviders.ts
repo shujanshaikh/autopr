@@ -197,6 +197,13 @@ const PROVIDERS = {
     modelsDev: { id: "cloudflare-ai-gateway", defaultModel: "anthropic/claude-opus-5.5", utilityModel: "anthropic/claude-haiku-5.5" },
     defaultApi: "chat",
   },
+  "cloudflare-workers-ai": {
+    label: "Cloudflare Workers AI",
+    kind: "host",
+    keyPage: "https://dash.cloudflare.com/?to=/:account/settings/api-tokens",
+    fields: { account: { label: "Account ID", placeholder: "0123456789abcdef0123456789abcdef", pattern: /^[a-f\d]{32}$/i }, gateway: { label: "Gateway name", placeholder: "default", pattern: /^[\w-]{1,64}$/, optional: true } },
+    modelsDev: { id: "cloudflare-workers-ai", defaultModel: "@cf/zai-org/glm-5.3", utilityModel: "@cf/openai/gpt-oss-20b" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
