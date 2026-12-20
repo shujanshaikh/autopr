@@ -47,6 +47,11 @@ function context() {
 const draftChild = async (ctx: unknown, parentThreadId: string, title = "Write tests") =>
   await drafted(ctx, { parentThreadId, title, prompt: `Please ${title.toLowerCase()}.` }) as { threadId: string; path: string };
 
+const parentReports = async (ctx: unknown) => {
+  const { reports } = await handlerOf(pendingReports)(ctx, { threadId: "parent" }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
+  return reports;
+};
+
 const message = (ctx: unknown, threadId: string, id: string, metadata?: unknown) =>
   turn(ctx, {
     projectId: "p1",
@@ -55,10 +60,17 @@ const message = (ctx: unknown, threadId: string, id: string, metadata?: unknown)
     userMessage: { messageId: `user-${id}`, parts: [{ type: "text", text: "Go" }], metadata },
   });
 
-const runTurn = async (ctx: unknown, threadId: string, id: string) => {
-  await message(ctx, threadId, id);
+const runTurn = async (ctx: unknown, threadId: string, id: string, metadata?: unknown) => {
+  await message(ctx, threadId, id, metadata);
   await started(ctx, { threadId, runId: `run-${id}`, assistantMessageId: `assistant-${id}` });
   return await finished(ctx, { threadId, runId: `run-${id}` });
+};
+
+const finishChild = async (ctx: unknown, id = "child") => {
+  const child = await draftChild(ctx, "parent", id);
+  await placed(ctx, { threadId: child.threadId, placement: "shared" });
+  await runTurn(ctx, child.threadId, id);
+  return child;
 };
 
 describe("subagents", () => {
@@ -189,9 +201,7 @@ describe("subagents", () => {
 
   it("reports a finished turn to the parent once, and a stopped turn not at all", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "first");
+    const child = await finishChild(ctx);
 
     expect(thread(child.threadId).subagent).toMatchObject({ rest: "done", reportAt: expect.any(Number) });
     expect(await handlerOf(wakeTargets)(ctx, { threadId: child.threadId })).toEqual({ authorId: "owner", organizationId: "org-1", threadIds: ["parent"] });
@@ -217,6 +227,30 @@ describe("subagents", () => {
     expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
   });
 
+  it("rejects overlapping wakes after the parent finishes without consuming fresh reports", async () => {
+    const { ctx, rows, thread } = context();
+    await finishChild(ctx);
+    const first = await parentReports(ctx);
+
+    const sibling = await finishChild(ctx, "sibling");
+    const mixed = await parentReports(ctx);
+    await runTurn(ctx, "parent", "first", subagentReportMetadata(first));
+
+    const fresh = await parentReports(ctx);
+    expect(fresh).toMatchObject([{ threadId: sibling.threadId }]);
+    const superseded = fresh.map((report) => ({ ...report, reportedAt: report.reportedAt - 1 }));
+    for (const reports of [first, mixed, superseded]) {
+      await expect(message(ctx, "parent", "late", subagentReportMetadata(reports)))
+        .rejects.toMatchObject({ data: { code: "SUBAGENT_WAKE_STALE" } });
+    }
+    expect(rows("messages").filter((row) => row.threadId === "parent")).toHaveLength(2);
+    expect(thread("parent").run).toBeUndefined();
+    expect(thread("parent").subagentReportTurns).toBe(1);
+    expect(await parentReports(ctx)).toEqual(fresh);
+    await message(ctx, "parent", "fresh", subagentReportMetadata(fresh));
+    expect(thread("parent").subagentReportTurns).toBe(2);
+  });
+
   it("holds a subagent's report until its own subagents are done", async () => {
     const { ctx, thread } = context();
     const child = await draftChild(ctx, "parent");
@@ -235,9 +269,7 @@ describe("subagents", () => {
     await finished(ctx, { threadId: nested.threadId, runId: "run-nested" });
     expect(await handlerOf(wakeTargets)(ctx, { threadId: nested.threadId })).toMatchObject({ threadIds: [child.threadId] });
     const pending = await handlerOf(pendingReports)(ctx, { threadId: child.threadId }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
-    await message(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
-    await started(ctx, { threadId: child.threadId, runId: "run-report", assistantMessageId: "assistant-report" });
-    await finished(ctx, { threadId: child.threadId, runId: "run-report" });
+    await runTurn(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
     expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
   });
 
@@ -259,9 +291,7 @@ describe("subagents", () => {
 
   it("does not restart a stopped thread for reports that are still waiting", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "child");
+    await finishChild(ctx);
     const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
     const finishFromAgent = async (id: string, stop: boolean) => {
       await turn(ctx, {
@@ -282,13 +312,13 @@ describe("subagents", () => {
 
   it("stops taking subagent reports after too many turns without the user or the parent", async () => {
     const { ctx, thread } = context();
+    const child = await finishChild(ctx);
     await ctx.db.patch(thread("parent")._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
-    await expect(message(ctx, "parent", "report", subagentReportMetadata([]))).rejects.toThrow();
+    await expect(message(ctx, "parent", "report", subagentReportMetadata(await parentReports(ctx))))
+      .rejects.toMatchObject({ data: { code: "SUBAGENT_WAKE_STALE" } });
     await message(ctx, "parent", "user");
     expect(thread("parent").subagentReportTurns).toBe(0);
 
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
     await ctx.db.patch(thread(child.threadId)._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
     await message(ctx, child.threadId, "from-parent", fromParentMetadata("1"));
     expect(thread(child.threadId).subagentReportTurns).toBe(0);

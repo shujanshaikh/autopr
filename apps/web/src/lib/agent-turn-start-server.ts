@@ -50,7 +50,7 @@ const turnConflictMessages = {
   GIT_OPERATION_ACTIVE: "A Git operation is running for this thread. Try again when it finishes.",
   AUTOPILOT_WAKE_STALE: "Autopilot no longer wants this turn.",
   PILOT_WAKE_STALE: "The Pilot no longer takes crew reports.",
-  SUBAGENT_WAKE_STALE: "This thread has taken as many subagent reports as it can without a message from the user.",
+  SUBAGENT_WAKE_STALE: "These subagent reports are out of date or the thread has reached its report limit.",
   THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 

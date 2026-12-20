@@ -46,6 +46,7 @@ import { requireThreadMachineAvailable } from "./lib/threadMachine";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
 import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
+import { pendingSubagentReports } from "./lib/subagent";
 
 const ASSISTANT_PARTS_CONTENT_TYPE = "application/json; charset=utf-8";
 const ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS = 60;
@@ -661,8 +662,21 @@ export const createTurn = mutation({
     const subagentMessage = subagentMessageOf(args.userMessage.metadata);
     const subagentReports = subagentMessage?.kind === "report" ? subagentMessage.reports : undefined;
     const reportTurns = thread.subagentReportTurns ?? 0;
-    if (subagentReports && reportTurns >= MAX_SUBAGENT_REPORT_TURNS) {
-      return yield* new ClientError({ code: "SUBAGENT_WAKE_STALE" });
+    if (subagentReports) {
+      if (subagentReports.length === 0 || reportTurns >= MAX_SUBAGENT_REPORT_TURNS) {
+        return yield* new ClientError({ code: "SUBAGENT_WAKE_STALE" });
+      }
+      const reportedAt = new Map(subagentReports.map((report) => [report.threadId, report.reportedAt]));
+      const matches = [];
+      for (const { _id, threadId, subagent } of yield* pendingSubagentReports(thread)) {
+        if (subagent && subagent.reportAt === reportedAt.get(threadId)) matches.push({ _id, subagent });
+      }
+      if (matches.length !== subagentReports.length) {
+        return yield* new ClientError({ code: "SUBAGENT_WAKE_STALE" });
+      }
+      for (const { _id, subagent } of matches) {
+        yield* dbWrite((db) => db.patch(_id, { subagent: { ...subagent, reportAt: undefined } }));
+      }
     }
     const fromUser = !automatic && !pilotMessage && !subagentMessage;
     if (pilotMessage === "from_pilot" && thread.pilotThreadId && isThreadSettled(thread, now)) {
@@ -736,14 +750,6 @@ export const createTurn = mutation({
         if (member?.pilotThreadId === thread.threadId && member.crewReportAt === report.reportedAt) {
           yield* dbWrite((db) => db.patch(member._id, { crewReportAt: undefined }));
         }
-      }
-    }
-
-    for (const report of subagentReports ?? []) {
-      const child = yield* findOwnedThread(report.threadId, authorId);
-      const state = child?.subagent;
-      if (child && state?.parentThreadId === thread.threadId && state.reportAt === report.reportedAt) {
-        yield* dbWrite((db) => db.patch(child._id, { subagent: { ...state, reportAt: undefined } }));
       }
     }
 
