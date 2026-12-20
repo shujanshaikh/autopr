@@ -185,6 +185,12 @@ const bedrockModel: HostedModel = (selection, apiKey) => ({
   ...(modelFamily(selection.model) === "claude" ? { instructionOptions: CACHE_POINT, historyOptions: CACHE_POINT } : {}),
 });
 
+const azureModel: HostedModel = (selection, apiKey) => {
+  const resource = selection.details?.resource;
+  const openai = `https://${resource}.openai.azure.com/openai/v1`;
+  return mixedModel(selection, apiKey, { chat: openai, responses: openai, anthropic: `https://${resource}.services.ai.azure.com/anthropic/v1` });
+};
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -210,4 +216,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   "opencode-go": openCode("https://opencode.ai/inference/go"),
   "kimi-code": compatible("https://api.kimi.ai/coding/v1", { "User-Agent": "autopr" }),
   "amazon-bedrock": bedrockModel,
+  azure: azureModel,
 };

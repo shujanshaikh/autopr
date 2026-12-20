@@ -181,6 +181,14 @@ const PROVIDERS = {
     fields: { region: { label: "AWS region", placeholder: "us-east-1", pattern: /^[a-z]{2}(?:-[a-z]+){1,2}-\d$/ } },
     modelsDev: { id: "amazon-bedrock", defaultModel: "global.anthropic.claude-opus-5-5", utilityModel: "global.anthropic.claude-haiku-5-5", skip: /^(?:openai\.gpt-(?!oss-.*:0$|oss-safeguard)|xai\.|google\.gemma-4)/ },
   },
+  azure: {
+    label: "Microsoft Azure",
+    kind: "host",
+    keyPage: "https://ai.azure.com",
+    fields: { resource: { label: "Resource name", placeholder: "my-resource", pattern: /^[a-z\d](?:[a-z\d-]{0,62}[a-z\d])?$/i } },
+    modelsDev: { id: "azure", defaultModel: "gpt-6.2-sol", utilityModel: "gpt-6-luna" },
+    defaultApi: "responses",
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
