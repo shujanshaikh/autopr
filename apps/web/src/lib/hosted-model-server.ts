@@ -1,9 +1,10 @@
 import "@tanstack/react-start/server-only";
 
+import { createGateway } from "@ai-sdk/gateway";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
 
 export interface HostedSelection {
   readonly model: string;
@@ -44,6 +45,17 @@ const openRouterModel: HostedModel = ({ model, reasoningEffort }, apiKey) => {
   };
 };
 
+function hosted(model: LanguageModel, { model: id, reasoningEffort }: HostedSelection): HarnessModel {
+  const family = modelFamily(id);
+  return { model, family, replayReasoning: !family, ...(reasoningEffort ? { reasoning: reasoningEffort } : {}) };
+}
+
+const vercelModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createGateway({ apiKey })(selection.model), selection),
+  providerOptions: { gateway: { caching: "auto", ...(selection.cacheKey ? { sessionId: selection.cacheKey } : {}) } },
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
+  vercel: vercelModel,
 };

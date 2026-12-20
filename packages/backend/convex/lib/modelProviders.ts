@@ -34,6 +34,12 @@ const PROVIDERS = {
     keyPrefixes: ["sk-or-"],
     modelsDev: { id: "openrouter", defaultModel: "anthropic/claude-opus-5.5", utilityModel: "anthropic/claude-haiku-5.5" },
   },
+  vercel: {
+    label: "Vercel AI Gateway",
+    kind: "gateway",
+    keyPage: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    modelsDev: { id: "vercel", defaultModel: "anthropic/claude-opus-5.5", utilityModel: "anthropic/claude-haiku-5.5" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
