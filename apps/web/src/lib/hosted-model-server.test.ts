@@ -254,3 +254,13 @@ describe("NVIDIA", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Hugging Face", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("huggingface", "moonshotai/Kimi-K3.1-Pro", "max");
+    expect(url).toBe("https://router.huggingface.co/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "moonshotai/Kimi-K3.1-Pro", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
