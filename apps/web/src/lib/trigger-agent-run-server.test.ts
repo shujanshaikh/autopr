@@ -41,13 +41,14 @@ describe("reconciling a run whose worker died", () => {
     payload: { options, ...(resume ? { resume } : {}) },
   }) as never;
 
-  function convexWith(thread: Record<string, unknown>) {
+  function convexWith(thread: Record<string, unknown>, wakeTargets: string[] = []) {
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
     const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.sync(() => {
       const name = getFunctionName(ref);
       calls.push({ name, args });
       if (name === "threads:get") return { threadId: "thread-1", ...thread };
       if (name === "threads:recoverRun") return true;
+      if (name === "subagents:wakeTargets") return { authorId: "owner", threadIds: wakeTargets };
       return null;
     });
     return {
@@ -70,6 +71,17 @@ describe("reconciling a run whose worker died", () => {
         options: expect.objectContaining({ idempotencyKey: "agent-recovery:run-1", tags: ["project:project-1", "thread:thread-1"] }),
       })]);
       expect(convex.calls.map((call) => call.name)).toEqual(["threads:get", "threads:recoverRun"]);
+    }).pipe(Effect.provide(convex.layer));
+  });
+
+  it.effect("wakes the parent for a report released by cancellation before worker startup", () => {
+    const convex = convexWith({}, ["parent"]);
+    triggered.length = 0;
+    return Effect.gen(function* () {
+      const cancelled = { isCancelled: true, metadata: { assistantMessageId: "assistant-1" } };
+      yield* reconcileThreadWithTriggerRun("thread-1", "run-1", cancelled as never);
+      expect(convex.calls).toContainEqual({ name: "subagents:wakeTargets", args: { threadId: "thread-1", runId: "run-1" } });
+      expect(triggered).toMatchObject([{ id: "autopr-subagent-wake", payload: { threadId: "parent", authorId: "owner" } }]);
     }).pipe(Effect.provide(convex.layer));
   });
 

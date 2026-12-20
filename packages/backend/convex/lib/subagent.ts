@@ -1,9 +1,10 @@
 import { type SubagentStatus } from "@autopr/shared/subagent";
-import { isThreadBusy } from "@autopr/shared/thread-run";
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { type Infer, v } from "convex/values";
 import { Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
+import { findOwnedThread } from "./auth";
 import { dbRead } from "./functions";
 
 export const subagentPlacementValidator = v.union(v.literal("shared"), v.literal("fresh"));
@@ -16,7 +17,9 @@ export const subagentStateValidator = v.object({
   machineThreadId: v.optional(v.string()),
   startedAt: v.optional(v.number()),
   rest: v.optional(v.union(v.literal("done"), v.literal("idle"))),
+  deferredReportAt: v.optional(v.number()),
   reportAt: v.optional(v.number()),
+  reportReleasedByRunId: v.optional(v.string()),
 });
 
 export type SubagentState = Infer<typeof subagentStateValidator>;
@@ -93,8 +96,31 @@ export const pendingSubagentReports = Effect.fnUntraced(function* (parent: Pick<
   return (yield* subagentsOf(parent)).filter((child) => child.subagent?.reportAt !== undefined);
 });
 
-export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">) {
-  const parentId = thread.subagent?.reportAt !== undefined ? thread.subagent.parentThreadId : undefined;
-  const ownReports = yield* pendingSubagentReports(thread);
+export const findSubagentAncestor = Effect.fnUntraced(function* (
+  state: SubagentState,
+  authorId: string,
+  matches: (ancestor: SubagentState) => boolean,
+) {
+  let parentId = state.parentThreadId;
+  while (true) {
+    const parent = yield* findOwnedThread(parentId, authorId);
+    if (!parent?.subagent) return;
+    const { subagent } = parent;
+    if (matches(subagent)) return { parent, subagent };
+    parentId = subagent.parentThreadId;
+  }
+});
+
+export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">, runId = thread.lastRun?.runId) {
+  const state = thread.subagent;
+  const releasedByRun = (report: SubagentState) => report.reportAt !== undefined && report.reportReleasedByRunId === runId;
+  const parentId = state && releasedByRun(state) ? state.parentThreadId : undefined;
+  if (state?.rest === "idle" || runId !== thread.lastRun?.runId) {
+    if (!state || !runId) return [];
+    if (parentId) return [parentId];
+    const released = yield* findSubagentAncestor(state, thread.authorId, releasedByRun);
+    return released ? [released.subagent.parentThreadId] : [];
+  }
+  const ownReports = thread.lastRun?.stop || activeRun(thread) ? [] : yield* pendingSubagentReports(thread);
   return [...(parentId ? [parentId] : []), ...(ownReports.length > 0 ? [thread.threadId] : [])];
 });
