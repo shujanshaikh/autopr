@@ -1278,7 +1278,12 @@ export const stopActiveTurn = mutation({
     const thread = yield* requireOwnedThread(args.threadId);
     const run = activeRun(thread);
     if (!run || (run.runId !== args.runId && run.assistantMessageId !== args.assistantMessageId)) return null;
-    if (!run.stopped) yield* dbWrite((db) => db.patch(thread._id, { run: { ...run, stopped: true } }));
+    if (!run.stopped) yield* dbWrite((db) => db.patch(thread._id, {
+      run: { ...run, stopped: true },
+      ...(thread.autopilot?.automaticAssistantMessageId === run.assistantMessageId
+        ? { autopilot: { ...thread.autopilot, stoppedRunId: run.runId } }
+        : {}),
+    }));
     return run.runId;
   })),
 });
