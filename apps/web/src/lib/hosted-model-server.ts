@@ -221,6 +221,9 @@ const neonModel: HostedModel = (selection, apiKey) => {
   return mixedModel(selection, apiKey, { chat: `${host}/v1`, responses: `${host}/openai/v1`, send: withoutRedirects });
 };
 
+const customModel: HostedModel = (selection, apiKey) =>
+  compatible(trimmed(selection.details?.address), {}, withoutRedirects)(selection, apiKey);
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -250,4 +253,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   "cloudflare-ai-gateway": cloudflareModel,
   "cloudflare-workers-ai": cloudflareModel,
   neon: neonModel,
+  custom: customModel,
 };

@@ -197,10 +197,12 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
 }
 
 function KeyPageLink({ provider }: { provider: AgentProvider }) {
+  const { keyPage } = MODEL_PROVIDERS[provider];
+  if (!keyPage) return null;
   return (
     <a
       className="inline-flex items-center gap-1 text-[13px] text-muted-foreground underline-offset-4 hover:underline"
-      href={MODEL_PROVIDERS[provider].keyPage}
+      href={keyPage}
       target="_blank"
       rel="noreferrer"
     >

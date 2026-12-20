@@ -51,7 +51,7 @@ export const resolveModelChoice = Effect.fnUntraced(function* (userId: string, m
   const providers = providersWithKeys(keys);
   const named = providers.find((provider) => requested.startsWith(`${provider}:`));
   const modelId = named ? requested.slice(named.length + 1) : requested;
-  const catalog = yield* modelCatalog(providers);
+  const catalog = yield* modelCatalog(providers, keys.details);
   const agentProvider = (named ? [named] : providers).find((provider) => catalog[provider]?.models.some((candidate) => candidate.id === modelId));
   if (chatgpt && (named ?? agentProvider ?? "openai") === "openai") {
     const plan = yield* chatGPTModels(userId, chatgpt.id);

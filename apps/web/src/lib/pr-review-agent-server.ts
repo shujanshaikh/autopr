@@ -44,7 +44,7 @@ const reviewModel = Effect.fn("pullRequestReview.model")(function* (thread: Doc<
   const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
   const catalog = plan
     ? { openai: yield* chatGPTModels(thread.authorId, plan.id) }
-    : yield* modelCatalog([provider]);
+    : yield* modelCatalog([provider], keys.details);
   const model = catalogModel(catalog, provider, provider === saved ? thread.agentModel : undefined) ?? catalogModel(catalog, provider, undefined);
   if (!model) return yield* new ReviewUnavailable({ message: "The model list has no model for the thread's provider." });
   return yield* userModel(thread.authorId, { provider, model: model.id, chatGPTSessionId: plan?.id });

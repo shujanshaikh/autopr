@@ -405,3 +405,13 @@ describe("Neon AI Gateway", () => {
     expect([claude.redirect, gpt.redirect]).toEqual(["error", "error"]);
   });
 });
+
+describe("Custom endpoint", () => {
+  it("calls the saved address without following redirects", async () => {
+    const { url, headers, body, redirect } = await requestOf("custom", "my-model", undefined, undefined, { address: "https://llm.example.com/v1/" });
+    expect(url).toBe("https://llm.example.com/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(redirect).toBe("error");
+    expect(body).toMatchObject({ model: "my-model" });
+  });
+});

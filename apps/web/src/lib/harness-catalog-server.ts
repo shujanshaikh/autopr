@@ -1,10 +1,11 @@
 import "@tanstack/react-start/server-only";
 
-import { parseModelCatalog, type ModelCatalog } from "@autopr/backend/convex/lib/agentModels";
+import { parseModelCatalog, type ModelCatalog, type ProviderModels } from "@autopr/backend/convex/lib/agentModels";
 import { MODEL_PROVIDERS } from "@autopr/backend/convex/lib/modelProviders";
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { MAX_MODEL_ID_LENGTH, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Clock, Effect, Result, Schema } from "effect";
 
+import type { HarnessKeys } from "#/lib/harness-keys-server";
 import { modelsDevCatalog } from "#/lib/models-dev-server";
 
 const PROVIDER_MODELS_URL = "https://boat.dev/api/provider-models";
@@ -35,15 +36,22 @@ const curatedCatalog = Effect.gen(function* () {
   return catalog;
 });
 
-export const modelCatalog = Effect.fn("modelCatalog")(function* (providers: readonly AgentProvider[]) {
+function typedModels(typed: string): ProviderModels {
+  const ids = [...new Set(typed.split(",").map((id) => id.trim()))].filter((id) => id && id.length <= MAX_MODEL_ID_LENGTH);
+  return { defaultModel: ids[0], models: ids.map((id) => ({ id, label: id, reasoningEfforts: [] })) };
+}
+
+export const modelCatalog = Effect.fn("modelCatalog")(function* (providers: readonly AgentProvider[], details: HarnessKeys["details"]) {
+  const typed: ModelCatalog = Object.fromEntries(providers.flatMap((provider) =>
+    MODEL_PROVIDERS[provider].fields?.models ? [[provider, typedModels(details?.[provider]?.models ?? "")]] : []));
   const listed = providers.filter((provider) => MODEL_PROVIDERS[provider].modelsDev);
   const sources: Effect.Effect<ModelCatalog, Effect.Error<typeof curatedCatalog> | Effect.Error<ReturnType<typeof modelsDevCatalog>>>[] = [
-    ...(listed.length < providers.length ? [curatedCatalog] : []),
+    ...(listed.length + Object.keys(typed).length < providers.length ? [curatedCatalog] : []),
     ...(listed.length > 0 ? [modelsDevCatalog(listed)] : []),
   ];
   const loaded = yield* Effect.all(sources.map((source) => Effect.result(source)), { concurrency: "unbounded" });
   const failures = loaded.filter(Result.isFailure).map(({ failure }) => failure);
-  if (failures[0] && failures.length === loaded.length) return yield* failures[0];
+  if (failures[0] && failures.length === loaded.length && Object.keys(typed).length === 0) return yield* failures[0];
   for (const failure of failures) yield* Effect.logWarning("Some models are missing from the list", failure);
-  return Object.assign(parseModelCatalog(undefined), ...loaded.filter(Result.isSuccess).map(({ success }) => success)) as ModelCatalog;
+  return Object.assign(parseModelCatalog(undefined), typed, ...loaded.filter(Result.isSuccess).map(({ success }) => success)) as ModelCatalog;
 });
