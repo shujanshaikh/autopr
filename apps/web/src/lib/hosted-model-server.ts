@@ -115,11 +115,14 @@ const ErrorBody = z.union([
 
 type Headers = Record<string, string>;
 
-const compatible = (baseURL: string, headers: Headers = {}): HostedModel => (selection, apiKey) => hosted(new OpenAICompatibleChatLanguageModel(selection.model, {
+const withoutRedirects: typeof fetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+
+const compatible = (baseURL: string, headers: Headers = {}, send?: typeof fetch): HostedModel => (selection, apiKey) => hosted(new OpenAICompatibleChatLanguageModel(selection.model, {
   provider: "hosted.chat",
   url: ({ path }) => `${baseURL}${path}`,
   headers: () => ({ ...headers, authorization: `Bearer ${apiKey}` }),
   includeUsage: true,
+  ...(send ? { fetch: send } : {}),
   errorStructure: { errorSchema: ErrorBody, errorToMessage: ({ error }: z.infer<typeof ErrorBody>) => error.message },
 }), selection);
 
@@ -137,13 +140,14 @@ interface MixedApis {
   readonly google?: string;
   readonly headers?: Headers;
   readonly bearer?: boolean;
+  readonly send?: typeof fetch;
 }
 
-function mixedModel(selection: HostedSelection, apiKey: string, { headers, bearer, ...urls }: MixedApis): HarnessModel {
+function mixedModel(selection: HostedSelection, apiKey: string, { headers, bearer, send, ...urls }: MixedApis): HarnessModel {
   const { model, cacheKey, reasoningEffort, api = "chat" } = selection;
   const baseURL = urls[api];
-  if (api === "chat" || !baseURL) return compatible(urls.chat, headers)(selection, apiKey);
-  const settings = { apiKey, baseURL, ...(headers ? { headers } : {}) };
+  if (api === "chat" || !baseURL) return compatible(urls.chat, headers, send)(selection, apiKey);
+  const settings = { apiKey, baseURL, ...(headers ? { headers } : {}), ...(send ? { fetch: send } : {}) };
   if (api === "anthropic") {
     const { apiKey: authToken, ...shared } = settings;
     const claude = createAnthropic(bearer ? { ...shared, authToken } : settings)(model);
@@ -210,6 +214,13 @@ const cloudflareModel: HostedModel = (selection, apiKey) => {
   });
 };
 
+const trimmed = (address = "") => address.replace(/\/+$/, "");
+
+const neonModel: HostedModel = (selection, apiKey) => {
+  const host = trimmed(selection.details?.host);
+  return mixedModel(selection, apiKey, { chat: `${host}/v1`, responses: `${host}/openai/v1`, send: withoutRedirects });
+};
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -238,4 +249,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   azure: azureModel,
   "cloudflare-ai-gateway": cloudflareModel,
   "cloudflare-workers-ai": cloudflareModel,
+  neon: neonModel,
 };

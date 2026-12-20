@@ -12,6 +12,8 @@ export type ModelProvider = {
 
 export const PROVIDER_KINDS = { lab: "Model makers", gateway: "Gateways", host: "Inference hosts" } as const satisfies Record<ModelProvider["kind"], string>;
 
+const PUBLIC_ADDRESS = /^https:\/\/(?![^/]*\.(?:local|localhost|internal|lan|home|corp|arpa)(?:\/|$))(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z](?:[a-z\d-]*[a-z\d])(?:\/[\w.~-]+)*\/?$/i;
+
 const PROVIDERS = {
   anthropic: {
     label: "Anthropic",
@@ -203,6 +205,14 @@ const PROVIDERS = {
     keyPage: "https://dash.cloudflare.com/?to=/:account/settings/api-tokens",
     fields: { account: { label: "Account ID", placeholder: "0123456789abcdef0123456789abcdef", pattern: /^[a-f\d]{32}$/i }, gateway: { label: "Gateway name", placeholder: "default", pattern: /^[\w-]{1,64}$/, optional: true } },
     modelsDev: { id: "cloudflare-workers-ai", defaultModel: "@cf/zai-org/glm-5.3", utilityModel: "@cf/openai/gpt-oss-20b" },
+  },
+  neon: {
+    label: "Neon AI Gateway",
+    kind: "gateway",
+    keyPage: "https://console.neon.tech",
+    fields: { host: { label: "Base URL", placeholder: "https://your-branch-host", pattern: PUBLIC_ADDRESS } },
+    modelsDev: { id: "neon", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5" },
+    defaultApi: "chat",
   },
 } as const satisfies Record<string, ModelProvider>;
 
