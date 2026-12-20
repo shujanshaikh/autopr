@@ -8,6 +8,7 @@ import { fakeActionCtx } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { r2 } from "./lib/r2";
 import {
+  createTurn,
   earlierTurnsCost,
   getOwnedR2UrlsInternal,
   hydrateAssistantParts,
@@ -49,6 +50,23 @@ function context(subject: string) {
 const ids = (rows: unknown) => (rows as Array<{ messageId: string }>).map((row) => row.messageId);
 
 describe("thread message turns", () => {
+  it("only replays the original grant while its reservation is live", async () => {
+    const ctx = context("owner");
+    const reserve = (assistantMessageId: string, agentPersistenceTokenHash: string) => handlerOf(createTurn)(ctx, {
+      projectId: "project-1", threadId: "thread-1", userMessage: { messageId: "same", parts: [] },
+      assistantMessageId, agentPersistenceTokenHash,
+    });
+    const duplicate = { code: "AGENT_TURN_EXISTS", assistantMessageId: "a" };
+    expect(await reserve("a", "grant-a")).toBe("a");
+    await expect(reserve("b", "grant-b")).rejects.toHaveProperty("data", duplicate);
+    await expect(reserve("a", "grant-b")).rejects.toHaveProperty("data", duplicate);
+    expect(await reserve("a", "grant-a")).toBe("a");
+
+    const thread = await ctx.db.query("threads").first();
+    await ctx.db.patch(thread!._id, { run: { status: "queued", assistantMessageId: "a", expiresAt: 0 } });
+    await expect(reserve("a", "grant-a")).rejects.toHaveProperty("data", duplicate);
+  });
+
   it("splits the running turn from the turns before it", async () => {
     const ctx = context("owner");
     expect(ids(await handlerOf(listEarlierTurns)(ctx, { threadId: "thread-1" }))).toEqual(["u1", "a1"]);

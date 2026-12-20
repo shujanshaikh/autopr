@@ -6,11 +6,11 @@ import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { catalogModel, PROVIDER_LABELS, selectAgentReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
-import { r2KeyOf, stripAutoprMetadata } from "@autopr/shared/prompt-file-part";
+import { r2KeyOf } from "@autopr/shared/prompt-file-part";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { UIMessage } from "ai";
 import { ConvexError } from "convex/values";
-import { Clock, Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema, Struct } from "effect";
 import { nanoid } from "nanoid";
 
 import { createAgentPersistenceGrant } from "#/lib/agent-persistence";
@@ -21,7 +21,7 @@ import { userGitConventions } from "#/lib/git-conventions-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
-import { ConvexCallError, ConvexServer } from "#/lib/convex-server";
+import { type ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
 import { resolveThreadModelRequest } from "#/lib/thread-agent-settings";
 import { prepareThreadMachine } from "#/lib/thread-machine-server";
@@ -35,7 +35,7 @@ import {
   type PilotRunContext,
   type TurnModel,
 } from "#/lib/trigger-agent-contract";
-import { lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
+import { isTriggerRunVisibilityPending, lookupTriggerAgentRun, reconcileThreadWithTriggerRun, triggerCall } from "#/lib/trigger-agent-run-server";
 import type { agentTask } from "#/trigger/agent";
 
 export type ThreadParams = { projectId: string; threadId: string };
@@ -44,17 +44,6 @@ export interface AgentTurnInput extends AgentChatClientInput {
   readonly message: UIMessage;
   readonly automatic?: { readonly wakeKey: string; readonly feedbackCursor?: string };
 }
-
-const TurnConflictData = Schema.Struct({
-  code: Schema.Literals([
-    "AGENT_RUN_ACTIVE",
-    "GIT_OPERATION_ACTIVE",
-    "AUTOPILOT_WAKE_STALE",
-    "PILOT_WAKE_STALE",
-    "SUBAGENT_WAKE_STALE",
-    "THREAD_MACHINE_DELETING",
-  ]),
-});
 
 const turnConflictMessages = {
   AGENT_RUN_ACTIVE: "An agent run is already active for this thread.",
@@ -65,39 +54,64 @@ const turnConflictMessages = {
   THREAD_MACHINE_DELETING: "This thread's machine is being deleted.",
 };
 
-const turnConflict = <E>(error: E) => {
-  const cause = error instanceof ConvexCallError ? error.cause : undefined;
-  const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflictData)(cause.data) : Option.none();
-  return Option.match(conflict, {
-    onNone: () => error,
-    onSome: ({ code }) => new ApiError({ status: 409, code, message: turnConflictMessages[code] }),
-  });
-};
+const TurnConflict = Schema.Union([
+  Schema.Struct({ code: Schema.Literals(Struct.keys(turnConflictMessages)) }),
+  Schema.Struct({ code: Schema.Literal("AGENT_TURN_EXISTS"), assistantMessageId: Schema.String }),
+]);
 
-const RunMetadata = Schema.Struct({
-  userMessageId: Schema.optional(Schema.Unknown),
-  assistantMessageId: Schema.optional(Schema.Unknown),
+const turnConflict = Effect.fnUntraced(function* (error: ConvexCallError) {
+  const { cause } = error;
+  const conflict = cause instanceof ConvexError ? Schema.decodeUnknownOption(TurnConflict)(cause.data) : Option.none();
+  if (Option.isNone(conflict)) return yield* error;
+  const { code } = conflict.value;
+  if (code === "AGENT_TURN_EXISTS") return conflict.value;
+  return yield* new ApiError({ status: 409, code, message: turnConflictMessages[code] });
 });
 
-const refreshR2FileUrlsForMessages = Effect.fnUntraced(function* (messages: ReadonlyArray<UIMessage>) {
-  const keys = Array.from(new Set(messages.flatMap((message) =>
-    message.parts.flatMap((part) => {
-      if (part.type !== "file") return [];
-      const key = r2KeyOf(part);
-      return key ? [key] : [];
+const turnExists = () =>
+  Effect.fail(new ApiError({ status: 409, code: "AGENT_TURN_EXISTS", message: "This message has already been submitted." }));
+
+const existingTurn = Effect.fn("existingTurn")(function* (params: ThreadParams, assistantMessageId: string) {
+  const convex = yield* ConvexServer;
+  const readThread = convex.query(api.threads.get, { threadId: params.threadId });
+  let thread = yield* readThread;
+  for (let delay = 100; thread?.run; delay = Math.min(delay * 2, 1_500)) {
+    const { run } = thread;
+    if (run.assistantMessageId !== assistantMessageId) return yield* turnExists();
+    if (run.status === "running") return { runId: run.runId, assistantMessageId };
+    const remaining = run.expiresAt - (yield* Clock.currentTimeMillis);
+    if (remaining <= 0) return yield* turnExists();
+    thread = yield* readThread.pipe(
+      Effect.delay(delay),
+      Effect.timeoutOrElse({ duration: remaining, orElse: turnExists }),
+    );
+  }
+  if (thread?.lastRun) {
+    const { runId } = thread.lastRun;
+    const lookup = yield* lookupTriggerAgentRun(runId, params).pipe(Effect.orElseSucceed(() => undefined));
+    if (lookup?.status === "found" && lookup.run.metadata?.assistantMessageId === assistantMessageId) {
+      return { runId, assistantMessageId };
+    }
+  }
+  return yield* turnExists();
+}, Effect.timeoutOrElse({ duration: "10 seconds", orElse: turnExists }));
+
+const turnPrompt = Effect.fnUntraced(function* ({ parts }: UIMessage) {
+  const files = parts.flatMap((part) => {
+    const key = r2KeyOf(part);
+    return key && part.type === "file" ? [{ key, part }] : [];
+  });
+  const signed = files.length
+    ? yield* ConvexServer.use((convex) => convex.query(api.imageUploads.getUrls, { keys: files.map(({ key }) => key) }))
+    : [];
+  const urls = new Map(signed.map(({ key, url }) => [key, url]));
+  return {
+    text: parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n"),
+    files: files.flatMap(({ key, part }) => {
+      const url = urls.get(key);
+      return url ? [{ url, mediaType: part.mediaType, ...(part.filename ? { filename: part.filename } : {}) }] : [];
     }),
-  )));
-  const urls = new Map((keys.length > 0
-    ? yield* ConvexServer.use((convex) => convex.query(api.imageUploads.getUrls, { keys }))
-    : []).map(({ key, url }) => [key, url]));
-  return messages.map((message) => ({
-    ...message,
-    parts: message.parts.map((part) => {
-      const key = part.type === "file" ? r2KeyOf(part) : undefined;
-      if (!key || part.type !== "file") return stripAutoprMetadata(part);
-      return stripAutoprMetadata({ ...part, url: urls.get(key) ?? part.url });
-    }),
-  }));
+  };
 });
 
 const loadPilotRunContext = Effect.fn("loadPilotRunContext")(function* (thread: Doc<"threads">) {
@@ -137,14 +151,15 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
   if (currentRunId) {
     const lookup = yield* lookupTriggerAgentRun(currentRunId, params);
     if (lookup.status === "found" && !lookup.run.isCompleted) {
-      const metadata = Schema.decodeUnknownOption(RunMetadata)(lookup.run.metadata ?? {});
-      if (Option.isSome(metadata) && metadata.value.userMessageId === input.message.id) {
-        const { assistantMessageId } = metadata.value;
+      if (lookup.run.metadata?.userMessageId === input.message.id) {
+        const { assistantMessageId } = lookup.run.metadata;
         return { runId: currentRunId, assistantMessageId: typeof assistantMessageId === "string" ? assistantMessageId : undefined };
       }
       return yield* new ApiError({ status: 409, code: "AGENT_RUN_ACTIVE", message: "An agent run is already active for this thread." });
     }
-    yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    if (lookup.status !== "not-found" || !isTriggerRunVisibilityPending(thread, currentRunId, yield* Clock.currentTimeMillis)) {
+      yield* reconcileThreadWithTriggerRun(threadId, currentRunId, lookup.status === "found" ? lookup.run : null);
+    }
   }
 
   const requestedModel = resolveThreadModelRequest(thread, input);
@@ -166,33 +181,32 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
 
   const parentThreadId = thread.parentThreadId;
   const machineThreadId = machineOwnerId(thread);
-  const requestedAssistantMessageId = nanoid();
-  const [machine, pullRequestCi] = yield* Effect.gen(function* () {
-    const machineThread = machineThreadId
-      ? (yield* loadThread({ projectId, threadId: machineThreadId })).thread
-      : thread;
-    return yield* Effect.all([
-      prepareThreadMachine(project, machineThread),
-      loadThreadPullRequestCiContext({ project, thread: machineThread }),
-    ], { concurrency: "unbounded" });
-  });
+  const machineThread = machineThreadId
+    ? (yield* loadThread({ projectId, threadId: machineThreadId })).thread
+    : thread;
+  const [machine, pullRequestCi] = yield* Effect.all([
+    prepareThreadMachine(project, machineThread),
+    loadThreadPullRequestCiContext({ project, thread: machineThread }),
+  ], { concurrency: "unbounded" });
 
   const userMessage = input.message;
   const persistenceGrant = yield* createAgentPersistenceGrant;
-  const [assistantMessageId, [promptMessage], startedAt] = yield* Effect.all([
-    convex.mutation(api.messages.createTurn, {
-      projectId,
-      threadId,
-      userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
-      assistantMessageId: requestedAssistantMessageId,
-      agentPersistenceTokenHash: persistenceGrant.tokenHash,
-      automatic: input.automatic,
-    }).pipe(Effect.mapError(turnConflict)),
-    refreshR2FileUrlsForMessages([userMessage]),
-    Clock.currentTimeMillis,
+  const startedAt = yield* Clock.currentTimeMillis;
+  const reservation = yield* convex.mutation(api.messages.createTurn, {
+    projectId,
+    threadId,
+    userMessage: { messageId: userMessage.id, parts: userMessage.parts, metadata: userMessage.metadata },
+    assistantMessageId: nanoid(),
+    agentPersistenceTokenHash: persistenceGrant.tokenHash,
+    automatic: input.automatic,
+  }).pipe(Effect.catchTag("ConvexCallError", turnConflict));
+  if (typeof reservation !== "string") return yield* existingTurn(params, reservation.assistantMessageId);
+  const assistantMessageId = reservation;
+  const [idempotencyKey, reserved, prompt] = yield* Effect.all([
+    triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" })),
+    convex.query(api.threads.get, { threadId }),
+    turnPrompt(userMessage),
   ], { concurrency: "unbounded" });
-  const idempotencyKey = yield* triggerCall(() => idempotencyKeys.create(["agent", threadId, assistantMessageId], { scope: "global" }));
-  const reserved = yield* convex.query(api.threads.get, { threadId });
   const [pilot, mainThreadNote, gitConventionsNote] = yield* Effect.all([
     loadPilotRunContext(reserved ?? thread),
     parentThreadId ? mainThreadExchange(parentThreadId) : Effect.succeed(undefined),
@@ -222,10 +236,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
         ...(mainThreadNote ? { mainThreadNote } : {}),
         ...(gitConventionsNote ? { gitConventionsNote } : {}),
       },
-      prompt: {
-        text: promptText(promptMessage ?? userMessage),
-        files: promptFiles(userMessage, promptMessage),
-      },
+      prompt,
     },
     {
       idempotencyKey,
@@ -271,16 +282,3 @@ const mainThreadExchange = Effect.fnUntraced(function* (parentThreadId: string) 
   const latest = crewTranscript(rows).slice(0, MAX_MAIN_THREAD_NOTE_CHARS);
   return `The main thread's latest exchange:\n${latest}\nUse thread_read with the main thread's ID ${parentThreadId} to read more of it.`;
 });
-
-function promptText(message: UIMessage) {
-  return message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");
-}
-
-function promptFiles(sent: UIMessage, signed: UIMessage | undefined) {
-  return sent.parts.flatMap((part, index) => {
-    const url = r2KeyOf(part) ? signed?.parts[index] : undefined;
-    return part.type === "file" && url?.type === "file"
-      ? [{ url: url.url, mediaType: part.mediaType, ...(part.filename ? { filename: part.filename } : {}) }]
-      : [];
-  });
-}
