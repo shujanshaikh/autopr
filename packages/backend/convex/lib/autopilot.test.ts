@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { Doc } from "../_generated/dataModel";
 import {
   AUTOPILOT_MAX_TURNS_PER_HEAD,
   AUTOPILOT_REVIEW_TIMEOUT_MS,
+  autopilotFollowUp,
   autopilotWakeCandidates,
   decideAutopilotWake,
   initialAutopilotState,
@@ -65,6 +67,24 @@ describe("pullRequestReadiness", () => {
     expect(shouldRequestReview({ ...review, status: "failed", attempts: 2 }, "a1", 0)).toBe(false);
   });
 
+});
+
+describe("autopilotFollowUp", () => {
+  it("suppresses a pending wake on failure only for a stopped automatic run", () => {
+    const run = { status: "running", runId: "run-1", assistantMessageId: "auto-1" } as const;
+    const thread = {
+      threadId: "thread-1",
+      authorId: "owner",
+      autopilot: { ...state, pendingWake: true, automaticAssistantMessageId: run.assistantMessageId },
+    } as Doc<"threads">;
+    const failure = { runId: run.runId, outcome: "failed", canPublish: false } as const;
+    const stopped = { ...run, stopped: true };
+
+    expect(autopilotFollowUp({ ...thread, run: stopped }, failure)).toBeNull();
+    expect(autopilotFollowUp({ ...thread, run }, failure)).toMatchObject({ automatic: false });
+    expect(autopilotFollowUp({ ...thread, run: { ...stopped, assistantMessageId: "user-1" } }, failure))
+      .toMatchObject({ automatic: false });
+  });
 });
 
 describe("decideAutopilotWake", () => {

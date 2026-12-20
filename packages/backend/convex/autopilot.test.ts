@@ -12,6 +12,7 @@ import {
   markRunFinishedFromAgentInternal,
   markRunStarted,
   recordAgentRunIssue,
+  recordAgentRunIssueFromAgentInternal,
   type RunFinishedFromAgent,
   stopActiveTurn,
 } from "./threads";
@@ -93,6 +94,31 @@ describe("autopilot", () => {
       .toEqual({ action: "start", wake: ciWake });
   });
 
+  it.each([
+    { kind: "automatic", automatic: { wakeKey: ciWake.key }, followUp: null },
+    { kind: "user", automatic: undefined, followUp: { automatic: false } },
+  ])("handles a pending conflict when a stopped $kind run reports an error", async ({ automatic, followUp }) => {
+    const { owner, thread } = context();
+    const { threadId, assistantMessageId } = autoGrant;
+    const runId = "run-1";
+    await created(owner, { threadId, branch: "feature", url: "u", number: 7 });
+    if (automatic) {
+      await observed(owner, { threadId, feedbackCursor: cursorOf(thread), headSha: "a1", readiness: ciFailed, candidates: [ciWake] });
+    }
+    await turn(owner, { ...autoTurn, automatic });
+    await started(owner, { threadId, runId, assistantMessageId });
+    expect(await observed(owner, {
+      threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+      readiness: { status: "needs_fix", reason: "conflict" }, candidates: [{ kind: "conflict", key: "conflict:a1" }],
+    })).toEqual({ action: "queue" });
+    expect(await handlerOf(stopActiveTurn)(owner, { threadId, runId })).toBe(runId);
+    const result = await handlerOf(recordAgentRunIssueFromAgentInternal)(owner, {
+      ...autoGrant, issue: { runId, message: "Model error", occurredAt: Date.now() },
+    });
+    expect(result).toMatchObject({ autopilot: followUp });
+    if (automatic) expect(await finishedByUser(owner, { threadId, runId })).toBeNull();
+  });
+
   it("puts a busy start back to pending without spending a turn or moving the feedback cursor", async () => {
     const { owner, thread } = context();
     await created(owner, { threadId: "thread-1", branch: "feature", url: "u", number: 7 });
@@ -151,6 +177,23 @@ describe("autopilot", () => {
     await turn(owner, { ...autoTurn, automatic: { wakeKey: ciWake.key } });
     return { owner, thread, run: { threadId, assistantMessageId, runId: "run-auto" } };
   }
+
+  it("discards a stopped automatic run's wake when the session omits the run ID", async () => {
+    const { owner, thread, run } = await queueAutomaticTurn();
+    const { threadId } = run;
+    await started(owner, run);
+    expect(await handlerOf(stopActiveTurn)(owner, run)).toBe(run.runId);
+    expect(await observed(owner, {
+      threadId, feedbackCursor: cursorOf(thread), headSha: "a1",
+      readiness: { status: "needs_fix", reason: "conflict" }, candidates: [{ kind: "conflict", key: "conflict:a1" }],
+    })).toEqual({ action: "queue" });
+    await finishedByUser(owner, { threadId });
+
+    const next = userTurn("user-1");
+    await turn(owner, next);
+    await started(owner, { threadId, runId: "run-user", assistantMessageId: next.assistantMessageId });
+    expect(await finishedByUser(owner, { threadId, runId: "run-user" })).toBeNull();
+  });
 
   it("still publishes if the session finishes before the worker reports success", async () => {
     const { owner, thread, run } = await queueAutomaticTurn();

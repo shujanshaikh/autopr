@@ -1,3 +1,4 @@
+import { activeRun } from "@autopr/shared/thread-run";
 import { type Infer, v } from "convex/values";
 
 import type { Doc } from "../_generated/dataModel";
@@ -227,6 +228,11 @@ export function autopilotPublishOperationId(runId: string) {
   return `autopilot-${runId}`;
 }
 
+export function isStoppedAutomaticRun(thread: Doc<"threads">, runId: string | undefined) {
+  const run = activeRun(thread);
+  return run?.stopped === true && run.runId === runId && run.assistantMessageId === thread.autopilot?.automaticAssistantMessageId;
+}
+
 export function autopilotFollowUp(thread: Doc<"threads">, run: {
   runId: string;
   outcome: RunOutcome;
@@ -240,7 +246,7 @@ export function autopilotFollowUp(thread: Doc<"threads">, run: {
   const automaticRun = run.assistantMessageId !== undefined && state.automaticAssistantMessageId === run.assistantMessageId;
   if (run.outcome === "cancelled" && (automaticRun || !state.pendingWake)) return null;
   const automatic = run.outcome === "succeeded" && run.canPublish && automaticRun;
-  return automatic || state.pendingWake
+  return automatic || (state.pendingWake && !isStoppedAutomaticRun(thread, runId))
     ? {
         threadId: thread.threadId,
         authorId: thread.authorId,
