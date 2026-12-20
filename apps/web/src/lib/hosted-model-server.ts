@@ -127,4 +127,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   groq: groqModel,
   cerebras: cerebrasModel,
   togetherai: compatible("https://api.together.ai/v1"),
+  minimax: compatible("https://api.minimax.io/v1"),
 };

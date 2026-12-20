@@ -102,6 +102,12 @@ const PROVIDERS = {
     keyPage: "https://api.together.ai/settings/projects/~current/api-keys",
     modelsDev: { id: "togetherai", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
   },
+  minimax: {
+    label: "MiniMax",
+    kind: "lab",
+    keyPage: "https://platform.minimax.io/user-center/basic-information/interface-key",
+    modelsDev: { id: "minimax", defaultModel: "MiniMax-M4", utilityModel: "MiniMax-M3.1-Flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
