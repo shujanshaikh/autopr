@@ -66,6 +66,13 @@ const runTurn = async (ctx: unknown, threadId: string, id: string, metadata?: un
   return await finished(ctx, { threadId, runId: `run-${id}` });
 };
 
+const finishChild = async (ctx: unknown, id = "child") => {
+  const child = await draftChild(ctx, "parent", id);
+  await placed(ctx, { threadId: child.threadId, placement: "shared" });
+  await runTurn(ctx, child.threadId, id);
+  return child;
+};
+
 describe("subagents", () => {
   it("drafts numbered children that inherit the parent's model and nest at most three levels", async () => {
     const { ctx, thread } = context();
@@ -194,9 +201,7 @@ describe("subagents", () => {
 
   it("reports a finished turn to the parent once, and a stopped turn not at all", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "first");
+    const child = await finishChild(ctx);
 
     expect(thread(child.threadId).subagent).toMatchObject({ rest: "done", reportAt: expect.any(Number) });
     expect(await handlerOf(wakeTargets)(ctx, { threadId: child.threadId })).toEqual({ authorId: "owner", organizationId: "org-1", threadIds: ["parent"] });
@@ -224,22 +229,17 @@ describe("subagents", () => {
 
   it("rejects overlapping wakes after the parent finishes without consuming fresh reports", async () => {
     const { ctx, rows, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "child");
+    await finishChild(ctx);
     const first = await parentReports(ctx);
-    const stale = await parentReports(ctx);
 
-    const sibling = await draftChild(ctx, "parent", "Review docs");
-    await placed(ctx, { threadId: sibling.threadId, placement: "shared" });
-    await runTurn(ctx, sibling.threadId, "sibling");
+    const sibling = await finishChild(ctx, "sibling");
     const mixed = await parentReports(ctx);
     await runTurn(ctx, "parent", "first", subagentReportMetadata(first));
 
     const fresh = await parentReports(ctx);
     expect(fresh).toMatchObject([{ threadId: sibling.threadId }]);
     const superseded = fresh.map((report) => ({ ...report, reportedAt: report.reportedAt - 1 }));
-    for (const reports of [stale, mixed, superseded]) {
+    for (const reports of [first, mixed, superseded]) {
       await expect(message(ctx, "parent", "late", subagentReportMetadata(reports)))
         .rejects.toMatchObject({ data: { code: "SUBAGENT_WAKE_STALE" } });
     }
@@ -269,9 +269,7 @@ describe("subagents", () => {
     await finished(ctx, { threadId: nested.threadId, runId: "run-nested" });
     expect(await handlerOf(wakeTargets)(ctx, { threadId: nested.threadId })).toMatchObject({ threadIds: [child.threadId] });
     const pending = await handlerOf(pendingReports)(ctx, { threadId: child.threadId }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
-    await message(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
-    await started(ctx, { threadId: child.threadId, runId: "run-report", assistantMessageId: "assistant-report" });
-    await finished(ctx, { threadId: child.threadId, runId: "run-report" });
+    await runTurn(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
     expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
   });
 
@@ -293,9 +291,7 @@ describe("subagents", () => {
 
   it("does not restart a stopped thread for reports that are still waiting", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "child");
+    await finishChild(ctx);
     const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
     const finishFromAgent = async (id: string, stop: boolean) => {
       await turn(ctx, {
@@ -316,9 +312,7 @@ describe("subagents", () => {
 
   it("stops taking subagent reports after too many turns without the user or the parent", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    await runTurn(ctx, child.threadId, "child");
+    const child = await finishChild(ctx);
     await ctx.db.patch(thread("parent")._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
     await expect(message(ctx, "parent", "report", subagentReportMetadata(await parentReports(ctx))))
       .rejects.toMatchObject({ data: { code: "SUBAGENT_WAKE_STALE" } });
