@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { parseModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { Effect, Option } from "effect";
 
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
@@ -23,7 +24,7 @@ const harnessStatus = Effect.gen(function* () {
     keys: harnessKeyHints(keys),
     chatgpt,
     chatgptDevice: keys.chatgpt ? Boolean(keys.chatgpt.codexAccountId) : deviceLoginEnabled(),
-    catalog: active ? { anthropic: base?.anthropic ?? { models: [] }, openai: plan ?? { models: [] } } : base,
+    catalog: active ? { ...(base ?? parseModelCatalog(undefined)), openai: plan ?? { models: [] } } : base,
   }, { headers: NO_STORE_HEADERS });
 });
 

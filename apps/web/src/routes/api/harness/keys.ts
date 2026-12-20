@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { Effect, Schema } from "effect";
 
 import { ApiError, decodeBody, NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
 import { harnessKeyHints, readHarnessKeys, removeHarnessKey, saveHarnessKey } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
 
-const KeyName = Schema.Literals(["anthropic", "openai"]);
+const KeyName = Schema.Literals(AGENT_PROVIDERS);
 const invalid = new ApiError({ status: 400, code: "INVALID_HARNESS_KEY_REQUEST", message: "Send a key name and value." });
 
 const respondWithKeys = (userId: string) =>

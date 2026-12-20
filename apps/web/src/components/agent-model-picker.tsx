@@ -15,8 +15,7 @@ import { cn } from "@autopr/ui/lib/utils";
 import { ChevronDown, ChevronUp, Plus, Star } from "@autopr/ui/components/icons";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref, type RefObject } from "react";
 
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 import { CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
 import { useFavoriteModels } from "#/lib/favorite-models";
 import {
@@ -26,7 +25,7 @@ import {
   selectAgentReasoningEffort,
   type AgentModelOption,
 } from "@autopr/backend/convex/lib/agentModels";
-import { AGENT_PROVIDERS, type AgentProvider, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { AGENT_PROVIDERS, type ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 
 const FAVORITE_PREFIX = "favorite:";
 const AIM_DELAY_MS = 250;
@@ -383,15 +382,4 @@ function ReasoningSlider({ reasoning }: { reasoning: Reasoning }) {
       </div>
     </div>
   );
-}
-
-function ProviderLogo({
-  provider,
-  className,
-}: {
-  provider?: AgentProvider;
-  className?: string;
-}) {
-  if (provider === "anthropic") return <AnthropicLogo className={className} />;
-  return <OpenAILogo className={className} />;
 }

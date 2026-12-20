@@ -2,6 +2,7 @@ import {
   AGENT_PROVIDERS,
   isAgentProvider,
   isReasoningEffort,
+  REASONING_EFFORTS,
   type AgentProvider,
   type ReasoningEffort,
 } from "./projectSettings";
@@ -9,12 +10,18 @@ import {
 export const PROVIDER_LABELS: Record<AgentProvider, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
+  google: "Google",
 };
 
-const CATALOG_SOURCES: Record<AgentProvider, { key: string; credential: string; idPrefix: string }> = {
+type CatalogSource = { key: string; credential: string; idPrefix: string; vendorKey?: string };
+
+const CATALOG_SOURCES: Record<AgentProvider, CatalogSource> = {
   anthropic: { key: "claude-code", credential: "anthropic-api-key", idPrefix: "claude-" },
   openai: { key: "codex", credential: "openai-api-key", idPrefix: "" },
+  google: { key: "pi", credential: "gemini-api-key", idPrefix: "gemini-", vendorKey: "antigravity" },
 };
+
+const RETIRED_MODELS: ReadonlySet<string> = new Set(["gemini-4-argon"]);
 
 export type CatalogModel = {
   chatgpt?: boolean;
@@ -29,6 +36,13 @@ const GPT_6_1_TERRA: CatalogModel = {
   label: "GPT-6.1 Terra",
   reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
   defaultReasoningEffort: "medium",
+};
+
+const GEMINI_HELIUM: CatalogModel = {
+  id: "gemini-helium",
+  label: "Gemini Helium",
+  reasoningEfforts: ["low", "medium", "high", "xhigh"],
+  defaultReasoningEffort: "high",
 };
 
 export type ProviderModels = {
@@ -54,31 +68,40 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-function parseModel(value: unknown, source: (typeof CATALOG_SOURCES)[AgentProvider]): { listedAs: string; model: CatalogModel } | undefined {
+function parseEfforts(value: unknown) {
+  const effort = record(value);
+  const supported = Array.isArray(effort?.supported) ? effort.supported.filter(isReasoningEffort) : [];
+  return { supported, preferred: isReasoningEffort(effort?.default) && supported.includes(effort.default) ? effort.default : undefined };
+}
+
+function parseModel(value: unknown, source: CatalogSource, vendorModels: readonly unknown[]): { listedAs: string; model: CatalogModel } | undefined {
   const entry = record(value);
   const listedAs = text(entry?.id);
   const id = text(entry?.sdkId) ?? listedAs;
   const credentials = Array.isArray(entry?.credentialIds) ? entry.credentialIds : [];
-  if (!listedAs || !id?.startsWith(source.idPrefix) || !credentials.includes(source.credential)) return undefined;
-  const effort = record(entry?.reasoningEffort);
-  const supported = Array.isArray(effort?.supported) ? effort.supported.filter(isReasoningEffort) : [];
+  if (!listedAs || !id?.startsWith(source.idPrefix) || !credentials.includes(source.credential) || RETIRED_MODELS.has(id)) return undefined;
+  const listed = parseEfforts(entry?.reasoningEffort);
+  const vendor = parseEfforts(record(vendorModels.find((model) => record(model)?.id === id))?.reasoningEffort);
+  const defaultReasoningEffort = vendor.preferred ?? listed.preferred;
   return {
     listedAs,
     model: {
       id,
       label: text(entry?.label) ?? id,
-      reasoningEfforts: supported,
-      ...(isReasoningEffort(effort?.default) && supported.includes(effort.default) ? { defaultReasoningEffort: effort.default } : {}),
+      reasoningEfforts: vendor.supported.length > 0
+        ? REASONING_EFFORTS.filter((effort) => listed.supported.includes(effort) || vendor.supported.includes(effort))
+        : listed.supported,
+      ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
     },
   };
 }
 
-function withTerra(openai: ProviderModels): ProviderModels {
-  const { models } = openai;
-  if (models.length === 0 || models.some((model) => model.id === GPT_6_1_TERRA.id)) return openai;
-  const sol = models.findIndex((model) => model.id === "gpt-6.1-sol");
-  const at = sol < 0 ? models.length : sol;
-  return { ...openai, models: [...models.slice(0, at), GPT_6_1_TERRA, ...models.slice(at)] };
+function withUnlisted(provider: ProviderModels, unlisted: CatalogModel, before: string): ProviderModels {
+  const { models } = provider;
+  if (models.length === 0 || models.some((model) => model.id === unlisted.id)) return provider;
+  const found = models.findIndex((model) => model.id === before);
+  const at = found < 0 ? models.length : found;
+  return { ...provider, models: [...models.slice(0, at), unlisted, ...models.slice(at)] };
 }
 
 export function parseModelCatalog(value: unknown): ModelCatalog {
@@ -86,12 +109,19 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
   const parse = (provider: AgentProvider): ProviderModels => {
     const source = CATALOG_SOURCES[provider];
     const entry = record(providers?.[source.key]);
-    const listed = (Array.isArray(entry?.models) ? entry.models : []).flatMap((model) => parseModel(model, source) ?? []);
+    const vendor = source.vendorKey ? record(providers?.[source.vendorKey]) : undefined;
+    const vendorModels = Array.isArray(vendor?.models) ? vendor.models : [];
+    const choices = source.vendorKey ? vendor : entry;
+    const listed = (Array.isArray(entry?.models) ? entry.models : []).flatMap((model) => parseModel(model, source, vendorModels) ?? []);
     const models = listed.map(({ model }) => model).filter((model, index, all) => all.findIndex((other) => other.id === model.id) === index);
-    const idOf = (listedAs: unknown) => listed.find((candidate) => candidate.listedAs === listedAs)?.model.id;
-    return { defaultModel: idOf(entry?.default) ?? models[0]?.id, utilityModel: idOf(entry?.utility), models };
+    const idOf = (listedAs: unknown) => listed.find((candidate) => candidate.listedAs === listedAs || candidate.model.id === listedAs)?.model.id;
+    return { defaultModel: idOf(choices?.default) ?? models[0]?.id, utilityModel: idOf(choices?.utility), models };
   };
-  return { anthropic: parse("anthropic"), openai: withTerra(parse("openai")) };
+  return {
+    anthropic: parse("anthropic"),
+    openai: withUnlisted(parse("openai"), GPT_6_1_TERRA, "gpt-6.1-sol"),
+    google: withUnlisted(parse("google"), GEMINI_HELIUM, "gemini-4-hydrogen"),
+  };
 }
 
 export function catalogModel(catalog: Partial<ModelCatalog> | undefined, provider: AgentProvider, modelId: string | undefined) {

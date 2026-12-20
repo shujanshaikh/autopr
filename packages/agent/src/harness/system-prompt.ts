@@ -2,7 +2,7 @@ import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
 
 import { SUBAGENT_TOOL_GUIDELINES } from "../subagents";
 
-export type ModelFamily = "claude" | "gpt";
+export type ModelFamily = "claude" | "gpt" | "gemini";
 
 const TOOLS: Record<string, readonly string[]> = {
   read: ["Use read to look at files instead of cat or sed. Read a file before you change it."],
@@ -34,6 +34,10 @@ const FINISHING: Record<ModelFamily, readonly string[]> = {
   gpt: [
     "Persist until you have completed the task the user asked for. If your reply would end with a plan or a suggested next step, take that step yourself instead.",
     "Make reasonable, reversible assumptions and state them. Ask only when you are concretely blocked or the next action is destructive.",
+  ],
+  gemini: [
+    "Keep working until everything the user asked for is done and checked. Do not give up while there is another reasonable way to get there, and do not stop at a plan.",
+    "Retry an error that says it is temporary. After any other error, change your assumptions or the approach instead of repeating the call.",
   ],
 };
 

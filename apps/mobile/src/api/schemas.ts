@@ -21,8 +21,8 @@ const HarnessModels = Schema.Struct({
 });
 
 export const HarnessStatus = Schema.Struct({
-  keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint }),
-  catalog: Schema.NullOr(Schema.Struct({ anthropic: HarnessModels, openai: HarnessModels })),
+  keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint, google: HarnessKeyHint }),
+  catalog: Schema.NullOr(Schema.Struct({ anthropic: HarnessModels, openai: HarnessModels, google: HarnessModels })),
 });
 export type HarnessStatus = typeof HarnessStatus.Type;
 

@@ -14,6 +14,7 @@ const usage = (input: { fresh: number; read?: number; write?: number }, output: 
   raw,
 }) as LanguageModelUsage;
 
+const neon = { input: 3, output: 15, cache_read: 0.15 };
 const opus = { input: 4, output: 20, cache_read: 0.2, cache_write: 5 };
 
 describe("stepCost", () => {
@@ -39,10 +40,11 @@ describe("modelListing", () => {
     vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
     expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({});
 
-    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus, limit: { context: 1_000_000, output: 128_000 } }, "claude-split": { limit: { context: 400_000, input: 272_000 } } } } }));
+    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus, limit: { context: 1_000_000, output: 128_000 } }, "claude-split": { limit: { context: 400_000, input: 272_000 } } } }, google: { models: { "gemini-4-neon": { cost: neon, limit: { context: 1_048_576, output: 65_536 } } } } }));
     expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({ price: opus, inputLimit: 1_000_000 });
     expect(yield* modelListing("anthropic", "claude-split")).toEqual({ inputLimit: 272_000 });
     expect(yield* modelListing("anthropic", "claude-unlisted")).toEqual({});
     expect(yield* modelListing("openai", "gpt-6.2-sol")).toEqual({});
+    expect(yield* modelListing("google", "gemini-4-neon")).toEqual({ price: neon, inputLimit: 1_048_576 });
   }));
 });

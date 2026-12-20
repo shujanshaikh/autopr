@@ -10,7 +10,7 @@ export const reasoningEffortValidator = v.string();
 
 export const requestedReasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
 
-export const AGENT_PROVIDERS = ["anthropic", "openai"] as const;
+export const AGENT_PROVIDERS = ["anthropic", "openai", "google"] as const;
 
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 

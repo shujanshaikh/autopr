@@ -9,8 +9,7 @@ import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { ChevronDown, ChevronRight, CornerDownRight, GitPullRequest } from "@autopr/ui/components/icons";
 import { type ReactNode, useMemo, useState } from "react";
 
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 
 export type ThreadSubagent = FunctionReturnType<typeof api.subagents.tree>[number];
 
@@ -94,12 +93,6 @@ export function subagentTree(subagents: ReadonlyArray<ThreadSubagent>): Subagent
   return newestFirst(roots);
 }
 
-function ProviderLogo({ provider }: { provider: string | undefined }) {
-  if (!isAgentProvider(provider)) return null;
-  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
-  return <Logo className="size-3 shrink-0 opacity-75" />;
-}
-
 function SubagentRow({ subagent, onOpen }: { subagent: ThreadSubagent; onOpen?: OpenSubagent | undefined }) {
   const age = formatRelativeTime(subagent.updatedAt);
   const content = (
@@ -111,7 +104,7 @@ function SubagentRow({ subagent, onOpen }: { subagent: ThreadSubagent; onOpen?: 
           <span className="min-w-0 truncate text-foreground/90">{subagent.title}</span>
         </span>
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground/65">
-          <ProviderLogo provider={subagent.provider} />
+          {isAgentProvider(subagent.provider) ? <ProviderLogo provider={subagent.provider} className="size-3 shrink-0 opacity-75" /> : null}
           {subagent.model ? <span className="min-w-0 truncate">{subagent.model}</span> : null}
           {subagent.model && age ? <span aria-hidden="true">·</span> : null}
           {age ? <span className="shrink-0 tabular-nums">{age}</span> : null}

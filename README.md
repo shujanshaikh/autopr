@@ -17,7 +17,7 @@ Autopr is an open-source cloud coding agent for web and mobile. Each thread gets
 
 ## What you need
 
-- An [Anthropic](https://platform.claude.com/settings/keys) or [OpenAI](https://platform.openai.com/api-keys) API key. It never enters a thread's machine.
+- An [Anthropic](https://platform.claude.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys) or [Google](https://aistudio.google.com/api-keys) API key. It never enters a thread's machine.
 - A [Boat](https://boat.dev) account, which runs the machines and bills you directly.
 - A GitHub account.
 

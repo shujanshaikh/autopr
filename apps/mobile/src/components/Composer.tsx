@@ -11,8 +11,7 @@ import {
 } from "./ComposerToolbar";
 import { GlassSurface } from "./GlassSurface";
 import type { MenuAnchor } from "./MenuSheet";
-import { AnthropicIcon } from "./AnthropicIcon";
-import { OpenAIIcon } from "./OpenAIIcon";
+import { ProviderIcon } from "./ProviderIcon";
 
 const COLLAPSED_RADIUS = 26;
 const EXPANDED_RADIUS = 28;
@@ -161,7 +160,7 @@ export function Composer({
               <ComposerToolbarButton
                 accessibilityLabel="Select model"
                 chevron
-                iconNode={provider === "anthropic" ? <AnthropicIcon size={16} /> : <OpenAIIcon size={16} />}
+                iconNode={<ProviderIcon provider={provider} size={16} />}
                 label={modelLabel}
                 onPress={() => openAnchoredMenu(modelPillRef.current, onPressModel)}
               />

@@ -81,8 +81,7 @@ import {
 } from "react";
 
 import { WorkOSUserButton } from "#/components/auth/workos-user-button";
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 import { ThreadHoverCard } from "#/components/thread-hover-card";
 import { deleteThreadWithCleanup } from "#/lib/delete-thread";
 import { fetchJson } from "#/lib/fetch-json";
@@ -110,7 +109,7 @@ import { PullRequestStatus } from "#/components/pull-request/pull-request-status
 import type { SettingsTab } from "#/components/settings/settings-tab";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
 import { useUserPreferences } from "#/lib/user-preferences";
-import { isAgentProvider, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { isAgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { orderedSidebarPages, type SidebarPage } from "@autopr/backend/convex/lib/userPreferences";
 
 const MOBILE_PREFETCH_THREADS = 10;
@@ -123,11 +122,6 @@ export type WorkspaceProject = FunctionReturnType<typeof api.projects.list>[numb
 const sidebarIconButtonClassName = "inline-flex size-8 shrink-0 items-center justify-center rounded-[6px] text-sidebar-foreground/60 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35";
 
 const sectionActionClassName = "inline-flex size-6 shrink-0 items-center justify-center rounded-[5px] text-sidebar-foreground/50 transition hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring/50 disabled:cursor-not-allowed disabled:opacity-35";
-
-function ProviderLogo({ provider }: { provider: AgentProvider }) {
-  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
-  return <Logo className="size-3 shrink-0 opacity-70" />;
-}
 
 function projectName(repoFullName: string) {
   const parts = repoFullName.split("/");
@@ -641,7 +635,7 @@ function ActiveThreadRow({
           {pullRequestSignal ? <PullRequestSignalBadge signal={pullRequestSignal} /> : null}
           <ProjectBadge name={repoName} />
           <span className="fade-truncate min-w-0 flex-1">{repoName}</span>
-          {isAgentProvider(thread.agentProvider) ? <ProviderLogo provider={thread.agentProvider} /> : null}
+          {isAgentProvider(thread.agentProvider) ? <ProviderLogo provider={thread.agentProvider} className="size-3 shrink-0 opacity-70" /> : null}
           {pullRequestLink}
         </div>
       </div>

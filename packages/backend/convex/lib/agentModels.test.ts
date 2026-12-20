@@ -45,6 +45,38 @@ describe("model catalog", () => {
     expect(labels()).toEqual([]);
   });
 
+  it("lists the Gemini models an API key can call, with the default and reasoning levels of Google's own agent", () => {
+    const listed = (id: string, credential = "gemini-api-key") => ({
+      id: `google:${id}`, sdkId: id, label: id, credentialIds: [credential],
+      reasoningEffort: { supported: ["low", "medium", "high"], default: "medium" },
+    });
+    const { google } = parseModelCatalog({
+      pi: {
+        default: "claude-sonnet-5",
+        models: [
+          listed("gemini-4-carbon"), listed("gemini-4-neon"), listed("gemini-4-hydrogen"), listed("gemini-4-argon"), listed("gemini-3.8-flash"),
+          { ...listed("google/gemini-4-neon", "openrouter-api-key"), id: "openrouter:google/gemini-4-neon" },
+        ],
+      },
+      antigravity: {
+        default: "gemini-4-neon",
+        utility: "gemini-3.8-flash",
+        models: [
+          { id: "gemini-4-neon", reasoningEffort: { supported: ["low", "medium", "high", "xhigh"], default: "high" } },
+          { id: "gemini-3.8-flash", reasoningEffort: { supported: ["medium", "high"], default: "medium" } },
+          { id: "gemini-3.7-flash" },
+        ],
+      },
+    });
+    expect(google).toMatchObject({ defaultModel: "gemini-4-neon", utilityModel: "gemini-3.8-flash" });
+    expect(google.models.map((model) => model.id)).toEqual([
+      "gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+    ]);
+    expect(google.models[1]).toMatchObject({ reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "high" });
+    expect(google.models[4]).toMatchObject({ reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" });
+    expect(parseModelCatalog({}).google.models).toEqual([]);
+  });
+
   it("finds a provider's chosen model, or its default when none is chosen", () => {
     expect(catalogModel(catalog, "anthropic", "claude-opus-5-5")?.label).toBe("Opus 5.5");
     expect(catalogModel(catalog, "anthropic", undefined)?.id).toBe("claude-sonnet-5");

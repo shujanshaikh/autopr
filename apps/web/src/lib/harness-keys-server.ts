@@ -25,6 +25,7 @@ const HarnessKeys = Schema.Struct({
   useOpenAIKey: Schema.optionalKey(Schema.Boolean),
   anthropic: Schema.optionalKey(Schema.String),
   openai: Schema.optionalKey(Schema.String),
+  google: Schema.optionalKey(Schema.String),
 });
 export type HarnessKeys = typeof HarnessKeys.Type;
 
@@ -54,7 +55,7 @@ export const selectOpenAISource = (userId: string, source: "key" | "chatgpt") =>
       : { ...rest, chatgpt: { ...keys.chatgpt, limitReached: false } } });
   });
 
-const KEY_PREFIXES: Record<AgentProvider, string> = { anthropic: "sk-ant-", openai: "sk-" };
+const KEY_PREFIXES: Record<AgentProvider, readonly string[]> = { anthropic: ["sk-ant-"], openai: ["sk-"], google: ["AQ.", "AIza"] };
 const MAX_KEY_LENGTH = 512;
 
 export const readHarnessKeys = (userId: string) =>
@@ -62,11 +63,11 @@ export const readHarnessKeys = (userId: string) =>
 
 export function validHarnessKey(provider: AgentProvider, value: string) {
   const key = value.trim();
-  if (!key.startsWith(KEY_PREFIXES[provider]) || key.length > MAX_KEY_LENGTH || /\s/.test(key)) {
+  if (!KEY_PREFIXES[provider].some((prefix) => key.startsWith(prefix)) || key.length > MAX_KEY_LENGTH || /\s/.test(key)) {
     return Effect.fail(new ApiError({
       status: 400,
       code: "INVALID_HARNESS_KEY",
-      message: `That does not look like an ${PROVIDER_LABELS[provider]} API key. It should start with ${KEY_PREFIXES[provider]}.`,
+      message: `That does not look like an API key from ${PROVIDER_LABELS[provider]}. It should start with ${KEY_PREFIXES[provider].join(" or ")}.`,
     }));
   }
   return Effect.succeed(key);
@@ -96,7 +97,7 @@ export class ProviderKeyMissing extends Schema.TaggedError<ProviderKeyMissing>()
   provider: Schema.Literals(AGENT_PROVIDERS),
 }) {
   override get message() {
-    return `Add an ${PROVIDER_LABELS[this.provider]} API key in Settings → Models to run this model.`;
+    return `Add your ${PROVIDER_LABELS[this.provider]} API key in Settings → Models to run this model.`;
   }
 }
 
