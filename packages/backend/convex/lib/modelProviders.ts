@@ -114,6 +114,12 @@ const PROVIDERS = {
     keyPage: "https://app.fireworks.ai/settings/users/api-keys",
     modelsDev: { id: "fireworks-ai", defaultModel: "accounts/fireworks/models/kimi-k3p1-pro", utilityModel: "accounts/fireworks/models/glm-5p3-flash" },
   },
+  deepinfra: {
+    label: "DeepInfra",
+    kind: "host",
+    keyPage: "https://deepinfra.com/dash/keys",
+    modelsDev: { id: "deepinfra", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
