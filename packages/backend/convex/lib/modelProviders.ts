@@ -158,6 +158,13 @@ const PROVIDERS = {
     modelsDev: { id: "opencode", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5", skip: /-free$/ },
     defaultApi: "chat",
   },
+  "opencode-go": {
+    label: "OpenCode Go",
+    kind: "gateway",
+    keyPage: "https://opencode.ai/console",
+    modelsDev: { id: "opencode-go", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash", skip: /-free$|-contributor/ },
+    defaultApi: "chat",
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

@@ -197,4 +197,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   "ollama-cloud": compatible("https://ollama.com/v1"),
   llmgateway: compatible("https://api.llmgateway.io/v1"),
   opencode: openCode("https://opencode.ai/inference"),
+  "opencode-go": openCode("https://opencode.ai/inference/go"),
 };
