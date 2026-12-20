@@ -388,10 +388,15 @@ describe("subagents", () => {
 
   it("does not restart a stopped thread for reports that are still waiting", async () => {
     const { ctx } = context();
-    await finishChild(ctx);
     const stopped = await startAgentTurn(ctx, "parent", "stopped");
+    const child = await placeChild(ctx, "parent");
+    const nested = await startAgentTurn(ctx, await placeChild(ctx, child), "nested");
+    await runTurn(ctx, child, "child");
+    await nested.stop();
+    expect(await nested.finish("cancelled")).toMatchObject({ wake: [] });
     await stopped.stop();
     expect(await stopped.finish()).toMatchObject({ wake: [] });
+    expect(await handlerOf(wakeTargets)(ctx, { threadId: child, runId: "run-child" })).toMatchObject({ threadIds: [] });
     const reconciled = await startAgentTurn(ctx, "parent", "reconciled");
     await reconciled.stop();
     await reconciled.reconcile();

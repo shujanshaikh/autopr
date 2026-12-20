@@ -113,14 +113,14 @@ export const findSubagentAncestor = Effect.fnUntraced(function* (
 
 export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">, runId = thread.lastRun?.runId) {
   const state = thread.subagent;
+  const releasedByRun = (report: SubagentState) => report.reportAt !== undefined && report.reportReleasedByRunId === runId;
+  const parentId = state && releasedByRun(state) ? state.parentThreadId : undefined;
   if (state?.rest === "idle" || runId !== thread.lastRun?.runId) {
     if (!state || !runId) return [];
-    const releasedByRun = (report: SubagentState) => report.reportAt !== undefined && report.reportReleasedByRunId === runId;
-    if (releasedByRun(state)) return [state.parentThreadId];
+    if (parentId) return [parentId];
     const released = yield* findSubagentAncestor(state, thread.authorId, releasedByRun);
     return released ? [released.subagent.parentThreadId] : [];
   }
-  const parentId = state?.reportAt !== undefined ? state.parentThreadId : undefined;
   const ownReports = thread.lastRun?.stop || activeRun(thread) ? [] : yield* pendingSubagentReports(thread);
   return [...(parentId ? [parentId] : []), ...(ownReports.length > 0 ? [thread.threadId] : [])];
 });

@@ -104,8 +104,10 @@ export const endRun = Effect.fnUntraced(function* (
   const ancestor = yield* findSubagentAncestor(subagent, thread.authorId, (candidate) => candidate.deferredReportAt !== undefined);
   if (!ancestor || isThreadBusy(ancestor.parent, now) || (yield* descendantsOutstanding(ancestor.parent, now))) return;
   const { deferredReportAt, ...report } = ancestor.subagent;
+  const recipient = yield* findOwnedThread(report.parentThreadId, thread.authorId);
+  const reportReleasedByRunId = isThreadBusy(recipient, now) ? undefined : running?.runId ?? runId;
   yield* dbWrite((db) => db.patch(ancestor.parent._id, {
-    subagent: { ...report, reportAt: deferredReportAt, reportReleasedByRunId: running?.runId ?? runId },
+    subagent: { ...report, reportAt: deferredReportAt, reportReleasedByRunId },
   }));
 });
 
