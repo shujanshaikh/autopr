@@ -1,12 +1,13 @@
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { PROVIDER_LOGOS, type ProviderLogoShape } from "@autopr/shared/provider-logos";
 
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
-import { GoogleLogo } from "#/components/icons/google-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
-
-const LOGOS = { anthropic: AnthropicLogo, openai: OpenAILogo, google: GoogleLogo } satisfies Record<AgentProvider, unknown>;
+const LOGOS: Record<AgentProvider, ProviderLogoShape> = PROVIDER_LOGOS;
 
 export function ProviderLogo({ provider, className }: { provider: AgentProvider; className?: string }) {
-  const Logo = LOGOS[provider];
-  return <Logo className={className} />;
+  const { viewBox, evenOdd, paths } = LOGOS[provider];
+  return (
+    <svg className={className} fill="currentColor" fillRule={evenOdd ? "evenodd" : undefined} viewBox={viewBox} aria-hidden>
+      {paths.map(({ d, opacity }) => <path key={d} d={d} opacity={opacity} />)}
+    </svg>
+  );
 }

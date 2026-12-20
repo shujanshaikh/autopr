@@ -1,12 +1,18 @@
+import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { PROVIDER_LOGOS, type ProviderLogoShape } from "@autopr/shared/provider-logos";
+import { Path, Svg } from "react-native-svg";
 
-import { AnthropicIcon } from "./AnthropicIcon";
-import { GoogleIcon } from "./GoogleIcon";
-import { OpenAIIcon } from "./OpenAIIcon";
+import { useAppTheme } from "../hooks/useAppTheme";
 
-const ICONS = { anthropic: AnthropicIcon, openai: OpenAIIcon, google: GoogleIcon } satisfies Record<AgentProvider, unknown>;
+const LOGOS: Record<AgentProvider, ProviderLogoShape> = PROVIDER_LOGOS;
 
 export function ProviderIcon({ provider = "openai", size }: { provider?: AgentProvider; size: number }) {
-  const Icon = ICONS[provider];
-  return <Icon size={size} />;
+  const theme = useAppTheme();
+  const { viewBox, evenOdd, paths } = LOGOS[provider];
+  return (
+    <Svg accessibilityLabel={PROVIDER_LABELS[provider]} width={size} height={size} viewBox={viewBox} fill="none">
+      {paths.map(({ d, opacity }) => <Path key={d} d={d} fill={theme.ink} fillRule={evenOdd ? "evenodd" : "nonzero"} opacity={opacity} />)}
+    </Svg>
+  );
 }

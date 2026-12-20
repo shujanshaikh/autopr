@@ -264,7 +264,7 @@ const turnModel = Effect.fn("turnModel")(function* (
     ? { openai: yield* chatGPTModels(userId, chatGPTSessionId).pipe(
         Effect.catchTag("ChatGPTError", ({ message }) => Effect.fail(new ApiError({ status: 409, code: "CHATGPT_UNAVAILABLE", message }))),
       ) }
-    : Option.getOrUndefined(yield* Effect.option(modelCatalog));
+    : Option.getOrUndefined(yield* Effect.option(modelCatalog([provider])));
   const entry = catalogModel(catalog, provider, requested.model) ?? catalogModel(catalog, provider, undefined);
   const modelId = catalog ? entry?.id : requested.model;
   if (!modelId) {

@@ -5,8 +5,6 @@ import { Effect, Schema } from "effect";
 const lenient = <S extends Schema.Constraint>(schema: S) =>
   Schema.optionalKey(schema).pipe(Schema.catchDecoding(() => Effect.succeedNone));
 
-const HarnessKeyHint = lenient(Schema.Struct({ hint: Schema.String }));
-
 const Effort = Schema.Literals(REASONING_EFFORTS);
 
 const HarnessModels = Schema.Struct({
@@ -21,8 +19,8 @@ const HarnessModels = Schema.Struct({
 });
 
 export const HarnessStatus = Schema.Struct({
-  keys: Schema.Struct({ anthropic: HarnessKeyHint, openai: HarnessKeyHint, google: HarnessKeyHint }),
-  catalog: Schema.NullOr(Schema.Struct({ anthropic: HarnessModels, openai: HarnessModels, google: HarnessModels })),
+  keys: Schema.Record(Schema.String, Schema.Struct({ hint: Schema.String })),
+  catalog: Schema.NullOr(Schema.Record(Schema.String, HarnessModels)),
 });
 export type HarnessStatus = typeof HarnessStatus.Type;
 

@@ -1,6 +1,6 @@
 # ADR 0004: Secrets, Vault and sessions
 
-**Status:** Accepted. Turns run on the user's Anthropic, OpenAI or Google API key ([ADR 0011](0011-own-harness-outside-the-vm.md)).
+**Status:** Accepted. Turns run on the user's own model provider API key ([ADR 0011](0011-own-harness-outside-the-vm.md)).
 
 ## Decisions
 

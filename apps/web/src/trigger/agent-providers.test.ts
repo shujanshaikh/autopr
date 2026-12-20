@@ -37,7 +37,7 @@ vi.mock("#/lib/model-price-server", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
     ...await importOriginal<typeof import("#/lib/model-price-server")>(),
-    modelListing: () => Effect.succeed({ price: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 }, inputLimit: 1_000_000 }),
+    modelListing: () => Effect.succeed({ price: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 }, inputLimit: 1_000_000, readsImages: true }),
   };
 });
 
@@ -45,7 +45,7 @@ vi.mock("#/lib/harness-catalog-server", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
   return {
-    modelCatalog: Effect.succeed(parseModelCatalog({
+    modelCatalog: () => Effect.succeed(parseModelCatalog({
       "claude-code": {
         default: "sonnet",
         utility: "haiku",

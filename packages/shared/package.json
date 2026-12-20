@@ -15,6 +15,7 @@
     "./patch": "./src/patch.ts",
     "./pilot": "./src/pilot.ts",
     "./prompt-file-part": "./src/prompt-file-part.ts",
+    "./provider-logos": "./src/provider-logos.ts",
     "./relative-time": "./src/relative-time.ts",
     "./retryable-status": "./src/retryable-status.ts",
     "./run-stream": "./src/run-stream.ts",

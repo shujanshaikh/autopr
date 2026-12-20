@@ -328,7 +328,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
-  const { inputLimit } = listing;
+  const { inputLimit, readsImages } = listing;
   const price = options.model.chatGPTSessionId ? undefined : listing.price;
   const storedUsage = getAssistantRunUsage(stored.metadata);
   const storedCost = storedUsage ? getAssistantRunCost(stored.metadata)?.total : 0;
@@ -380,7 +380,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
     request: {
       text: requestText(prompt.text, attachments),
       context,
-      files: attachments.flatMap(({ image }) => image ? [{ type: "file" as const, mediaType: image.mediaType, data: image.data }] : []),
+      files: attachments.flatMap(({ image }) => image && readsImages ? [{ type: "file" as const, mediaType: image.mediaType, data: image.data }] : []),
     },
     partial: stored.partial,
     historyOptions: model.historyOptions,

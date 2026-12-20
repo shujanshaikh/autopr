@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 
+import { AGENT_PROVIDERS, type AgentProvider } from "./modelProviders";
 import { workspaceModeValidator } from "./threadWorktree";
 
 export const REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
@@ -10,9 +11,7 @@ export const reasoningEffortValidator = v.string();
 
 export const requestedReasoningEffortValidator = v.union(...REASONING_EFFORTS.map((effort) => v.literal(effort)));
 
-export const AGENT_PROVIDERS = ["anthropic", "openai", "google"] as const;
-
-export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
+export { AGENT_PROVIDERS, type AgentProvider };
 
 export const agentProviderValidator = v.string();
 

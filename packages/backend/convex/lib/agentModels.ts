@@ -6,20 +6,21 @@ import {
   type AgentProvider,
   type ReasoningEffort,
 } from "./projectSettings";
+import { MODEL_PROVIDERS } from "./modelProviders";
 
-export const PROVIDER_LABELS: Record<AgentProvider, string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google",
-};
+export const PROVIDER_LABELS = Object.fromEntries(
+  AGENT_PROVIDERS.map((provider) => [provider, MODEL_PROVIDERS[provider].label]),
+) as Record<AgentProvider, string>;
 
 type CatalogSource = { key: string; credential: string; idPrefix: string; vendorKey?: string };
 
-const CATALOG_SOURCES: Record<AgentProvider, CatalogSource> = {
+const CATALOG_SOURCES = {
   anthropic: { key: "claude-code", credential: "anthropic-api-key", idPrefix: "claude-" },
   openai: { key: "codex", credential: "openai-api-key", idPrefix: "" },
   google: { key: "pi", credential: "gemini-api-key", idPrefix: "gemini-", vendorKey: "antigravity" },
-};
+} satisfies Partial<Record<AgentProvider, CatalogSource>>;
+
+type CuratedProvider = keyof typeof CATALOG_SOURCES;
 
 const RETIRED_MODELS: ReadonlySet<string> = new Set(["gemini-4-argon"]);
 
@@ -51,7 +52,7 @@ export type ProviderModels = {
   models: readonly CatalogModel[];
 };
 
-export type ModelCatalog = Record<AgentProvider, ProviderModels>;
+export type ModelCatalog = Partial<Record<AgentProvider, ProviderModels>>;
 
 export type AgentModelSelection = {
   provider: AgentProvider;
@@ -104,10 +105,10 @@ function withUnlisted(provider: ProviderModels, unlisted: CatalogModel, before: 
   return { ...provider, models: [...models.slice(0, at), unlisted, ...models.slice(at)] };
 }
 
-export function parseModelCatalog(value: unknown): ModelCatalog {
+export function parseModelCatalog(value: unknown): Record<CuratedProvider, ProviderModels> {
   const providers = record(value);
-  const parse = (provider: AgentProvider): ProviderModels => {
-    const source = CATALOG_SOURCES[provider];
+  const parse = (provider: CuratedProvider): ProviderModels => {
+    const source: CatalogSource = CATALOG_SOURCES[provider];
     const entry = record(providers?.[source.key]);
     const vendor = source.vendorKey ? record(providers?.[source.vendorKey]) : undefined;
     const vendorModels = Array.isArray(vendor?.models) ? vendor.models : [];
@@ -124,7 +125,7 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
   };
 }
 
-export function catalogModel(catalog: Partial<ModelCatalog> | undefined, provider: AgentProvider, modelId: string | undefined) {
+export function catalogModel(catalog: ModelCatalog | undefined, provider: AgentProvider, modelId: string | undefined) {
   const models = catalog?.[provider];
   return models?.models.find((model) => model.id === (modelId ?? models.defaultModel));
 }
@@ -136,12 +137,12 @@ export function agentModelKey(selection: AgentModelSelection) {
 export function getAgentModelOptions(catalog: ModelCatalog | undefined, providers: readonly AgentProvider[] = AGENT_PROVIDERS) {
   if (!catalog) return [];
   return AGENT_PROVIDERS.filter((provider) => providers.includes(provider)).flatMap((provider) =>
-    catalog[provider].models.map((model): AgentModelOption => ({
+    (catalog[provider]?.models ?? []).map((model): AgentModelOption => ({
       ...model,
       provider,
       modelId: model.id,
       key: agentModelKey({ provider, modelId: model.id }),
-      isDefault: model.id === catalog[provider].defaultModel,
+      isDefault: model.id === catalog[provider]?.defaultModel,
     })));
 }
 
