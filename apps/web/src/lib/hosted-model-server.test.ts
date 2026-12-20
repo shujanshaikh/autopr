@@ -171,3 +171,13 @@ describe("Groq", () => {
     expect((await requestOf("groq", "qwen/qwen3.8-27b", "none")).body).toMatchObject({ reasoning_effort: "none" });
   });
 });
+
+describe("Cerebras", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("cerebras", "gpt-oss-120b", "high");
+    expect(url).toBe("https://api.cerebras.ai/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "gpt-oss-120b", reasoning_effort: "high", prompt_cache_key: "thread-1" });
+    expect(assistantOf(body)).toMatchObject({ reasoning: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});

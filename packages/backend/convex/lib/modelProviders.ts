@@ -90,6 +90,12 @@ const PROVIDERS = {
     keyPage: "https://console.groq.com/keys",
     modelsDev: { id: "groq", defaultModel: "openai/gpt-oss-120b", utilityModel: "openai/gpt-oss-20b" },
   },
+  cerebras: {
+    label: "Cerebras",
+    kind: "host",
+    keyPage: "https://cloud.cerebras.ai",
+    modelsDev: { id: "cerebras", defaultModel: "gpt-oss-120b" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

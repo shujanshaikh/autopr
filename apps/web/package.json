@@ -18,6 +18,7 @@
   "dependencies": {
     "@ai-sdk/alibaba": "^2.0.108",
     "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/cerebras": "^3.0.110",
     "@ai-sdk/deepseek": "^3.0.102",
     "@ai-sdk/gateway": "^4.0.176",
     "@ai-sdk/google": "^4.0.146",

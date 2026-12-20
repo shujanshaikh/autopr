@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { createAlibaba } from "@ai-sdk/alibaba";
+import { createCerebras } from "@ai-sdk/cerebras";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
 import { createGroq } from "@ai-sdk/groq";
@@ -91,6 +92,11 @@ const groqModel: HostedModel = (selection, apiKey) => ({
   ...(selection.reasoningEffort === "none" ? { providerOptions: { groq: { reasoningEffort: "none" } } } : {}),
 });
 
+const cerebrasModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createCerebras({ apiKey })(selection.model), selection),
+  ...(selection.cacheKey ? { providerOptions: { cerebras: { promptCacheKey: selection.cacheKey } } } : {}),
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -102,4 +108,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   alibaba: (selection, apiKey) => hosted(createAlibaba({ apiKey })(selection.model), selection),
   meta: metaModel,
   groq: groqModel,
+  cerebras: cerebrasModel,
 };
