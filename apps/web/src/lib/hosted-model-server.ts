@@ -8,12 +8,14 @@ import { createGroq } from "@ai-sdk/groq";
 import { createMeta } from "@ai-sdk/meta";
 import { createMistral } from "@ai-sdk/mistral";
 import { createMoonshotAI } from "@ai-sdk/moonshotai";
+import { OpenAICompatibleChatLanguageModel } from "@ai-sdk/openai-compatible";
 import { createXai } from "@ai-sdk/xai";
 import { createZai } from "@ai-sdk/zai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
+import { z } from "zod";
 
 export interface HostedSelection {
   readonly model: string;
@@ -97,6 +99,21 @@ const cerebrasModel: HostedModel = (selection, apiKey) => ({
   ...(selection.cacheKey ? { providerOptions: { cerebras: { promptCacheKey: selection.cacheKey } } } : {}),
 });
 
+const ErrorBody = z.union([
+  z.object({ error: z.looseObject({ message: z.string() }) }),
+  z.object({ error: z.string() }).transform(({ error }) => ({ error: { message: error } })),
+  z.object({ message: z.string() }).transform(({ message }) => ({ error: { message } })),
+  z.object({ detail: z.string() }).transform(({ detail }) => ({ error: { message: detail } })),
+]);
+
+const compatible = (baseURL: string): HostedModel => (selection, apiKey) => hosted(new OpenAICompatibleChatLanguageModel(selection.model, {
+  provider: "hosted.chat",
+  url: ({ path }) => `${baseURL}${path}`,
+  headers: () => ({ authorization: `Bearer ${apiKey}` }),
+  includeUsage: true,
+  errorStructure: { errorSchema: ErrorBody, errorToMessage: ({ error }: z.infer<typeof ErrorBody>) => error.message },
+}), selection);
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -109,4 +126,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   meta: metaModel,
   groq: groqModel,
   cerebras: cerebrasModel,
+  togetherai: compatible("https://api.together.ai/v1"),
 };

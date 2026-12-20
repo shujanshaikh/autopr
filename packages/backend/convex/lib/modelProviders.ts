@@ -96,6 +96,12 @@ const PROVIDERS = {
     keyPage: "https://cloud.cerebras.ai",
     modelsDev: { id: "cerebras", defaultModel: "gpt-oss-120b" },
   },
+  togetherai: {
+    label: "Together AI",
+    kind: "host",
+    keyPage: "https://api.together.ai/settings/projects/~current/api-keys",
+    modelsDev: { id: "togetherai", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
