@@ -206,6 +206,9 @@ importers:
       '@ai-sdk/google':
         specifier: ^4.0.146
         version: 4.0.146(zod@4.6.7)
+      '@ai-sdk/mistral':
+        specifier: ^4.0.104
+        version: 4.0.104(zod@4.6.7)
       '@ai-sdk/openai':
         specifier: ^4.0.130
         version: 4.0.130(zod@4.6.7)
@@ -557,6 +560,16 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/mistral@4.0.104':
+    resolution: {integrity: sha512-4UDvDiEj7QpxsN9iAysUx7tKjgP8EeOCrPhX8xaKqUlOxwrewfA30Jm7aLpvog7P8uTfYMDd3gM4HKLksSf/VA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      livekit-client: ^2.23.0
+      zod: ^3.25.76 || ^4.1.8
+    peerDependenciesMeta:
+      livekit-client:
+        optional: true
 
   '@ai-sdk/openai@4.0.130':
     resolution: {integrity: sha512-F4eB6wRZ0df4lJhlvZGXZRWeSRI/2bSyQj7KiklBEzeXD4uYz7Q+HbveYf2nWuwhlmxX8eX5rXfCldvBqNMH9w==}
@@ -8692,6 +8705,12 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.85(zod@4.6.7)
       cross-spawn: 7.1.2
       pkce-challenge: 5.0.1
+      zod: 4.6.7
+
+  '@ai-sdk/mistral@4.0.104(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
       zod: 4.6.7
 
   '@ai-sdk/openai@4.0.130(zod@4.6.7)':

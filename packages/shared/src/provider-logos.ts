@@ -29,4 +29,8 @@ export const PROVIDER_LOGOS = {
     viewBox: "0 0 40 40",
     paths: [{ d: "M12.5 15.6 26.2 35H20L6.4 15.6zm0 10.8 3 4.3-3 4.3H6.4zM33.6 7.2V35h-5V14.2zm0-2.2L20.1 24.2 17 20 27.4 5z" }],
   },
+  mistral: {
+    viewBox: "0 0 40 40",
+    paths: [{ d: "M9 8.9h4.4v4.4h4.4v4.4h4.4v-4.4h4.4V9h4.5v17.7h4.4V31H22.2v-4.4h-4.4v-4.4h-4.4v4.4h4.4V31H4.5v-4.4h4.4zm13.2 17.7h4.4v-4.4h-4.4z" }],
+  },
 } as const satisfies Record<string, ProviderLogoShape>;

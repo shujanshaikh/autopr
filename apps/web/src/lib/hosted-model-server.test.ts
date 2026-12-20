@@ -96,3 +96,15 @@ describe("xAI", () => {
     expect(body).toMatchObject({ model: "grok-4.7", store: false, prompt_cache_key: "thread-1", reasoning: { effort: "xhigh" } });
   });
 });
+
+describe("Mistral", () => {
+  it("returns earlier thinking only when the thread asks the model to think", async () => {
+    const { url, headers, body, harness } = await requestOf("mistral", "mistral-large-4", "high");
+    expect(url).toBe("https://api.mistral.ai/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "mistral-large-4", reasoning_effort: "high", prompt_cache_key: "thread-1" });
+    expect(assistantOf(body)).toMatchObject({ content: [{ type: "thinking", thinking: [{ type: "text", text: "Read it first" }] }] });
+    expect(harness.replayReasoning).toBe(true);
+    expect((await requestOf("mistral", "ministral-14b-latest")).harness.replayReasoning).toBe(false);
+  });
+});
