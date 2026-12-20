@@ -144,6 +144,12 @@ const PROVIDERS = {
     keyPage: "https://ollama.com/settings/keys",
     modelsDev: { id: "ollama-cloud", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash" },
   },
+  llmgateway: {
+    label: "LLM Gateway",
+    kind: "gateway",
+    keyPage: "https://llmgateway.io/dashboard",
+    modelsDev: { id: "llmgateway", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
