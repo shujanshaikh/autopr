@@ -51,6 +51,7 @@ export const autopilotStateValidator = v.object({
   headSha: v.optional(v.string()),
   needsUser: v.optional(v.boolean()),
   pendingWake: v.optional(v.boolean()),
+  wakeGeneration: v.optional(v.number()),
   handledWakeKeys: v.array(v.string()),
   feedbackCursor: v.string(),
   turns: v.number(),
@@ -89,6 +90,10 @@ export function shouldRequestReview(review: ReviewAgentState | undefined, headSh
 export function isCurrentReviewClaim(state: AutopilotState | undefined, claim: { headSha: string; claimedAt: number }) {
   return state?.enabled && state.headSha === claim.headSha && state.review?.headSha === claim.headSha
     && state.review.status === "running" && state.review.updatedAt === claim.claimedAt;
+}
+
+export function isCurrentWakeClaim(state: AutopilotState, key: string, wakeGeneration: number | undefined) {
+  return state.enabled && state.wakeGeneration === wakeGeneration && state.handledWakeKeys.includes(key);
 }
 
 export interface PullRequestSnapshot {

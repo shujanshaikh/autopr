@@ -28,6 +28,7 @@ import { assistantPieceObjectKey, assistantPieceObjectKeys, fitsToolIndex, planA
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread } from "./lib/agentRun";
 import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import { isCurrentWakeClaim } from "./lib/autopilot";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import {
   convexPromise,
@@ -587,7 +588,7 @@ export const createTurn = mutation({
     }),
     assistantMessageId: v.string(),
     agentPersistenceTokenHash: v.optional(v.string()),
-    automatic: v.optional(v.object({ wakeKey: v.string(), feedbackCursor: v.optional(v.string()) })),
+    automatic: v.optional(v.object({ wakeKey: v.string(), wakeGeneration: v.optional(v.number()), feedbackCursor: v.optional(v.string()) })),
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
@@ -645,7 +646,7 @@ export const createTurn = mutation({
     }
     yield* requireThreadMachineAvailable(machine);
     const { automatic } = args;
-    if (automatic && (!thread.autopilot?.enabled || !thread.autopilot.handledWakeKeys.includes(automatic.wakeKey))) {
+    if (automatic && (!thread.autopilot || !isCurrentWakeClaim(thread.autopilot, automatic.wakeKey, automatic.wakeGeneration))) {
       return yield* new ClientError({ code: "AUTOPILOT_WAKE_STALE" });
     }
     const pilotMetadata = pilotMessageOf(args.userMessage.metadata);
