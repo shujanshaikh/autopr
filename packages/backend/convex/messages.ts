@@ -626,12 +626,13 @@ export const createTurn = mutation({
     const now = yield* Clock.currentTimeMillis;
     if (existingAssistant) {
       const queued = queuedRun(thread);
-      const canDispatch = replayed?.messageId === args.assistantMessageId
+      if (replayed?.messageId === args.assistantMessageId
         && queued?.assistantMessageId === args.assistantMessageId
         && queued.expiresAt > now
-        && Boolean(args.agentPersistenceTokenHash)
-        && existingAssistant.agentPersistenceTokenHash === args.agentPersistenceTokenHash;
-      if (canDispatch) return existingAssistant.messageId;
+        && args.agentPersistenceTokenHash
+        && replayed.agentPersistenceTokenHash === args.agentPersistenceTokenHash) {
+        return args.assistantMessageId;
+      }
       return yield* Effect.fail(new ConvexError({ code: "AGENT_TURN_EXISTS", assistantMessageId: existingAssistant.messageId }));
     }
 

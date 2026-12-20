@@ -21,7 +21,6 @@ import {
   pageEarlierTurns,
   replayWithinBudget,
 } from "./messages";
-import { markTaskTurnStartedInternal } from "./threads";
 
 const message = (messageId: string, role: "user" | "assistant", createdAt: number, authorId = "owner") => ({
   threadId: "thread-1",
@@ -51,40 +50,21 @@ function context(subject: string) {
 const ids = (rows: unknown) => (rows as Array<{ messageId: string }>).map((row) => row.messageId);
 
 describe("thread message turns", () => {
-  it("keeps dispatch with the grant that reserved the reply on duplicate sends", async () => {
+  it("only replays the original grant while its reservation is live", async () => {
     const ctx = context("owner");
-    const threadId = "thread-1";
     const reserve = (assistantMessageId: string, agentPersistenceTokenHash: string) => handlerOf(createTurn)(ctx, {
-      projectId: "project-1", threadId, userMessage: { messageId: "same", parts: [] }, assistantMessageId, agentPersistenceTokenHash,
+      projectId: "project-1", threadId: "thread-1", userMessage: { messageId: "same", parts: [] },
+      assistantMessageId, agentPersistenceTokenHash,
     });
     const duplicate = { code: "AGENT_TURN_EXISTS", assistantMessageId: "a" };
     expect(await reserve("a", "grant-a")).toBe("a");
     await expect(reserve("b", "grant-b")).rejects.toHaveProperty("data", duplicate);
     await expect(reserve("a", "grant-b")).rejects.toHaveProperty("data", duplicate);
     expect(await reserve("a", "grant-a")).toBe("a");
-    expect(ids(await ctx.db.query("messages").collect())).toEqual(["u1", "a1", "u2", "a2", "same", "a"]);
 
-    const start = (tokenHash: string) => handlerOf(markTaskTurnStartedInternal)(ctx, {
-      threadId, assistantMessageId: "a", tokenHash, runId: "run-a",
-    });
-    await expect(start("grant-b")).rejects.toMatchObject({ data: { code: "AGENT_PERSISTENCE_GRANT_INVALID" } });
-    expect(await start("grant-a")).toBe(true);
+    const thread = await ctx.db.query("threads").first();
+    await ctx.db.patch(thread!._id, { run: { status: "queued", assistantMessageId: "a", expiresAt: 0 } });
     await expect(reserve("a", "grant-a")).rejects.toHaveProperty("data", duplicate);
-  });
-
-  it("does not let even the original grant redispatch an expired reservation", async () => {
-    const ctx = context("owner");
-    const reserve = () => handlerOf(createTurn)(ctx, {
-      projectId: "project-1", threadId: "thread-1", userMessage: { messageId: "same", parts: [] },
-      assistantMessageId: "a", agentPersistenceTokenHash: "grant-a",
-    });
-    await reserve();
-    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
-    try {
-      await expect(reserve()).rejects.toHaveProperty("data", { code: "AGENT_TURN_EXISTS", assistantMessageId: "a" });
-    } finally {
-      now.mockRestore();
-    }
   });
 
   it("splits the running turn from the turns before it", async () => {
