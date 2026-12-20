@@ -358,3 +358,27 @@ describe("Microsoft Azure", () => {
     expect(claude.headers.get("x-api-key")).toBe("test-key");
   });
 });
+
+describe("Cloudflare AI Gateway", () => {
+  const account = "0123456789abcdef0123456789abcdef";
+  const base = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1`;
+
+  it("sends the token and gateway with every API", async () => {
+    const chat = await requestOf("cloudflare-ai-gateway", "z-ai/glm-5.3", "max", "chat", { account });
+    expect(chat.url).toBe(`${base}/chat/completions`);
+    expect(chat.headers.get("cf-aig-gateway-id")).toBe("default");
+    const gpt = await requestOf("cloudflare-ai-gateway", "openai/gpt-6.2-sol", "max", "responses", { account, gateway: "team" });
+    expect(gpt.url).toBe(`${base}/responses`);
+    expect(gpt.headers.get("cf-aig-gateway-id")).toBe("team");
+    expect(gpt.body).toMatchObject({ model: "openai/gpt-6.2-sol", reasoning: { effort: "max" } });
+    for (const { headers } of [chat, gpt]) expect(headers.get("authorization")).toBe("Bearer test-key");
+  });
+
+  it("thinks adaptively on Claude under Cloudflare's own model names", async () => {
+    const { url, headers, body } = await requestOf("cloudflare-ai-gateway", "anthropic/claude-opus-5.5", "high", "anthropic", { account });
+    expect(url).toBe(`${base}/messages`);
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(headers.has("x-api-key")).toBe(false);
+    expect(body).toMatchObject({ model: "anthropic/claude-opus-5.5", max_tokens: 32_000, thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+  });
+});
