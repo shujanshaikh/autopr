@@ -135,7 +135,6 @@ export function formatToolSummaryLine(slug: string, input: unknown): string {
         Predicate.isString(input.message) ? input.message.replace(/\s+/g, " ").trim().slice(0, 120) : "",
       ].filter(Boolean).join(": ");
     case "subagent_list":
-    case "subagent_models":
       return "";
     case "crew_start":
       return Predicate.isString(input.title) ? input.title : "";

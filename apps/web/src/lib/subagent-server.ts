@@ -98,8 +98,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
       }
       const choice = yield* resolveModelChoice(owner.authorId, model);
       const drafted = yield* convex.mutation(api.subagents.draft, { parentThreadId: parent.threadId, title, prompt, ...choice });
-      const on = choice ? ` on model ${choice.agentModel}` : "";
-      return `Drafted ${subagentLabel(drafted.path)} "${title}"${on}. It does nothing until you start it with subagent_start.`;
+      return `Drafted ${subagentLabel(drafted.path)} "${title}"${choice ? ` on model ${choice.agentModel}` : ""}. It does nothing until you start it with subagent_start.`;
     })),
 
     start: ({ subagent: ref, placement, stackOn }) => run("Could not start the subagent.", Effect.gen(function* () {
@@ -136,10 +135,7 @@ export function makeSubagentPort(owner: SubagentOwner, parent: SubagentParent): 
 
     list: () => run("Could not list the subagents.", Effect.map(list, formatSubagents)),
 
-    models: () => run("Could not load the models.", Effect.map(connectedModels(owner.authorId), (connected) => [
-      formatConnectedModels(connected, parent.modelId),
-      "Pass an ID as model in subagent_draft. Leave model out to run a subagent on your own model.",
-    ].join("\n\n"))),
+    models: () => run("Could not load the models.", Effect.map(connectedModels(owner.authorId), (connected) => formatConnectedModels(connected, parent.modelId))),
 
     stop: ({ subagent: ref }) => run("Could not stop the subagent.", Effect.gen(function* () {
       const subagent = yield* find(ref);
