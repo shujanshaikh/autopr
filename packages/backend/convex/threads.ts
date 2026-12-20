@@ -1367,9 +1367,9 @@ export interface RunFinishedFromAgent {
   readonly wake: string[];
 }
 
-const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, stopped: boolean) {
+const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string) {
   const latest = yield* dbRead((db) => db.get(thread._id));
-  return latest ? yield* subagentWakeTargets(latest, { runId, stopped }) : [];
+  return latest ? yield* subagentWakeTargets(latest, runId) : [];
 });
 
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
@@ -1381,7 +1381,6 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const stopped = activeRun(thread)?.stopped === true;
     const autopilot = yield* applyRunIssue(thread, args.issue, {
       assistantMessageId: args.assistantMessageId,
       replaceSameRun: true,
@@ -1389,7 +1388,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.issue.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, args.issue.runId, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.issue.runId) };
   })),
 });
 
@@ -1460,8 +1459,6 @@ export const markRunFinishedFromAgentInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const { thread, assistant } = yield* requireAgentPersistenceGrant(args);
-    const running = activeRun(thread);
-    const stopped = running?.stopped === true || (args.outcome === "cancelled" && running?.runId !== args.runId);
     const autopilot = yield* applyRunFinished(thread, {
       runId: args.runId,
       outcome: args.outcome,
@@ -1470,7 +1467,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, args.runId, stopped) };
+    return { autopilot, wake: yield* wakeAfterRun(thread, args.runId) };
   })),
 });
 

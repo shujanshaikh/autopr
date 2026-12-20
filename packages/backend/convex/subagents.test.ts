@@ -89,7 +89,7 @@ const startAgentTurn = async (ctx: unknown, threadId: string, id: string) => {
   return {
     stop: () => handlerOf(stopActiveTurn)(ctx, { threadId, runId }),
     reconcile: () => finished(ctx, { threadId, runId, cancelledAssistantMessageId: assistantMessageId }),
-    targets: () => handlerOf(wakeTargets)(ctx, { threadId, runId, stopped: true }),
+    targets: () => handlerOf(wakeTargets)(ctx, { threadId, runId }),
     finish: (outcome?: "cancelled") => handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...grant, runId, outcome }),
     fail: () => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...grant, issue: { runId, message: "Worker died", occurredAt: Date.now() } }),
   };
@@ -275,29 +275,27 @@ describe("subagents", () => {
 
   it("holds a subagent's report until its own subagents are done", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    const nested = await draftChild(ctx, child.threadId, "Check the edge cases");
-    await placed(ctx, { threadId: nested.threadId, placement: "shared" });
-    await message(ctx, nested.threadId, "nested");
+    const child = await placeChild(ctx, "parent");
+    const nested = await placeChild(ctx, child);
+    await message(ctx, nested, "nested");
 
-    await runTurn(ctx, child.threadId, "first");
-    expect(thread(child.threadId).subagent).toMatchObject({ rest: "done" });
-    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+    await runTurn(ctx, child, "first");
+    expect(thread(child).subagent).toMatchObject({ rest: "done" });
+    expect(thread(child).subagent?.reportAt).toBeUndefined();
     const summaries = await handlerOf(tree)(ctx, { threadId: "parent" }) as Array<{ path: string; status: string }>;
     expect(summaries.map(({ path, status }) => [path, status])).toEqual([["1", "waiting"], ["1.1", "working"]]);
 
-    await started(ctx, { threadId: nested.threadId, runId: "run-nested", assistantMessageId: "assistant-nested" });
-    await finished(ctx, { threadId: nested.threadId, runId: "run-nested" });
-    expect(await handlerOf(wakeTargets)(ctx, { threadId: nested.threadId })).toMatchObject({ threadIds: [child.threadId] });
-    const sibling = await placeChild(ctx, child.threadId);
+    await started(ctx, { threadId: nested, runId: "run-nested", assistantMessageId: "assistant-nested" });
+    await finished(ctx, { threadId: nested, runId: "run-nested" });
+    expect(await handlerOf(wakeTargets)(ctx, { threadId: nested })).toMatchObject({ threadIds: [child] });
+    const sibling = await placeChild(ctx, child);
     const worker = await startAgentTurn(ctx, sibling, "sibling");
     await worker.stop();
     expect(await worker.finish("cancelled")).toMatchObject({ wake: [] });
-    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
-    const pending = await handlerOf(pendingReports)(ctx, { threadId: child.threadId }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
-    await runTurn(ctx, child.threadId, "report", subagentReportMetadata(pending.reports));
-    expect(thread(child.threadId).subagent?.reportAt).toEqual(expect.any(Number));
+    expect(thread(child).subagent?.reportAt).toBeUndefined();
+    const pending = await handlerOf(pendingReports)(ctx, { threadId: child }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
+    await runTurn(ctx, child, "report", subagentReportMetadata(pending.reports));
+    expect(thread(child).subagent?.reportAt).toEqual(expect.any(Number));
   });
 
   it("keeps the original wake target when a later turn stops before reconciliation queries it", async () => {
@@ -358,39 +356,34 @@ describe("subagents", () => {
     await nested.reconcile();
     expect(await nested.targets()).toMatchObject({ threadIds: ["parent"] });
     expect(thread(threadId).subagent?.reportAt).toBeUndefined();
-    const pending = await handlerOf(pendingReports)(ctx, { threadId: "parent" }) as { reports: SubagentReportEntry[] };
-    expect(pending.reports).toMatchObject([{ threadId: child, status: "done" }]);
+    const pending = await parentReports(ctx);
+    expect(pending).toMatchObject([{ threadId: child, status: "done" }]);
 
     const replacement = await startAgentTurn(ctx, threadId, "pending");
     await replacement.stop();
     expect(await replacement.finish("cancelled")).toMatchObject({ wake: [] });
     await runTurn(ctx, middle, "middle");
     expect(await nested.finish("cancelled")).toMatchObject({ wake: ["parent"] });
-    await message(ctx, "parent", "report", subagentReportMetadata(pending.reports));
-    const again = await startAgentTurn(ctx, threadId, "again");
-    await again.stop();
-    expect(await again.finish("cancelled")).toMatchObject({ wake: [] });
+    await message(ctx, "parent", "report", subagentReportMetadata(pending));
+    expect(await nested.targets()).toMatchObject({ threadIds: [] });
     expect(thread(child).subagent?.reportAt).toBeUndefined();
   });
 
   it("holds a report while any deeper subagent is still working", async () => {
     const { ctx, thread } = context();
-    const child = await draftChild(ctx, "parent");
-    await placed(ctx, { threadId: child.threadId, placement: "shared" });
-    const nested = await draftChild(ctx, child.threadId, "Check the edge cases");
-    await placed(ctx, { threadId: nested.threadId, placement: "shared" });
-    const deepest = await draftChild(ctx, nested.threadId, "Fuzz the parser");
-    await placed(ctx, { threadId: deepest.threadId, placement: "shared" });
-    const worker = await startAgentTurn(ctx, deepest.threadId, "deepest");
+    const child = await placeChild(ctx, "parent");
+    const nested = await placeChild(ctx, child);
+    const deepest = await placeChild(ctx, nested);
+    const worker = await startAgentTurn(ctx, deepest, "deepest");
 
-    await runTurn(ctx, nested.threadId, "nested");
-    await runTurn(ctx, child.threadId, "child");
-    expect(thread(nested.threadId).subagent?.reportAt).toBeUndefined();
-    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+    await runTurn(ctx, nested, "nested");
+    await runTurn(ctx, child, "child");
+    expect(thread(nested).subagent?.reportAt).toBeUndefined();
+    expect(thread(child).subagent?.reportAt).toBeUndefined();
     await worker.stop();
-    expect(await worker.fail()).toMatchObject({ wake: [child.threadId] });
-    expect(await handlerOf(wakeTargets)(ctx, { threadId: deepest.threadId })).toMatchObject({ threadIds: [child.threadId] });
-    expect(thread(child.threadId).subagent?.reportAt).toBeUndefined();
+    expect(await worker.fail()).toMatchObject({ wake: [child] });
+    expect(await handlerOf(wakeTargets)(ctx, { threadId: deepest })).toMatchObject({ threadIds: [child] });
+    expect(thread(child).subagent?.reportAt).toBeUndefined();
   });
 
   it("does not restart a stopped thread for reports that are still waiting", async () => {
@@ -404,6 +397,9 @@ describe("subagents", () => {
     await reconciled.reconcile();
     expect(await reconciled.targets()).toMatchObject({ threadIds: [] });
     expect(await reconciled.finish("cancelled")).toMatchObject({ wake: [] });
+    await message(ctx, "parent", "queued");
+    await finished(ctx, { threadId: "parent", runId: "run-queued", cancelledAssistantMessageId: "assistant-queued" });
+    expect(await handlerOf(wakeTargets)(ctx, { threadId: "parent", runId: "run-queued" })).toMatchObject({ threadIds: [] });
     const aborted = await startAgentTurn(ctx, "parent", "aborted");
     expect(await aborted.finish("cancelled")).toMatchObject({ wake: ["parent"] });
     const normal = await startAgentTurn(ctx, "parent", "finished");

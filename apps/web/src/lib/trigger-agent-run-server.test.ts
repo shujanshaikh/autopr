@@ -80,7 +80,7 @@ describe("reconciling a run whose worker died", () => {
     return Effect.gen(function* () {
       const cancelled = { isCancelled: true, metadata: { assistantMessageId: "assistant-1" } };
       yield* reconcileThreadWithTriggerRun("thread-1", "run-1", cancelled as never);
-      expect(convex.calls).toContainEqual({ name: "subagents:wakeTargets", args: { threadId: "thread-1", runId: "run-1", stopped: true } });
+      expect(convex.calls).toContainEqual({ name: "subagents:wakeTargets", args: { threadId: "thread-1", runId: "run-1" } });
       expect(triggered).toMatchObject([{ id: "autopr-subagent-wake", payload: { threadId: "parent", authorId: "owner" } }]);
     }).pipe(Effect.provide(convex.layer));
   });

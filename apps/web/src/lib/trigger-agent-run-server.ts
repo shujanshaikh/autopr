@@ -167,7 +167,7 @@ export const reconcileThreadWithTriggerRun = Effect.fn("reconcileThreadWithTrigg
       Effect.catch((error) => Effect.logError("Failed to wake the Pilot after run reconciliation", error)),
     );
   }
-  const subagentWake = yield* convex.query(api.subagents.wakeTargets, { threadId, runId, stopped: run?.isCancelled });
+  const subagentWake = yield* convex.query(api.subagents.wakeTargets, { threadId, runId });
   if (subagentWake) {
     const { authorId, organizationId } = subagentWake;
     yield* Effect.forEach(subagentWake.threadIds, (target) => triggerCall(() => triggerSubagentWake({

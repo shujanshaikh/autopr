@@ -1,5 +1,5 @@
 import { type SubagentStatus } from "@autopr/shared/subagent";
-import { isThreadBusy } from "@autopr/shared/thread-run";
+import { activeRun, isThreadBusy } from "@autopr/shared/thread-run";
 import { type Infer, v } from "convex/values";
 import { Effect } from "effect";
 
@@ -111,10 +111,7 @@ export const findSubagentAncestor = Effect.fnUntraced(function* (
   }
 });
 
-export const subagentWakeTargets = Effect.fnUntraced(function* (
-  thread: Doc<"threads">,
-  { runId = thread.lastRun?.runId, stopped }: { runId?: string; stopped?: boolean },
-) {
+export const subagentWakeTargets = Effect.fnUntraced(function* (thread: Doc<"threads">, runId = thread.lastRun?.runId) {
   const state = thread.subagent;
   if (state?.rest === "idle" || runId !== thread.lastRun?.runId) {
     if (!state || !runId) return [];
@@ -124,6 +121,6 @@ export const subagentWakeTargets = Effect.fnUntraced(function* (
     return released ? [released.subagent.parentThreadId] : [];
   }
   const parentId = state?.reportAt !== undefined ? state.parentThreadId : undefined;
-  const ownReports = stopped ? [] : yield* pendingSubagentReports(thread);
+  const ownReports = thread.lastRun?.stop || activeRun(thread) ? [] : yield* pendingSubagentReports(thread);
   return [...(parentId ? [parentId] : []), ...(ownReports.length > 0 ? [thread.threadId] : [])];
 });
