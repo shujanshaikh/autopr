@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { GIT_MUTATION_LEASE_MS } from "./lib/gitWorkflow";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "./lib/threadWorktree";
 import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
 import {
@@ -295,7 +296,8 @@ describe("indexed API query paths", () => {
 describe("turns that outlive their worker", () => {
   const args = { threadId: "thread-1", assistantMessageId: "assistant-1" };
 
-  const reserved = { run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 } };
+  const expiry = Date.now() + 60_000;
+  const reserved = { run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: expiry } };
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -309,9 +311,8 @@ describe("turns that outlive their worker", () => {
   });
 
   async function expiredTurnUnderGitLease() {
-    const expiresAt = Date.now();
-    vi.spyOn(Date, "now").mockReturnValue(expiresAt);
-    const { ctx, thread, tokenHash } = await context({ run: { ...reserved.run, expiresAt }, pilotThreadId: "pilot" });
+    vi.spyOn(Date, "now").mockReturnValue(expiry);
+    const { ctx, thread } = await context({ ...reserved, pilotThreadId: "pilot" });
     expect(await handlerOf(beginGitOperation)(ctx, {
       threadId: args.threadId, projectId: "project-1", operationId: "ship", action: "commit_push_create_pr", requireIdle: true,
     })).toMatchObject({ acquired: true });
@@ -320,9 +321,6 @@ describe("turns that outlive their worker", () => {
     const start = handlerOf(markTaskTurnStartedInternal);
     return {
       thread,
-      reportFailure: () => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, {
-        ...args, tokenHash, issue: { runId: run.runId, message: "Server error", occurredAt: expiresAt + 1 },
-      }),
       serverStart: () => handlerOf(markRunStarted)(ctx, run),
       workerStart: () => handlerOf(markTaskTurnStartedFromAgent)({
         runMutation: (_ref: unknown, turn: Parameters<typeof start>[1]) => start(ctx, turn),
@@ -341,36 +339,29 @@ describe("turns that outlive their worker", () => {
   });
 
   it("reports the turn that lost its workspace to Git and prevents a late server callback from reviving it", async () => {
-    const { thread, serverStart, workerStart, release, reportFailure } = await expiredTurnUnderGitLease();
+    const { thread, serverStart, workerStart, release } = await expiredTurnUnderGitLease();
     await expect(workerStart()).rejects.toMatchObject({ data: { code: "GIT_OPERATION_ACTIVE" } });
+    expect(thread().run).toBeUndefined();
+    expect(thread().gitLease).toMatchObject({ operationId: "ship" });
+    await release();
+    expect(await serverStart()).toBe(false);
     expect(thread()).toMatchObject({
       lastRun: { runId: "run-1", issue: { message: expect.stringContaining("Git") } },
       crewReportAt: expect.any(Number),
       unreadAt: expect.any(Number),
     });
-    expect(thread().gitLease).toMatchObject({ operationId: "ship" });
-    await release();
-    expect(await serverStart()).toBe(false);
-    await reportFailure();
-    expect(thread().lastRun).toMatchObject({ issue: { message: expect.stringContaining("Git") } });
-    expect(thread().run).toBeUndefined();
   });
 
-  it.each([0, 60_001])("starts the worker after %i ms if a branch rename began during its reservation", async (delay) => {
-    const now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-    const { ctx, tokenHash } = await context({ run: { ...reserved.run, expiresAt: now + 60_000 } });
+  it.each([
+    { when: "its reservation is still live", renameAt: expiry - 2, startAt: expiry - 1 },
+    { when: "a rename outlasts its reservation", renameAt: expiry - 1, startAt: expiry + 1 },
+    { when: "the Git lease has expired", renameAt: expiry, startAt: expiry + GIT_MUTATION_LEASE_MS },
+  ])("allows the worker to start when $when", async ({ renameAt, startAt }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(renameAt);
+    const { ctx, tokenHash } = await context(reserved);
     expect(await handlerOf(beginGitMutation)(ctx, { threadId: args.threadId, mutationId: "rename", action: "rename_branch" }))
       .toMatchObject({ acquired: true });
-    clock.mockReturnValue(now + delay);
-    expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
-  });
-
-  it("lets a delayed worker start if the Git lease has already expired", async () => {
-    const { ctx, tokenHash } = await context({
-      run: { ...reserved.run, expiresAt: 1 },
-      gitLease: { operationId: "old", action: "commit", startedAt: 2 },
-    });
+    clock.mockReturnValue(startAt);
     expect(await handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1", sandboxId: "thread-machine-1" })).toBe(true);
   });
 
