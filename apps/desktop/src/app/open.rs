@@ -319,6 +319,30 @@ impl OpenThread {
         self.merge();
     }
 
+    pub fn take_latest(&mut self, messages: Vec<StoredMessage>) -> bool {
+        let first = |messages: &[StoredMessage]| messages.first().map(|message| message.message_id.clone());
+        let new_turn = !self.latest.is_empty() && first(&self.latest) != first(&messages);
+        let before = std::mem::replace(&mut self.latest, messages);
+        self.latest_ready = true;
+        if new_turn {
+            self.earlier_count += before.len() as u32;
+            self.earlier.extend(before);
+        }
+        new_turn
+    }
+
+    pub fn take_earlier(&mut self, page: Vec<StoredMessage>, done: bool) {
+        self.earlier_ready = true;
+        self.earlier_done |= done;
+        let (Some(first), Some(last)) = (page.first().map(|message| message.created_at), page.last().map(|message| message.created_at)) else {
+            return;
+        };
+        let known = std::mem::take(&mut self.earlier).into_iter().filter(|known| !page.iter().any(|message| message.message_id == known.message_id));
+        let (older, rest): (Vec<_>, Vec<_>) = known.partition(|message| message.created_at < first);
+        let newer = rest.into_iter().filter(|message| message.created_at > last).collect::<Vec<_>>();
+        self.earlier = older.into_iter().chain(page).chain(newer).collect();
+    }
+
     pub fn collect(&mut self) {
         let mut stored: Vec<Message> = Vec::with_capacity(self.earlier.len() + self.latest.len());
         for source in self.earlier.iter().chain(&self.latest) {
@@ -644,6 +668,32 @@ mod tests {
         open.apply(&[json!({ "type": "text-delta", "id": "1", "delta": "lo" })]);
         open.collect();
         assert_ne!(open.lines.last().unwrap().rev, rev);
+    }
+
+    #[test]
+    fn a_new_turn_keeps_the_turns_before_it() {
+        let turn = |at: f64| -> Vec<StoredMessage> {
+            let message = |id: String, role: &str, at: f64| {
+                serde_json::from_value(json!({ "messageId": id, "role": role, "parts": [{ "type": "text", "text": "x" }], "createdAt": at })).unwrap()
+            };
+            vec![message(format!("u{at}"), "user", at), message(format!("a{at}"), "assistant", at + 0.5)]
+        };
+        let shown = |open: &OpenThread| open.messages.iter().map(|message| message.id.clone()).collect::<Vec<_>>();
+        let mut open = OpenThread::new("t".into());
+        assert!(!open.take_latest(turn(3.0)));
+        open.take_earlier([turn(1.0), turn(2.0)].concat(), true);
+        assert!(!open.take_latest(turn(3.0)));
+        assert!(open.take_latest(turn(4.0)));
+        open.collect();
+        let all = ["u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4"];
+        assert_eq!(shown(&open), all);
+        open.take_earlier([turn(2.0), turn(3.0)].concat(), false);
+        open.collect();
+        assert_eq!(shown(&open), all);
+        assert!(open.earlier_done);
+        open.take_earlier([turn(1.0), turn(2.0)].concat(), true);
+        open.collect();
+        assert_eq!(shown(&open), all);
     }
 
     #[test]

@@ -466,6 +466,7 @@ impl Desk {
     }
 
     pub fn close_settings(&mut self, tx: &mut Tx) {
+        self.start.problem = None;
         match std::mem::take(&mut self.before_settings) {
             Route::Thread(id) => self.open_thread(&id, tx),
             route => {

@@ -166,9 +166,11 @@ impl Desk {
             let latest =
                 service.follow("messages:listLatestTurn", args.clone(), read, move |desk, messages: Result<Vec<StoredMessage>, String>, _| {
                     let (Some(open), Ok(messages)) = (desk.open.get_mut(&key), messages) else { return };
-                    open.latest = messages;
-                    open.latest_ready = true;
+                    let new_turn = open.take_latest(messages);
                     desk.messages_changed(&key);
+                    if new_turn {
+                        desk.follow_earlier(&key);
+                    }
                 });
             let key = id.to_owned();
             let operation =
@@ -206,9 +208,7 @@ impl Desk {
                 open.earlier_loading = false;
                 if let Ok((mut messages, done)) = page {
                     messages.reverse();
-                    open.earlier = messages;
-                    open.earlier_done = done;
-                    open.earlier_ready = true;
+                    open.take_earlier(messages, done);
                 }
                 desk.messages_changed(&key);
             }));
