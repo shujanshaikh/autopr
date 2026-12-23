@@ -14,6 +14,7 @@ Autopr is an open-source cloud coding agent for web, desktop and mobile. Each th
 - **Pull requests:** the agent opens them as you, then keeps working until CI is green, review is clean and there are no conflicts.
 - **Pilots:** a long-lived thread that starts other threads, reviews their work and tells you only what needs you.
 - **Subagents:** a thread can split off work to helpers that run beside it.
+- **On your computer:** the desktop app also runs the same agent in a folder of yours, without a cloud machine or an account.
 
 ## What you need
 
@@ -62,8 +63,10 @@ pnpm test
 | --- | --- |
 | `apps/web` | Web app, API routes and Trigger.dev tasks |
 | `apps/desktop` | [Desktop app](apps/desktop/README.md) for macOS, Windows and Linux |
+| `apps/local` | The process that runs threads on your own computer, inside the desktop app |
 | `apps/mobile` | [Expo app](apps/mobile/README.md) |
 | `packages/agent` | Agent loop, tools and machines |
+| `packages/runner` | Models, Git and prompts shared by the worker and the local process |
 | `packages/backend` | Convex schema and functions |
 | `packages/shared` | Code shared by web, mobile and backend |
 | `packages/ui` | Shared components and design tokens |

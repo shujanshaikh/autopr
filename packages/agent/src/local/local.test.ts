@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,10 @@ type Executable = {
 
 const computer = Effect.gen(function* () {
   const host = yield* findLocalHost();
-  const dir = mkdtempSync(join(tmpdir(), "autopr-local-"));
+  const dir = yield* Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), "autopr-local-"))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  );
   const workDir = join(dir, "repo");
   mkdirSync(workDir);
   const processes = yield* Effect.acquireRelease(
