@@ -241,7 +241,7 @@ const savedNotice = (path: string, cut: boolean) =>
     : `. Full output: ${path}`;
 
 const saveOutput = (session: SandboxSession, output: string, cut: boolean) => {
-  const path = `${OUTPUT_DIR}/bash-${randomUUID()}.log`;
+  const path = `${session.local?.outputDir ?? OUTPUT_DIR}/bash-${randomUUID()}.log`;
   return sdkCall(session.sandbox.id, () => session.sdk.files.write(path, output)).pipe(
     Effect.as(savedNotice(path, cut)),
     Effect.catch((error) => Effect.as(Effect.logWarning("Could not save a command's full output", error), "")),
@@ -347,7 +347,7 @@ export const bashTool = (session: SandboxSession): MachineTool<typeof BashInput.
   call: Effect.fnUntraced(function* ({ command, cwd, timeout }) {
     const seconds = Math.min(MAX_MINUTES * 60, Math.max(1, timeout ?? MAX_MINUTES * 60));
     const dir = machinePath(session, cwd);
-    if (session.sdk.provider !== undefined && session.sdk.provider !== "memory") {
+    if (!session.local && session.sdk.provider !== undefined && session.sdk.provider !== "memory") {
       return yield* runInSandbox(session, command, dir, seconds);
     }
     return yield* runDirect(session, command, dir, seconds);

@@ -3,6 +3,7 @@ import { createSandboxTools, type ToolParameters } from "@opencoredev/sandbox-sd
 import type { ToolSet } from "ai";
 import { Effect } from "effect";
 
+import { localProcessTools } from "../local/processes";
 import type { SandboxSession } from "../sandbox/handle";
 import { sdkCall } from "../sandbox/sdk-attach";
 import type { RunToolEffect } from "../tool";
@@ -57,6 +58,10 @@ export const machineTools = Effect.fnUntraced(function* (
       run(locked(machinePath(session, operation.path), applyPatchOperation(session, operation)), undefined));
   } else if (access === "write") {
     Object.assign(tools, machineTool(run, editTool(session, locked)), machineTool(run, writeTool(session, locked)));
+  }
+  if (session.local) {
+    const { start, logs, stop } = localProcessTools(session.local.processes, (path) => machinePath(session, path));
+    return Object.assign(tools, machineTool(run, start), machineTool(run, logs), machineTool(run, stop)) as ToolSet;
   }
   return Object.assign(tools, ...processTools(session).map((definition) => machineTool(run, definition))) as ToolSet;
 });

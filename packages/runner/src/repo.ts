@@ -252,7 +252,7 @@ const namedBranch = Effect.fnUntraced(function* (repo: SandboxRepo) {
 const availableBranchName = Effect.fnUntraced(function* (
   repo: SandboxRepo,
   preferred: string,
-  githubToken: Redacted.Redacted<string>,
+  githubToken: Redacted.Redacted<string> | undefined,
   failureMessage: string,
   taken: readonly string[],
 ) {
@@ -290,7 +290,7 @@ export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: Sandbox
 export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRepo, options: {
   expectedBranch: string;
   preferredBranch: string;
-  githubToken: Redacted.Redacted<string>;
+  githubToken?: Redacted.Redacted<string> | undefined;
   resolveCollisions?: boolean;
   takenBranches?: readonly string[];
 }) {
@@ -317,8 +317,7 @@ export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRe
 
 export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (repo: SandboxRepo, options: {
   commitMessage: string;
-  authorName: string;
-  authorEmail: string;
+  author?: { readonly name: string; readonly email: string } | undefined;
 }) {
   const branch = yield* namedBranch(repo);
 
@@ -329,8 +328,9 @@ export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (r
 
   const commit = yield* repo.git(
     [
-      "-c", `user.name=${shellQuote(options.authorName)}`,
-      "-c", `user.email=${shellQuote(options.authorEmail)}`,
+      ...(options.author
+        ? ["-c", `user.name=${shellQuote(options.author.name)}`, "-c", `user.email=${shellQuote(options.author.email)}`]
+        : []),
       "commit", "-m", shellQuote(options.commitMessage),
     ].join(" "),
     { allowFailure: true },
@@ -367,7 +367,7 @@ export interface PushTarget {
 
 const inspectRemoteBranch = Effect.fnUntraced(function* (
   repo: SandboxRepo,
-  githubToken: Redacted.Redacted<string>,
+  githubToken: Redacted.Redacted<string> | undefined,
   target?: PushTarget,
 ) {
   const branch = yield* currentBranch(repo);
@@ -384,7 +384,7 @@ const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: strin
   repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${target.remoteBranch}`)} ${shellQuote(revision)}`);
 
 export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (repo: SandboxRepo, options: {
-  githubToken: Redacted.Redacted<string>;
+  githubToken?: Redacted.Redacted<string> | undefined;
   target?: PushTarget & { canPush: boolean; isFork: boolean };
 }) {
   if (options.target && !options.target.canPush) {
@@ -422,7 +422,7 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
 
 export const readPullRequestContext = Effect.fn("readPullRequestContext")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
-  githubToken: Redacted.Redacted<string>;
+  githubToken?: Redacted.Redacted<string> | undefined;
 }) {
   const remoteBase = `refs/remotes/origin/${options.baseBranch}`;
   yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
@@ -459,7 +459,7 @@ export const readPullRequestContext = Effect.fn("readPullRequestContext")(functi
 
 export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, options: {
   branch: string;
-  githubToken: Redacted.Redacted<string>;
+  githubToken?: Redacted.Redacted<string> | undefined;
   target?: PushTarget;
 }) {
   const current = yield* currentBranch(repo);

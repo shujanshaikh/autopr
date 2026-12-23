@@ -311,8 +311,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         if (inspected.hasChanges) {
           const result = yield* commitStagedChanges(repo, {
             commitMessage,
-            authorName: access.author.name,
-            authorEmail: access.author.email,
+            author: access.author,
           });
           commitSha = result.commitSha;
           diagnostics = result.diagnostics;

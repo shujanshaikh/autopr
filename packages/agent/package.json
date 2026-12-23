@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./conversation": "./src/harness/conversation.ts",
+    "./local": "./src/local/index.ts",
     "./sandbox": "./src/sandbox/index.ts",
     "./testing": "./src/test/index.ts"
   },

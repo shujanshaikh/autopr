@@ -253,7 +253,7 @@ export function parseThreadDiff(stdout: string): ThreadDiff {
 
 export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
-  repositoryUrl: string;
+  repositoryUrl?: string;
   refreshRemote: boolean;
   githubToken?: Redacted.Redacted<string>;
   pullRequest?: GithubPullRequestSummary;
@@ -281,7 +281,7 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
 
   if (remote && options.refreshRemote) {
     const refreshed = yield* Effect.result(Effect.gen(function* () {
-      if (remote === "origin") {
+      if (remote === "origin" && options.repositoryUrl) {
         yield* repo.git(`remote set-url origin ${shellQuote(options.repositoryUrl)}`);
       }
       yield* repo.withGitAuth(options.githubToken, (env) =>

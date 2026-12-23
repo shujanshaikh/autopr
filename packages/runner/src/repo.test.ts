@@ -91,8 +91,7 @@ describe("sandbox commits", () => {
     return Effect.gen(function* () {
       yield* commitStagedChanges(yield* openWorktree, {
         commitMessage: "fix(web): repair worktree commits",
-        authorName: "Ada Lovelace",
-        authorEmail: "ada@example.com",
+        author: { name: "Ada Lovelace", email: "ada@example.com" },
       });
       const commands = sandbox.commands.map(({ command }) => command);
       const add = commands.indexOf("git add --all -- . ':(exclude).autopr/artifacts'");

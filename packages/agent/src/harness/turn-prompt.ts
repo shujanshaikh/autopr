@@ -6,6 +6,7 @@ import type { TurnMachine } from "./turn-machine";
 export interface WorkspaceContext {
   readonly workDir: string;
   readonly repository?: string | undefined;
+  readonly plainFolder?: boolean | undefined;
   readonly branch?: string | undefined;
   readonly baseBranch?: string | undefined;
   readonly machine?: Pick<TurnMachine, "drive" | "projectInstructions" | "driveInstructions" | "skills"> | undefined;
@@ -22,6 +23,7 @@ export interface TurnContext {
 }
 
 function repositoryLine(context: WorkspaceContext) {
+  if (context.plainFolder) return `The working folder is ${context.workDir}. It is not a Git repository. Work in that folder.`;
   const where = `${context.repository ? `Repository ${context.repository} is` : "The repository is"} checked out at ${context.workDir}`;
   const branch = context.branch ? ` on branch ${context.branch}` : "";
   const base = context.baseBranch ? `; pull requests target ${context.baseBranch}` : "";

@@ -1,6 +1,7 @@
 import type { Capability, Sandbox as SdkSandbox } from "@opencoredev/sandbox-sdk";
 import type { Effect } from "effect";
 
+import type { LocalMachine } from "../local/session";
 import type { SandboxError } from "./errors";
 
 export interface CreateSandboxOptions {
@@ -42,4 +43,5 @@ export interface SandboxSession {
   readonly sandbox: SandboxHandle;
   readonly sdk: SdkSandboxHandle;
   readonly workDir: string;
+  readonly local?: LocalMachine | undefined;
 }
