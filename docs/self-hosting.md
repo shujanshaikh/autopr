@@ -40,7 +40,7 @@ Set `AUTOPR_ENV_SECRET` to a long random string before anyone saves an environme
 ### WorkOS
 
 1. Follow Convex's guide to [add AuthKit to an existing app](https://docs.convex.dev/auth/authkit/add-to-app), using the **Standard WorkOS team** flow.
-2. Add the redirect URIs `https://<your-app>/callback`, `http://localhost:3001/callback` and, for mobile, `autopr://auth/callback`. `WORKOS_REDIRECT_URI` is the one for the environment you are setting up.
+2. Add the redirect URIs `https://<your-app>/callback`, `http://localhost:3001/callback` and, for mobile and desktop, `autopr://auth/callback`. `WORKOS_REDIRECT_URI` is the one for the environment you are setting up.
 3. Allow your app's origins in the session CORS settings, including `http://localhost:3001`.
 4. Keep the `client_id`, `sub`, `sid` and `exp` claims in access tokens.
 5. Also put `WORKOS_CLIENT_ID` in `packages/backend/.env.local`.
@@ -115,4 +115,4 @@ pnpm --filter web run trigger:deploy
 
 Then deploy the Vercel project, with `apps/web` as its root and `CONVEX_DEPLOY_KEY` set to a production deploy key. Its build deploys Convex again, then builds the web app against that deployment.
 
-For the mobile app, see its [README](../apps/mobile/README.md).
+For the other apps, see the [mobile](../apps/mobile/README.md) and [desktop](../apps/desktop/README.md) READMEs.

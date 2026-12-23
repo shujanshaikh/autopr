@@ -2,7 +2,7 @@
 
 Describe a change, close the laptop, and come back to a pull request.
 
-Autopr is an open-source cloud coding agent for web and mobile. Each thread gets its own cloud machine, and you bring your own keys.
+Autopr is an open-source cloud coding agent for web, desktop and mobile. Each thread gets its own cloud machine, and you bring your own keys.
 
 [autopr.app](https://autopr.app)
 
@@ -25,7 +25,7 @@ Connect all three in Settings.
 
 ## How it works
 
-1. The web or mobile app saves your message in [Convex](https://convex.dev), which keeps every client live.
+1. The web, desktop or mobile app saves your message in [Convex](https://convex.dev), which keeps every client live.
 2. A [Trigger.dev](https://trigger.dev) worker runs Autopr's own agent loop and calls the model with your key.
 3. The agent's tools read, edit and run code in the thread's Boat machine.
 
@@ -61,6 +61,7 @@ pnpm test
 | Path | What it holds |
 | --- | --- |
 | `apps/web` | Web app, API routes and Trigger.dev tasks |
+| `apps/desktop` | [Desktop app](apps/desktop/README.md) for macOS, Windows and Linux |
 | `apps/mobile` | [Expo app](apps/mobile/README.md) |
 | `packages/agent` | Agent loop, tools and machines |
 | `packages/backend` | Convex schema and functions |
