@@ -11,7 +11,9 @@ use super::http::{ApiError, read_error};
 
 pub const SERVICE: &str = "dev.autopr.desktop";
 const ACCOUNT: &str = "session";
-const REFRESH_AHEAD: Duration = Duration::from_secs(90);
+const REFRESH_AHEAD: u64 = 90;
+const USUAL_LIFETIME: u64 = 300;
+const SHORTEST_USE: u64 = 5;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +64,7 @@ pub struct SignInStart {
 struct Live {
     access_token: String,
     refresh_token: String,
-    expires_at: u64,
+    refresh_at: u64,
     user: User,
 }
 
@@ -106,13 +108,14 @@ fn decode_base64url(input: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-pub fn token_expiry(token: &str) -> Option<u64> {
-    let payload = decode_base64url(token.split('.').nth(1)?)?;
-    serde_json::from_slice::<Value>(&payload).ok()?.get("exp")?.as_f64().map(|exp| exp as u64)
+fn token_lifetime(token: &str) -> Option<u64> {
+    let payload = serde_json::from_slice::<Value>(&decode_base64url(token.split('.').nth(1)?)?).ok()?;
+    let seconds = |name: &str| payload.get(name)?.as_f64();
+    Some((seconds("exp")? - seconds("iat")?).max(0.0) as u64)
 }
 
-fn needs_refresh(expires_at: u64, now: u64) -> bool {
-    expires_at <= now + REFRESH_AHEAD.as_secs()
+fn usable_for(lifetime: u64) -> u64 {
+    (lifetime - REFRESH_AHEAD.min(lifetime / 2)).max(SHORTEST_USE)
 }
 
 pub fn callback_code(url: &str, expected_state: &str) -> Result<String, String> {
@@ -153,7 +156,7 @@ impl SessionStore {
         let bytes = self.call(body).await?.bytes().await.map_err(ApiError::offline)?;
         let session: SessionResponse = serde_json::from_slice(&bytes).map_err(ApiError::unreadable)?;
         Ok(Live {
-            expires_at: token_expiry(&session.access_token).unwrap_or_else(|| unix_now() + 300),
+            refresh_at: unix_now() + usable_for(token_lifetime(&session.access_token).unwrap_or(USUAL_LIFETIME)),
             access_token: session.access_token,
             refresh_token: session.refresh_token,
             user: session.user,
@@ -177,7 +180,7 @@ impl SessionStore {
         let secret = self.vault.read_account(SERVICE, ACCOUNT).ok().flatten()?;
         let stored: StoredSession = serde_json::from_slice(secret.secret()).ok()?;
         let user = stored.user.clone();
-        *self.live.lock().await = Some(Live { access_token: String::new(), refresh_token: stored.refresh_token, expires_at: 0, user: stored.user });
+        *self.live.lock().await = Some(Live { access_token: String::new(), refresh_token: stored.refresh_token, refresh_at: 0, user: stored.user });
         Some(user)
     }
 
@@ -202,7 +205,7 @@ impl SessionStore {
             TokenNeed::Fresh => false,
             TokenNeed::Replacing(rejected) => live.access_token == rejected,
         };
-        if !replace && !needs_refresh(live.expires_at, unix_now()) {
+        if !replace && unix_now() < live.refresh_at {
             return Ok(Some(live.access_token.clone()));
         }
         let request = json!({ "action": "refresh", "refreshToken": live.refresh_token });
@@ -225,7 +228,7 @@ impl SessionStore {
     pub async fn refresh_in(&self) -> Option<Duration> {
         let slot = self.live.lock().await;
         let live = slot.as_ref()?;
-        Some(Duration::from_secs(live.expires_at.saturating_sub(unix_now() + REFRESH_AHEAD.as_secs())))
+        Some(Duration::from_secs(live.refresh_at.saturating_sub(unix_now())))
     }
 
     pub async fn sign_out(&self) {
@@ -250,16 +253,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_expiry_from_a_token() {
-        let token = "e30.eyJzdWIiOiJ1IiwiZXhwIjoxNzAwMDAwMDAwfQ.sig";
-        assert_eq!(token_expiry(token), Some(1_700_000_000));
-        assert_eq!(token_expiry("not-a-token"), None);
+    fn reads_how_long_a_token_lasts() {
+        assert_eq!(token_lifetime("e30.eyJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MTcwMDAwMDMwMH0.sig"), Some(300));
+        assert_eq!(token_lifetime("e30.eyJleHAiOjE3MDAwMDAzMDB9.sig"), None);
+        assert_eq!(token_lifetime("not-a-token"), None);
     }
 
     #[test]
-    fn refreshes_ahead_of_the_expiry() {
-        assert!(needs_refresh(1_000, 950));
-        assert!(!needs_refresh(1_000, 900));
+    fn refreshes_ahead_of_the_expiry_without_doing_so_all_the_time() {
+        assert_eq!(usable_for(300), 210);
+        assert_eq!(usable_for(40), 20);
+        assert_eq!(usable_for(0), 5);
     }
 
     #[test]
