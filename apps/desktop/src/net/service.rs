@@ -94,7 +94,7 @@ impl<S: 'static> Service<S> {
     }
 
     pub fn after(&self, delay: Duration, then: impl FnOnce(&mut S, &mut Tx) + Send + 'static) -> Task {
-        Task(self.run(tokio::time::sleep(delay), move |state, (), tx| then(state, tx)))
+        Task(self.run(async move { tokio::time::sleep(delay).await }, move |state, (), tx| then(state, tx)))
     }
 
     pub fn follow<T: Send + 'static>(

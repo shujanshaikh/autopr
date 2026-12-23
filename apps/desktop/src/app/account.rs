@@ -43,11 +43,16 @@ impl Desk {
 
     pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
         if url.starts_with(REDIRECT_URI) {
-            let Account::Waiting(start) = std::mem::replace(&mut self.account, Account::Finishing) else {
-                if !matches!(self.account, Account::In(_)) {
+            let start = match std::mem::replace(&mut self.account, Account::Finishing) {
+                Account::Waiting(start) => start,
+                Account::SignedOut { .. } => {
                     self.account = Account::SignedOut { problem: Some("That sign-in link is from an earlier attempt. Try again.".into()) };
+                    return;
                 }
-                return;
+                other => {
+                    self.account = other;
+                    return;
+                }
             };
             let Some(service) = &self.service else { return };
             service.finish_sign_in(url.to_owned(), start, |desk, user, tx| match user {

@@ -232,6 +232,10 @@ impl OpenThread {
         self.starting.is_some() || (!self.stopping && self.thread.as_ref().is_some_and(|thread| thread.is_busy(now)))
     }
 
+    pub fn is_settling(&self, now: f64) -> bool {
+        self.stopping || self.is_busy(now)
+    }
+
     pub fn status(&self) -> Option<&GitStatus> {
         self.git.as_ref().or_else(|| self.thread.as_ref()?.git_status.as_ref())
     }

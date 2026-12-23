@@ -239,7 +239,7 @@ impl Desk {
         let now = now_ms();
         let Some(open) = self.open.get_mut(id) else { return };
         let Ok(thread) = thread else { return };
-        let was_busy = open.is_busy(now);
+        let was_busy = open.is_settling(now);
         let invalidated = |thread: &Option<Thread>| thread.as_ref().and_then(|thread| thread.git_status_invalidated_at);
         let stale_git = invalidated(&open.thread) != invalidated(&thread) && open.thread.is_some();
         open.missing = thread.is_none();
@@ -249,7 +249,7 @@ impl Desk {
         } else {
             open.starting = None;
         }
-        let busy = open.is_busy(now);
+        let busy = open.is_settling(now);
         open.collect();
         self.follow_live(id);
         if self.current_id() == Some(id) {
