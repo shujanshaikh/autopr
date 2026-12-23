@@ -140,7 +140,14 @@ pub fn thread_menu(t: &Theme, open: &OpenThread) -> El {
                 desk.say("Could not open that folder.", true);
             }
         });
-        [show, copy("Copy folder path", &icons::COPY, words, "Folder path copied")]
+        let place = words.clone();
+        let terminal = Item::new("Open in terminal").glyph(&icons::TERMINAL).build(t, move |desk, _| {
+            desk.close_overlay();
+            if !crate::native::open_terminal(&place) {
+                desk.say("Could not find a terminal to open.", true);
+            }
+        });
+        [show, terminal, copy("Copy folder path", &icons::COPY, words, "Folder path copied")]
     });
     let menu = popover(t, 288.0)
         .key("thread-actions")

@@ -1,3 +1,5 @@
+use std::process::{Command, Stdio};
+
 use rune::{
     AppHandle, CloseResponse, MenuItem, QuitReason, QuitResponse, Shortcut, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowPlacement,
 };
@@ -72,6 +74,30 @@ fn item(menu: &'static str, id: &'static str, label: &'static str, keys: &str, r
         Ok(shortcut) => item.key_equivalent(shortcut),
         Err(_) => item,
     }
+}
+
+fn terminals(folder: &str) -> Vec<Command> {
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    };
+    if cfg!(target_os = "macos") {
+        return vec![run("open", &["-a", "Terminal", folder])];
+    }
+    if cfg!(windows) {
+        return vec![run("wt", &["-d", folder]), run("cmd", &["/C", "start", "cmd"])];
+    }
+    let chosen = std::env::var("TERMINAL").ok().filter(|name| !name.is_empty());
+    let known =
+        ["xdg-terminal-exec", "x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "ghostty", "kitty", "alacritty", "foot", "xterm"];
+    chosen.iter().map(String::as_str).chain(known).map(|program| run(program, &[])).collect()
+}
+
+pub fn open_terminal(folder: &str) -> bool {
+    let Some(mut child) = terminals(folder).into_iter().find_map(|mut command| command.spawn().ok()) else { return false };
+    std::thread::spawn(move || child.wait());
+    true
 }
 
 pub fn quit(desk: &mut Desk, tx: &mut Tx) {

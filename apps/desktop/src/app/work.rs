@@ -36,12 +36,17 @@ impl Desk {
         service.request(Patience::Slow, Method::GET, format!("{path}?gitStatus=1"), None, move |desk, status, _| {
             let Some(open) = desk.open.get_mut(&key) else { return };
             open.git_loading = false;
-            if let Ok(mut status) = status
-                && let Ok(status) = serde_json::from_value::<GitStatus>(status["status"].take())
-            {
-                open.git = Some(status);
-                open.derive();
+            let read = |mut status: Value| {
+                serde_json::from_value::<GitStatus>(status["status"].take()).map_err(|_| "Could not refresh Git status.".to_owned())
+            };
+            match status.map_err(|error| error.message).and_then(read) {
+                Ok(status) => {
+                    open.git = Some(status);
+                    open.git_problem = None;
+                }
+                Err(problem) => open.git_problem = Some(problem),
             }
+            open.derive();
         });
     }
 

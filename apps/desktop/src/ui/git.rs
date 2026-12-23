@@ -5,7 +5,7 @@ use super::parts::{Item, Kind, button, dialog, field, hanging, icon_button, popo
 use super::theme::{Theme, mono, sans};
 use crate::app::open::OpenThread;
 use crate::app::{Desk, Overlay};
-use crate::model::git::{GitAction, Operation, Tone, next_step, resolve};
+use crate::model::git::{GitAction, Operation, Tone, next_step};
 
 fn glyph(action: GitAction) -> &'static rune::Icon {
     match action {
@@ -20,7 +20,7 @@ fn glyph(action: GitAction) -> &'static rune::Icon {
 pub fn split_button(desk: &Desk, t: &Theme, open: &OpenThread) -> Option<El> {
     open.thread.as_ref()?;
     let status = open.status();
-    let resolution = resolve(status);
+    let resolution = open.git_actions();
     let step = next_step(&resolution, status);
     let running =
         open.operation.as_ref().filter(|operation| operation.running()).and_then(|operation| GitAction::from_id(&operation.requested_action));
@@ -73,7 +73,7 @@ pub fn split_button(desk: &Desk, t: &Theme, open: &OpenThread) -> Option<El> {
 }
 
 pub fn menu(t: &Theme, open: &OpenThread) -> El {
-    let resolution = resolve(open.status());
+    let resolution = open.git_actions();
     let busy = open.operation.as_ref().is_some_and(Operation::running);
     let items = GitAction::ALL.map(|action| {
         let reason = if busy { Some("Another Git action is running.") } else { resolution.reason(action) };

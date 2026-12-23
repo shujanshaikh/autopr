@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::Desk;
 use super::files::Attachment;
 use crate::model::diff::{FileCount, Scope, ThreadDiff, changed_files, with_workspace};
-use crate::model::git::{GitStatus, Operation};
+use crate::model::git::{GitStatus, Operation, Resolution, resolve, unavailable};
 use crate::model::message::{
     Block, Message, Part, PieceCache, PieceKey, Role, RunFacts, StoredMessage, arrange, format_cost, format_tokens, joined_text, merge_stored,
     run_facts,
@@ -166,6 +166,7 @@ pub struct OpenThread {
     pub changes: Changes,
     pub git: Option<GitStatus>,
     pub git_loading: bool,
+    pub git_problem: Option<String>,
     pub git_asked_at: f64,
     pub operation: Option<Operation>,
     pub operation_hidden: Option<String>,
@@ -214,6 +215,7 @@ impl OpenThread {
             changes: Changes::default(),
             git: None,
             git_loading: false,
+            git_problem: None,
             git_asked_at: 0.0,
             operation: None,
             operation_hidden: None,
@@ -242,6 +244,13 @@ impl OpenThread {
 
     pub fn status(&self) -> Option<&GitStatus> {
         self.git.as_ref().or_else(|| self.thread.as_ref()?.git_status.as_ref())
+    }
+
+    pub fn git_actions(&self) -> Resolution {
+        match (self.status(), &self.git_problem) {
+            (None, Some(problem)) => unavailable("Git unavailable", problem),
+            (status, _) => resolve(status),
+        }
     }
 
     pub fn cost(&self) -> f64 {
@@ -595,6 +604,7 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::git::GitAction;
     use serde_json::json;
 
     fn stored(id: &str, role: &str, parts: Value) -> StoredMessage {
@@ -668,6 +678,15 @@ mod tests {
         open.apply(&[json!({ "type": "text-delta", "id": "1", "delta": "lo" })]);
         open.collect();
         assert_ne!(open.lines.last().unwrap().rev, rev);
+    }
+
+    #[test]
+    fn a_failed_git_check_says_why() {
+        let mut open = OpenThread::new("t".into());
+        assert_eq!(open.git_actions().primary_label, "Checking Git…");
+        open.git_problem = Some("The machine is asleep.".into());
+        assert_eq!(open.git_actions().primary_label, "Git unavailable");
+        assert_eq!(open.git_actions().reason(GitAction::Push), Some("The machine is asleep."));
     }
 
     #[test]

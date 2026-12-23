@@ -176,7 +176,7 @@ impl Resolution {
     }
 }
 
-fn unavailable(label: &str, reason: &str) -> Resolution {
+pub fn unavailable(label: &str, reason: &str) -> Resolution {
     Resolution {
         primary: None,
         primary_label: label.into(),
