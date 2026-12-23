@@ -166,6 +166,7 @@ pub struct OpenThread {
     pub changes: Changes,
     pub git: Option<GitStatus>,
     pub git_loading: bool,
+    pub changes_asked: u64,
     pub git_problem: Option<String>,
     pub git_asked_at: f64,
     pub operation: Option<Operation>,
@@ -215,6 +216,7 @@ impl OpenThread {
             changes: Changes::default(),
             git: None,
             git_loading: false,
+            changes_asked: 0,
             git_problem: None,
             git_asked_at: 0.0,
             operation: None,
@@ -337,7 +339,13 @@ impl OpenThread {
             self.earlier_count += before.len() as u32;
             self.earlier.extend(before);
         }
+        self.forget_delivered();
         new_turn
+    }
+
+    pub fn forget_delivered(&mut self) {
+        let delivered = |id: &str| self.latest.iter().chain(&self.earlier).any(|message| message.message_id == id);
+        self.queue.retain(|item| !item.failed || !delivered(&item.id));
     }
 
     pub fn take_earlier(&mut self, page: Vec<StoredMessage>, done: bool) {
@@ -702,7 +710,9 @@ mod tests {
         assert!(!open.take_latest(turn(3.0)));
         open.take_earlier([turn(1.0), turn(2.0)].concat(), true);
         assert!(!open.take_latest(turn(3.0)));
+        open.queue = ["u4", "u5"].map(|id| Queued { id: id.into(), failed: true, ..Queued::default() }).into();
         assert!(open.take_latest(turn(4.0)));
+        assert_eq!(open.queue.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["u5"]);
         open.collect();
         let all = ["u1", "a1", "u2", "a2", "u3", "a3", "u4", "a4"];
         assert_eq!(shown(&open), all);

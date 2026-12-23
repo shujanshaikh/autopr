@@ -120,7 +120,7 @@ fn transcript(desk: &Desk, t: &Theme, open: &OpenThread, width: f32) -> El {
                 LineKind::Prompt | LineKind::File { .. } => desk.shown_rev,
                 _ => 0,
             };
-            memo(format!("{}:{}", open.id, line.key), (line.rev, theme_key, second, narrow), || line_view(desk, &t, open, line))
+            memo(format!("{}:{}", open.id, line.key), (line.rev, line.message, theme_key, second, narrow), || line_view(desk, &t, open, line))
         },
     );
     el().grow(1.0)

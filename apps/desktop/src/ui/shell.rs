@@ -106,8 +106,18 @@ fn tabs(desk: &Desk, t: &Theme, trailing: f32) -> El {
         .gap(6.0)
         .center_y()
         .window_drag()
-        .children(desk.tabs.iter().map(tab))
-        .children(matches!(desk.route, Route::New).then(|| draft(t)))
+        .child(
+            row()
+                .key("tabs")
+                .shrink()
+                .min_w(0.0)
+                .gap(6.0)
+                .center_y()
+                .scroll_x()
+                .scroll_edge_fade(16.0)
+                .children(desk.tabs.iter().map(tab))
+                .children(matches!(desk.route, Route::New).then(|| draft(t))),
+        )
         .child(icon_button(t, &icons::PLUS, 32.0, 16.0, "New thread", t.muted).on_press(Desk::new_thread))
         .child(el().grow(1.0).h_full())
 }

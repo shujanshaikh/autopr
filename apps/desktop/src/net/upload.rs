@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bytes::Bytes;
 use reqwest::{Client, Url};
@@ -14,10 +16,10 @@ pub enum Source {
 }
 
 impl Source {
-    pub async fn read(self) -> Result<Bytes, String> {
+    pub async fn read(self, limit: Option<usize>) -> Result<Bytes, String> {
         match self {
             Source::Bytes(bytes) => Ok(bytes),
-            Source::Path(path) => tokio::task::spawn_blocking(move || std::fs::read(path))
+            Source::Path(path) => tokio::task::spawn_blocking(move || read_up_to(&path, limit))
                 .await
                 .ok()
                 .and_then(Result::ok)
@@ -27,6 +29,14 @@ impl Source {
     }
 }
 
+fn read_up_to(path: &Path, limit: Option<usize>) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(limit.map_or(u64::MAX, |limit| limit as u64 + 1)).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const FAILED: &str = "Could not upload that file.";
 
 pub async fn upload(client: &Client, mut sync: Sync, name: &str, media_type: &str, bytes: Bytes) -> Result<Value, String> {
@@ -36,7 +46,7 @@ pub async fn upload(client: &Client, mut sync: Sync, name: &str, media_type: &st
     let size = bytes.len();
     let target = sync.mutation("imageUploads:generateUploadUrl", json!({})).await?;
     let (Some(url), Some(key)) = (target["url"].as_str(), target["key"].as_str()) else { return Err(FAILED.into()) };
-    let sent = client.put(url).header("content-type", media_type).body(bytes).send().await.map_err(|_| FAILED.to_owned())?;
+    let sent = client.put(url).timeout(UPLOAD_TIMEOUT).header("content-type", media_type).body(bytes).send().await.map_err(|_| FAILED.to_owned())?;
     if !sent.status().is_success() {
         return Err(FAILED.into());
     }
@@ -53,7 +63,7 @@ pub async fn download(client: &Client, sync: Sync, key: Option<String>, url: Str
         }
         None => url,
     };
-    let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+    let response = client.get(url).timeout(DOWNLOAD_TIMEOUT).send().await.ok()?.error_for_status().ok()?;
     response.bytes().await.ok()
 }
 
@@ -81,6 +91,15 @@ pub async fn open_file(url: &str) -> Option<Bytes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stops_reading_just_past_the_limit() {
+        let path = std::env::temp_dir().join(format!("autopr-{}.bin", uuid::Uuid::new_v4()));
+        std::fs::write(&path, [7; 100]).unwrap();
+        assert_eq!(read_up_to(&path, Some(10)).unwrap().len(), 11);
+        assert_eq!(read_up_to(&path, None).unwrap().len(), 100);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn attaches_a_file_where_it_is_and_keeps_a_pasted_one() {

@@ -81,7 +81,9 @@ const mobileAuth = Effect.gen(function* () {
     }
   });
   return yield* respond.pipe(
-    Effect.catch(() => Effect.succeed(noStore({ error: "Authentication failed." }, 401))),
+    Effect.catch((error) => Effect.succeed(error._tag !== "WorkOSError" || error.isRefusal
+      ? noStore({ error: "Authentication failed." }, 401)
+      : noStore({ error: "Sign-in is not answering. Try again in a moment." }, 503))),
   );
 });
 

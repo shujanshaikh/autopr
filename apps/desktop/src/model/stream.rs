@@ -138,7 +138,9 @@ impl LiveReply {
             "file" | "data-compaction" => self.parts_mut().extend(Part::read(chunk)),
             "error" => self.error = Some(field("errorText").to_owned()),
             "finish" => {
-                merge(&mut self.metadata, &chunk["messageMetadata"]);
+                if chunk["messageMetadata"].is_object() {
+                    merge(&mut self.metadata, &chunk["messageMetadata"]);
+                }
                 self.finish();
             }
             "abort" => self.finish(),

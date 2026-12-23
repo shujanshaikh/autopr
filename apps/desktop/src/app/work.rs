@@ -103,6 +103,8 @@ impl Desk {
         let scope = open.changes.scope.clone();
         let since = open.changes.diff.as_ref().map(|diff| diff.hash.clone()).filter(|hash| !hash.is_empty());
         open.changes.loading = true;
+        open.changes_asked += 1;
+        let asked = open.changes_asked;
         let mut url = format!("{path}?branchDiff=1&scope={}", scope.encode());
         if let Some(since) = since {
             url.push_str("&since=");
@@ -116,10 +118,11 @@ impl Desk {
             Err(error) => Err(error.message),
         };
         service.fetch(url, read, move |desk, diff, tx| {
-            let Some(open) = desk.open.get_mut(&key).filter(|open| open.changes.scope == scope) else { return };
+            let Some(open) = desk.open.get_mut(&key).filter(|open| open.changes_asked == asked) else { return };
             match diff {
                 Ok(diff) => {
                     open.changes.show(diff);
+                    open.changes.state.set_mode(if desk.look.split { DiffMode::Split } else { DiffMode::Unified });
                     desk.reveal_file(&key, tx);
                 }
                 Err(problem) => {
@@ -147,10 +150,10 @@ impl Desk {
             self.entry = TextEdit::new("");
             return;
         }
-        self.run_git(action, None);
+        self.run_git(action, None, None);
     }
 
-    pub fn run_git(&mut self, action: GitAction, message: Option<String>) {
+    pub fn run_git(&mut self, action: GitAction, message: Option<String>, resumed: Option<String>) {
         self.close_overlay();
         let Some(id) = self.current_id().map(str::to_owned) else { return };
         let Some(path) = self.thread_path(&id) else { return };
@@ -158,7 +161,7 @@ impl Desk {
         if open.operation.as_ref().is_some_and(Operation::running) {
             return;
         }
-        let operation_id = uuid::Uuid::new_v4().to_string();
+        let operation_id = resumed.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         open.operation = Some(Operation {
             operation_id: operation_id.clone(),
             requested_action: action.id().into(),
@@ -186,6 +189,7 @@ impl Desk {
                         operation.pull_request_url = result["url"].as_str().map(str::to_owned).or(operation.pull_request_url.take());
                         operation.pull_request_number = result["number"].as_f64().or(operation.pull_request_number);
                     }
+                    Err(_) if !operation.running() => {}
                     Err(error) => {
                         operation.status = "failed".into();
                         operation.failure = Some(crate::model::git::Failure { message: error.message, retryable: true });

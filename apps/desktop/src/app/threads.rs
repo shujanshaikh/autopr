@@ -93,10 +93,8 @@ impl Desk {
         let search = self.search.text.trim().to_owned();
         for place in Place::ALL {
             let listed = self.sidebar.listed(place);
-            if search.chars().count() < 2 {
-                listed.search_task = None;
-                listed.found.clear();
-            }
+            listed.search_task = None;
+            listed.found.clear();
             let Some(service) = self.service.as_ref().filter(|_| listed.followed && search.chars().count() >= 2) else { continue };
             let apply = move |desk: &mut Desk, rows: Result<Vec<ThreadRow>, String>, _: &mut Tx| {
                 if let Ok(rows) = rows {
@@ -150,6 +148,7 @@ impl Desk {
         }
         tx.set_title(self.title_of(id));
         tx.focus_when_shown(COMPOSER, false);
+        tx.scroll_into_view(format!("tab-{id}"));
         self.mark_seen(tx);
         self.refresh_git(id);
     }
@@ -248,6 +247,7 @@ impl Desk {
                 }
                 open.pieces.extend(found);
                 open.collect();
+                desk.load_pictures(&key);
             });
         }
     }
@@ -492,5 +492,5 @@ impl Desk {
 }
 
 fn can_cool(open: &OpenThread) -> bool {
-    open.queue.is_empty() && open.composer.text.is_empty() && open.starting.is_none()
+    open.queue.is_empty() && open.composer.text.is_empty() && open.files.is_empty() && open.starting.is_none()
 }

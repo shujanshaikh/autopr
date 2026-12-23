@@ -116,11 +116,26 @@ pub fn changed_files(parts: &[Part]) -> Vec<FileCount> {
 pub fn with_workspace(mut files: Vec<FileCount>, status: Option<&GitStatus>, include_new: bool) -> Vec<FileCount> {
     for changed in status.map(|status| status.changed_files.as_slice()).unwrap_or(&[]) {
         let count = |value: Option<f64>| value.map(|value| value as usize);
-        match files.iter_mut().find(|file| same_file(&file.file, &changed.path)) {
-            Some(file) => {
-                file.file.clone_from(&changed.path);
-                file.additions = count(changed.additions).unwrap_or(file.additions);
-                file.deletions = count(changed.deletions).unwrap_or(file.deletions);
+        let closer = |file: &str| {
+            let others = status.map(|status| status.changed_files.as_slice()).unwrap_or(&[]).iter();
+            others.filter(|other| other.path.len() > changed.path.len()).any(|other| same_file(file, &other.path))
+        };
+        let belongs = |file: &FileCount| same_file(&file.file, &changed.path) && !closer(&file.file);
+        let first = files.iter().position(belongs);
+        match first {
+            Some(first) => {
+                let mut total = FileCount { file: changed.path.clone(), ..FileCount::default() };
+                files.retain(|file| {
+                    let alias = belongs(file);
+                    if alias {
+                        total.additions += file.additions;
+                        total.deletions += file.deletions;
+                    }
+                    !alias
+                });
+                total.additions = count(changed.additions).unwrap_or(total.additions);
+                total.deletions = count(changed.deletions).unwrap_or(total.deletions);
+                files.insert(first, total);
             }
             None if include_new => files.push(FileCount {
                 file: changed.path.clone(),
@@ -156,11 +171,20 @@ mod tests {
             .unwrap()
         };
         let files = changed_files(&[edit("a", "b"), edit("c", "c\nd")]);
-        assert_eq!(files, vec![FileCount { file: "/repo/src/a.ts".into(), additions: 2, deletions: 1 }]);
+        assert_eq!(files, vec![FileCount { file: "/repo/src/a.ts".into(), additions: 3, deletions: 2 }]);
         let changed = ChangedFile { path: "src/a.ts".into(), additions: Some(5.0), deletions: None };
         let status =
             GitStatus { changed_files: vec![changed, ChangedFile { path: "b.ts".into(), ..ChangedFile::default() }], ..GitStatus::default() };
         let merged = with_workspace(files, Some(&status), false);
-        assert_eq!(merged, vec![FileCount { file: "src/a.ts".into(), additions: 5, deletions: 1 }]);
+        assert_eq!(merged, vec![FileCount { file: "src/a.ts".into(), additions: 5, deletions: 2 }]);
+    }
+
+    #[test]
+    fn one_file_named_two_ways_is_listed_once() {
+        let count = |file: &str| FileCount { file: file.into(), additions: 1, deletions: 1 };
+        let changed = |path: &str| ChangedFile { path: path.into(), ..ChangedFile::default() };
+        let status = GitStatus { changed_files: vec![changed("a.ts"), changed("src/a.ts")], ..GitStatus::default() };
+        let merged = with_workspace(vec![count("/repo/src/a.ts"), count("src/a.ts"), count("a.ts")], Some(&status), false);
+        assert_eq!(merged, vec![FileCount { file: "src/a.ts".into(), additions: 2, deletions: 2 }, count("a.ts")]);
     }
 }

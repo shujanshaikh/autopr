@@ -43,6 +43,21 @@ fn state_mut(desk: &mut Desk) -> &mut DiffState {
 pub fn panel(desk: &Desk, t: &Theme, open: &OpenThread, width: f32) -> El {
     let changes = &open.changes;
     let count = changes.state.files().len();
+    let omitted: Vec<&str> =
+        changes.diff.iter().flat_map(|diff| &diff.files).filter(|file| file.patch_omitted).map(|file| file.file.as_str()).collect();
+    let too_large = (count > 0 && !omitted.is_empty()).then(|| {
+        let words = match omitted.as_slice() {
+            [file] => format!("{file} is too large to show."),
+            files => format!("{} files are too large to show: {}", files.len(), files.join(", ")),
+        };
+        row()
+            .key("too-large")
+            .w_full()
+            .px(12.0)
+            .py(8.0)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
+            .child(text(words).font(sans(12.0, 400.0)).color(t.muted).wrap())
+    });
     let body = if count > 0 {
         diff(desk, t, &open.id)
     } else {
@@ -57,7 +72,7 @@ pub fn panel(desk: &Desk, t: &Theme, open: &OpenThread, width: f32) -> El {
             None => spinner(16.0, t.fg(0.4)),
         })
     };
-    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.border).child(tabs(t)).child(toolbar(desk, t, open)).child(body)
+    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.border).child(tabs(t)).child(toolbar(desk, t, open)).children(too_large).child(body)
 }
 
 fn tabs(t: &Theme) -> El {
@@ -87,11 +102,12 @@ fn toolbar(desk: &Desk, t: &Theme, open: &OpenThread) -> El {
             .fill(if on { t.fg(0.1) } else { Color::TRANSPARENT })
             .on_press(move |desk: &mut Desk, tx: &mut Tx| desk.split_diffs(split, tx))
     };
+    let count = files.len() + changes.diff.iter().flat_map(|diff| &diff.files).filter(|file| file.patch_omitted).count();
     let summary = (!files.is_empty()).then(|| {
         row()
             .gap(8.0)
             .center_y()
-            .child(text(format!("{} file{}", files.len(), if files.len() == 1 { "" } else { "s" })).font(sans(13.0, 400.0)).color(t.muted))
+            .child(text(format!("{count} file{}", if count == 1 { "" } else { "s" })).font(sans(13.0, 400.0)).color(t.muted))
             .child(super::parts::counts(t, added, removed, 12.0))
     });
     row()

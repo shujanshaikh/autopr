@@ -118,6 +118,11 @@ fn usable_for(lifetime: u64) -> u64 {
     (lifetime - REFRESH_AHEAD.min(lifetime / 2)).max(SHORTEST_USE)
 }
 
+pub fn is_for_attempt(url: &str, state: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else { return false };
+    url.query_pairs().find(|(name, _)| name == "state").is_none_or(|(_, found)| found == state)
+}
+
 pub fn callback_code(url: &str, expected_state: &str) -> Result<String, String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "The sign-in link was not valid.".to_owned())?;
     let redirect = reqwest::Url::parse(REDIRECT_URI).expect("the redirect address is a constant");
@@ -176,12 +181,14 @@ impl SessionStore {
         let _ = self.vault.delete_account(SERVICE, ACCOUNT);
     }
 
-    pub async fn restore(&self) -> Option<User> {
-        let secret = self.vault.read_account(SERVICE, ACCOUNT).ok().flatten()?;
-        let stored: StoredSession = serde_json::from_slice(secret.secret()).ok()?;
+    pub async fn restore(&self) -> Result<Option<User>, String> {
+        let secret = self.vault.read_account(SERVICE, ACCOUNT);
+        let secret =
+            secret.map_err(|error| format!("Your system's keychain did not answer. Unlock it and start Autopr again, or sign in. {error}"))?;
+        let Some(stored) = secret.and_then(|secret| serde_json::from_slice::<StoredSession>(secret.secret()).ok()) else { return Ok(None) };
         let user = stored.user.clone();
         *self.live.lock().await = Some(Live { access_token: String::new(), refresh_token: stored.refresh_token, refresh_at: 0, user: stored.user });
-        Some(user)
+        Ok(Some(user))
     }
 
     pub async fn start_sign_in(&self) -> Result<SignInStart, ApiError> {
@@ -264,6 +271,13 @@ mod tests {
         assert_eq!(usable_for(300), 210);
         assert_eq!(usable_for(40), 20);
         assert_eq!(usable_for(0), 5);
+    }
+
+    #[test]
+    fn tells_an_older_attempt_from_this_one() {
+        assert!(is_for_attempt("autopr://auth/callback?code=abc&state=s1", "s1"));
+        assert!(is_for_attempt("autopr://auth/callback?error=denied", "s1"));
+        assert!(!is_for_attempt("autopr://auth/callback?code=abc&state=older", "s1"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use rune::{Align, Color, El, ScrollSpec, Side, TextStyle, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, Color, El, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
 
 use super::icons;
@@ -679,6 +679,8 @@ fn boat(desk: &Desk, t: &Theme) -> Vec<El> {
     ]
 }
 
+const MAX_INSTRUCTIONS: usize = 2_000;
+
 fn instructions(desk: &Desk, t: &Theme, index: usize, key: &'static str, label: &str, placeholder: &str) -> El {
     let input = text_input(&desk.instructions[index], sans(13.0, 400.0))
         .key(format!("instructions-{index}"))
@@ -688,7 +690,11 @@ fn instructions(desk: &Desk, t: &Theme, index: usize, key: &'static str, label: 
         .placeholder(placeholder, t.muted.alpha(0.7))
         .on_edit(move |desk: &mut Desk| &mut desk.instructions[index])
         .on_focus_lost(move |desk: &mut Desk, _| {
-            let words: String = desk.instructions[index].text.chars().take(2_000).collect();
+            let words: String = desk.instructions[index].text.chars().take(MAX_INSTRUCTIONS).collect();
+            if words != desk.instructions[index].text.as_str() {
+                desk.instructions[index] = TextEdit::new(words.clone());
+                desk.say("Instructions can be 2,000 characters long. The rest was removed.", true);
+            }
             if words != desk.preference(key, "") {
                 desk.prefer(key, Value::String(words));
             }

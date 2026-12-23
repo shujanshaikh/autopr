@@ -287,7 +287,7 @@ const makeGit = Effect.fnUntraced(function* (worktreesDir: string) {
     return made ?? (yield* new GitProblem({ message: "The pull request was created, but GitHub did not return its details." }));
   });
 
-  const perform = Effect.fnUntraced(function* (thread: Thread, project: Project, request: GitRequest) {
+  const perform = Effect.fnUntraced(function* (thread: Thread, project: Project, request: GitRequest, isCommitted: boolean) {
     const { threadId } = thread;
     const baseBranch = thread.baseBranch ?? project.defaultBranch ?? "main";
     const repo = yield* repoAt(threadId, thread.workDir);
@@ -302,7 +302,7 @@ const makeGit = Effect.fnUntraced(function* (worktreesDir: string) {
       return;
     }
     const phases: readonly GitWorkflowPhase[] = phasesForGitWorkflowAction(request.action);
-    if (phases.includes("commit")) {
+    if (phases.includes("commit") && !isCommitted) {
       yield* note({ currentPhase: "validate" });
       const prepared = yield* prepareCommit(repo);
       yield* validateStagedChanges(repo);
@@ -331,7 +331,9 @@ const makeGit = Effect.fnUntraced(function* (worktreesDir: string) {
     if (!project.git) return yield* new GitProblem({ message: "This folder is not a Git repository." });
     if (thread.run) return yield* new GitProblem({ message: "Wait for the agent to finish, then try again." });
     if (thread.operation?.status === "running") return yield* new GitProblem({ message: "Another Git operation is still running." });
+    const failed = thread.operation?.operationId === request.operationId ? thread.operation : undefined;
     const operation: Operation = {
+      ...(failed?.commitSha ? { commitSha: failed.commitSha } : {}),
       operationId: request.operationId,
       requestedAction: request.action,
       status: "running",
@@ -344,7 +346,7 @@ const makeGit = Effect.fnUntraced(function* (worktreesDir: string) {
         operation: { ...(current.operation ?? operation), ...change },
         gitStatusInvalidatedAt: now,
       })));
-    yield* perform(thread, project, request).pipe(
+    yield* perform(thread, project, request, failed?.commitSha !== undefined).pipe(
       locked(thread.workDir),
       Effect.tapError((error) => done({ status: "failed", failure: { message: error.message, retryable: true } })),
       Effect.onInterrupt(() => Effect.ignore(done({ status: "failed", failure: { message: "The operation was stopped.", retryable: true } }))),

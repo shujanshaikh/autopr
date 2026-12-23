@@ -63,8 +63,12 @@ pub fn media_type(path: &Path) -> Option<&'static str> {
     PICTURES.iter().chain(&VIDEOS).find(|(known, _)| *known == extension).map(|(_, kind)| *kind)
 }
 
+pub fn size_limit(media_type: &str) -> Option<usize> {
+    media_type.starts_with("video/").then_some(MAX_VIDEO_BYTES)
+}
+
 pub fn too_large(media_type: &str, size: usize) -> Option<&'static str> {
-    (media_type.starts_with("video/") && size > MAX_VIDEO_BYTES).then_some("Videos can be at most 50 MB.")
+    size_limit(media_type).is_some_and(|limit| size > limit).then_some("Videos can be at most 50 MB.")
 }
 
 pub fn file_part(name: &str, media_type: &str, key: &str, url: &str, size: usize) -> Value {

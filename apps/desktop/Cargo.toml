@@ -63,6 +63,7 @@ winresource = "0.1"
 
 [package.metadata.rune.bundle]
 name = "Autopr"
+bin = "autopr"
 id = "dev.autopr.desktop"
 icon = "assets/icon.png"
 resources = ["../local/dist/app:agent"]

@@ -232,6 +232,24 @@ describe("a worktree thread", () => {
     expect(gitIn(repo, "for-each-ref", "--format=%(refname)")).toBe("refs/heads/autopr/add-greeting\nrefs/heads/main");
   });
 
+  it("pushes the commit it already made when a failed push is tried again", async () => {
+    await model({ tool: "write", input: { path: "hello.txt", content: "Hi\n" } }, { text: "Done." });
+    const client = await open();
+    const repo = place(repository());
+    const remote = place(folder());
+    gitIn(repo, "remote", "add", "origin", join(remote, "later.git"));
+    const made = await thread(client, repo, { place: "worktree", permissionMode: "edits", baseBranch: "main" });
+    await say(client, made.path, "Add a greeting");
+    const { workDir } = await idle(client, made.threadId);
+    const ship = () => client.http("POST", made.path, { action: "commit_push", operationId: "o1", commitMessage: "Add a greeting" });
+    await expect(ship()).rejects.toThrow();
+    gitIn(remote, "init", "--quiet", "--bare", "later.git");
+    await ship();
+    const head = gitIn(workDir, "rev-parse", "HEAD");
+    expect(gitIn(join(remote, "later.git"), "for-each-ref", "--format=%(objectname)")).toBe(head);
+    expect(gitIn(workDir, "log", "-1", "--format=%s")).toBe("Add a greeting");
+  });
+
   it("forks with the files that are not committed yet", async () => {
     await model({ text: "Hello." });
     const client = await open();

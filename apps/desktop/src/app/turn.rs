@@ -23,13 +23,13 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-fn prompt(text: &str, files: &[Attachment]) -> (Message, Vec<Value>) {
+fn prompt(id: &str, text: &str, files: &[Attachment]) -> (Message, Vec<Value>) {
     let mut parts = ready_parts(files);
     if !text.is_empty() {
         parts.push(json!({ "type": "text", "text": text }));
     }
     let message = Message {
-        id: new_id(),
+        id: id.to_owned(),
         role: Role::User,
         parts: Arc::new(parts.iter().filter_map(Part::read).collect()),
         metadata: Value::Null,
@@ -42,6 +42,14 @@ fn empty(edit: &mut TextEdit) {
     let focused = edit.focused;
     *edit = TextEdit::new("");
     edit.focused = focused;
+}
+
+fn put_back(item: Queued, composer: &mut TextEdit, files: &mut Vec<Attachment>) {
+    let draft = composer.text.trim().to_owned();
+    let focused = composer.focused;
+    *composer = TextEdit::new(if draft.is_empty() { item.text } else { format!("{}\n\n{draft}", item.text) });
+    composer.focused = focused;
+    files.splice(0..0, item.files);
 }
 
 impl Desk {
@@ -64,16 +72,20 @@ impl Desk {
             self.say(reason, true);
             return;
         }
+        let id = open.id.clone();
+        if self.thread_path(&id).is_none() {
+            self.say("This thread is still loading. Try again in a moment.", true);
+            return;
+        }
+        let Some(open) = self.current_mut() else { return };
         empty(&mut open.composer);
         open.problem = None;
-        let files = std::mem::take(&mut open.files);
-        let id = open.id.clone();
+        let queued = Queued { id: new_id(), text, files: std::mem::take(&mut open.files), failed: false };
         if !open.is_busy(now) {
-            self.start_turn(&id, &text, files);
+            self.start_turn(&id, queued);
             tx.scroll_to_bottom(format!("{TRANSCRIPT}-{id}"));
             return;
         }
-        let queued = Queued { id: new_id(), text, files, failed: false };
         match how {
             Send::Queue => open.queue.push(queued),
             Send::Interrupt => {
@@ -90,7 +102,7 @@ impl Desk {
             return;
         }
         if let Some(next) = open.next_queued() {
-            self.start_turn(id, &next.text, next.files);
+            self.start_turn(id, next);
         }
     }
 
@@ -105,7 +117,7 @@ impl Desk {
             open.queue.insert(0, item);
             self.stop();
         } else {
-            self.start_turn(&id, &item.text, item.files);
+            self.start_turn(&id, item);
         }
     }
 
@@ -113,10 +125,7 @@ impl Desk {
         let Some(open) = self.current_mut() else { return };
         let Some(position) = open.queue.iter().position(|item| item.id == queued) else { return };
         let item = open.queue.remove(position);
-        let draft = open.composer.text.trim().to_owned();
-        let text = if draft.is_empty() { item.text } else { format!("{}\n\n{draft}", item.text) };
-        open.composer = TextEdit::new(text);
-        open.files.splice(0..0, item.files);
+        put_back(item, &mut open.composer, &mut open.files);
         tx.focus(COMPOSER, false);
     }
 
@@ -126,9 +135,9 @@ impl Desk {
         }
     }
 
-    pub fn start_turn(&mut self, id: &str, text: &str, files: Vec<Attachment>) {
+    pub fn start_turn(&mut self, id: &str, mut sent: Queued) {
         let Some(path) = self.thread_path(id) else { return };
-        let (message, parts) = prompt(text, &files);
+        let (message, parts) = prompt(&sent.id, &sent.text, &sent.files);
         let mut body = json!({ "message": { "id": message.id, "role": "user", "parts": parts } });
         let effort = self.effort_at(PickerAt::Thread);
         if self.current_id() == Some(id)
@@ -145,19 +154,23 @@ impl Desk {
         open.problem = None;
         open.stopping = false;
         open.live = None;
-        let message_id = message.id.clone();
         open.optimistic.push(message);
         open.collect();
         self.load_pictures(id);
         let Some(service) = &self.service else { return };
-        let (key, text) = (id.to_owned(), text.to_owned());
+        let key = id.to_owned();
         service.request(Patience::Slow, Method::POST, format!("{path}/agent"), Some(body), move |desk, started, _| {
             let Some(open) = desk.open.get_mut(&key) else { return };
             if let Err(error) = started {
                 open.starting = None;
-                open.optimistic.retain(|message| message.id != message_id);
+                open.optimistic.retain(|message| message.id != sent.id);
                 open.problem = Some(error.message);
-                open.queue.insert(0, Queued { id: new_id(), text, files, failed: true });
+                sent.failed = true;
+                open.queue.insert(0, sent);
+                open.forget_delivered();
+                if !open.queue.first().is_some_and(|item| item.failed) {
+                    open.problem = None;
+                }
                 open.collect();
             }
         });
@@ -201,18 +214,22 @@ impl Desk {
         let Some(service) = &self.service else { return };
         self.start.sending = true;
         self.start.problem = None;
+        empty(&mut self.start.composer);
+        let first = Queued { id: new_id(), text, files: std::mem::take(&mut self.start.files), failed: false };
         service.mutate("threads:create", args, move |desk, made, tx| {
             desk.start.sending = false;
             let id = match made {
                 Ok(made) => made.as_str().or_else(|| made["threadId"].as_str()).map(str::to_owned),
                 Err(problem) => {
                     desk.start.problem = Some(problem);
-                    return;
+                    None
                 }
             };
-            let Some(id) = id else { return };
-            desk.start.composer = TextEdit::new("");
-            desk.keep_draft();
+            let Some(id) = id else {
+                let start = &mut desk.start;
+                put_back(first, &mut start.composer, &mut start.files);
+                return;
+            };
             desk.open_thread(&id, tx);
             let Some(open) = desk.open.get_mut(&id) else { return };
             open.model = picked;
@@ -223,8 +240,8 @@ impl Desk {
                 title: "New thread".into(),
                 ..Default::default()
             });
-            let files = std::mem::take(&mut desk.start.files);
-            desk.start_turn(&id, &text, files);
+            let text = first.text.clone();
+            desk.start_turn(&id, first);
             if text.is_empty() {
                 return;
             }
@@ -243,7 +260,8 @@ impl Desk {
             }
             return;
         };
-        if path.live.as_ref().is_some_and(|live| live.run_id == run_id) || path.stopping {
+        let following = path.live.as_ref().is_some_and(|live| live.run_id == run_id && (live.task.is_some() || self.service.is_none()));
+        if following || path.stopping {
             return;
         }
         let Some(project) = path.thread.as_ref().map(|thread| thread.project_id.clone()) else { return };
@@ -279,6 +297,7 @@ impl Desk {
                     open.stopping = false;
                     open.derive();
                 }
+                desk.follow_live(&id);
                 desk.say(error.message, true);
             }
         });
@@ -367,6 +386,13 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_that_could_not_start_goes_back_before_the_draft() {
+        let mut composer = TextEdit::new("typed since");
+        put_back(Queued { text: "Hello".into(), ..Queued::default() }, &mut composer, &mut Vec::new());
+        assert_eq!(composer.text, "Hello\n\ntyped since");
+    }
 
     #[test]
     fn sending_a_message_keeps_the_composer_focused() {

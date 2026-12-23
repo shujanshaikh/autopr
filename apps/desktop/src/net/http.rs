@@ -59,6 +59,10 @@ pub async fn read_error(response: Response) -> ApiError {
     ApiError { status: Some(status), message }
 }
 
+fn read_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+    serde_json::from_slice(if body.is_empty() { b"null" } else { body }).map_err(ApiError::unreadable)
+}
+
 #[derive(Clone)]
 pub struct Api {
     pub config: Config,
@@ -108,8 +112,7 @@ impl Api {
     }
 
     pub async fn json<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<Value>) -> Result<T, ApiError> {
-        let bytes = self.send(method, path, body).await?.bytes().await.map_err(ApiError::offline)?;
-        serde_json::from_slice(&bytes).map_err(ApiError::unreadable)
+        read_json(&self.send(method, path, body).await?.bytes().await.map_err(ApiError::offline)?)
     }
 
     pub async fn slow_json<T: DeserializeOwned>(&self, method: Method, path: &str, body: Option<Value>) -> Result<T, ApiError> {
@@ -117,8 +120,7 @@ impl Api {
         if !response.status().is_success() {
             return Err(read_error(response).await);
         }
-        let bytes = response.bytes().await.map_err(ApiError::offline)?;
-        serde_json::from_slice(&bytes).map_err(ApiError::unreadable)
+        read_json(&response.bytes().await.map_err(ApiError::offline)?)
     }
 }
 
@@ -147,6 +149,13 @@ mod tests {
         assert_eq!(error_message(r#"{"error":{"code":"X","message":"Busy"}}"#).as_deref(), Some("Busy"));
         assert_eq!(error_message(r#"{"message":"Late"}"#).as_deref(), Some("Late"));
         assert_eq!(error_message("<html>"), None);
+    }
+
+    #[test]
+    fn an_empty_success_is_not_a_failure() {
+        assert_eq!(read_json::<Value>(b""), Ok(Value::Null));
+        assert_eq!(read_json::<Value>(b"[1]"), Ok(serde_json::json!([1])));
+        assert!(read_json::<Value>(b"<html>").is_err());
     }
 
     #[test]

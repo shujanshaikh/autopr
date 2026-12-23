@@ -7,11 +7,13 @@ use crate::model::models::{Harness, Provider};
 use crate::model::place::Place;
 use crate::net::config::REDIRECT_URI;
 use crate::net::service::Patience;
-use crate::net::session::User;
+use crate::net::session::{User, is_for_attempt};
 
 fn text(value: &Value) -> Option<String> {
     value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
 }
+
+const INSTRUCTIONS: [&str; 2] = ["commitInstructions", "branchInstructions"];
 
 impl Desk {
     pub fn begin(&mut self) {
@@ -21,8 +23,9 @@ impl Desk {
             return service.after(std::time::Duration::ZERO, |desk, tx| desk.stay_signed_out(None, tx)).detach();
         }
         service.restore(|desk, user, tx| match user {
-            Some(user) => desk.enter(user, tx),
-            None => desk.stay_signed_out(None, tx),
+            Ok(Some(user)) => desk.enter(user, tx),
+            Ok(None) => desk.stay_signed_out(None, tx),
+            Err(problem) => desk.stay_signed_out(Some(problem), tx),
         });
     }
 
@@ -93,7 +96,12 @@ impl Desk {
     }
 
     pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
-        if url.starts_with(REDIRECT_URI) {
+        if let Some(click) = rune_notify::click_from_url(url) {
+            self.open_thread(click.get("thread").unwrap_or(&click.id), tx);
+        } else if url.starts_with(REDIRECT_URI) {
+            if matches!(&self.account, Account::Waiting(start) if !is_for_attempt(url, &start.state)) {
+                return;
+            }
             let start = match std::mem::replace(&mut self.account, Account::Finishing) {
                 Account::Waiting(start) => start,
                 Account::SignedOut { .. } => {
@@ -125,6 +133,7 @@ impl Desk {
             if let Ok(projects) = projects {
                 desk.projects.retain(|project| project.place() == Place::Computer);
                 desk.projects.extend(projects);
+                desk.arrange_sidebar();
             }
             desk.projects_ready = true;
         });
@@ -173,6 +182,7 @@ impl Desk {
             if let Ok(folders) = folders {
                 desk.projects.retain(|project| project.place() == Place::Boat);
                 desk.projects.extend(folders);
+                desk.arrange_sidebar();
                 desk.load_branches();
             }
             desk.folders_ready = true;
@@ -215,6 +225,12 @@ impl Desk {
     pub(super) fn read_settings(&mut self, settings: Value) {
         let favorites = settings["favoriteModelKeys"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         self.favorites = favorites.iter().filter_map(text).collect();
+        for (index, key) in INSTRUCTIONS.into_iter().enumerate() {
+            let words = settings[key].as_str().unwrap_or("");
+            if self.instructions[index].text == self.preference(key, "") && self.instructions[index].text != words {
+                self.instructions[index] = rune::TextEdit::new(words);
+            }
+        }
         self.settings = settings;
     }
 
@@ -292,6 +308,11 @@ impl Desk {
     pub fn leave(&mut self, problem: Option<String>, tx: &mut Tx) {
         let mut fresh = Desk::new(std::mem::replace(&mut self.prefs, rune::prefs::Prefs::memory()));
         fresh.service = self.service.take();
+        if let Some(service) = &fresh.service {
+            service.drop_replies();
+        }
+        fresh.start.composer = rune::TextEdit::new("");
+        fresh.start.project = None;
         fresh.handle = self.handle.take();
         fresh.tray = self.tray.take();
         fresh.placement = self.placement.take();
@@ -310,6 +331,7 @@ impl Desk {
     pub fn sign_out(&mut self) {
         let Some(service) = &self.service else { return };
         self.account = Account::Finishing;
+        service.drop_replies();
         self.tasks.clear();
         self.computer_tasks.clear();
         self.open.clear();
@@ -459,7 +481,7 @@ impl Desk {
                 self.use_computer();
             }
             Tab::Git => {
-                self.instructions = ["commitInstructions", "branchInstructions"].map(|key| rune::TextEdit::new(self.preference(key, "")));
+                self.instructions = INSTRUCTIONS.map(|key| rune::TextEdit::new(self.preference(key, "")));
             }
             _ => {}
         }

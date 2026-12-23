@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use super::local::{Event, Local};
 use super::session::{SERVICE, SessionStore, SignInStart, TokenNeed, User, callback_code};
 use super::stream::RunStream;
 use super::upload::{Source, attach, download, open_file, upload};
+use crate::app::files::size_limit;
 use crate::model::models::Provider;
 use crate::model::place::Place;
 
@@ -103,7 +105,35 @@ pub struct Service<S: 'static> {
     link: Arc<Link>,
     local: Local,
     keys: Arc<KeyRing>,
+    replies: Replies<S>,
+}
+
+struct Replies<S: 'static> {
     handle: AppHandle<S>,
+    account: Arc<AtomicU64>,
+}
+
+struct Reply<S: 'static> {
+    handle: AppHandle<S>,
+    account: Arc<AtomicU64>,
+    asked_for: u64,
+}
+
+impl<S: 'static> Replies<S> {
+    fn open(&self) -> Reply<S> {
+        Reply { handle: self.handle.clone(), account: self.account.clone(), asked_for: self.account.load(Ordering::Acquire) }
+    }
+}
+
+impl<S: 'static> Reply<S> {
+    fn update(&self, then: impl FnOnce(&mut S, &mut Tx) + Send + 'static) {
+        let (account, asked_for) = (self.account.clone(), self.asked_for);
+        self.handle.update(move |state, tx| {
+            if account.load(Ordering::Acquire) == asked_for {
+                then(state, tx);
+            }
+        });
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +165,17 @@ impl<S: 'static> Service<S> {
         let session = Arc::new(SessionStore::new(config.clone(), client.clone(), vault.clone()));
         let api = Api::new(config, client, session.clone());
         let keys = Arc::new(KeyRing { vault, held: Mutex::default() });
-        Ok(Service { runtime, link: Arc::new(Link { api, session, sync: OnceCell::new() }), local: Local::new(), keys, handle })
+        Ok(Service {
+            runtime,
+            link: Arc::new(Link { api, session, sync: OnceCell::new() }),
+            local: Local::new(),
+            keys,
+            replies: Replies { handle, account: Arc::default() },
+        })
+    }
+
+    pub fn drop_replies(&self) {
+        self.replies.account.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn start_local(&self) {
@@ -189,7 +229,7 @@ impl<S: 'static> Service<S> {
         work: impl Future<Output = T> + Send + 'static,
         then: impl FnOnce(&mut S, T, &mut Tx) + Send + 'static,
     ) -> AbortHandle {
-        let handle = self.handle.clone();
+        let handle = self.replies.open();
         let task = self.runtime.spawn(async move {
             let value = work.await;
             handle.update(move |state, tx| then(state, value, tx));
@@ -219,7 +259,7 @@ impl<S: 'static> Service<S> {
         read: impl Fn(Outcome) -> T + Send + 'static,
         apply: impl Fn(&mut S, T, &mut Tx) + Send + std::marker::Sync + 'static,
     ) -> Task {
-        let (link, local, handle, apply) = (self.link.clone(), self.local.clone(), self.handle.clone(), Arc::new(apply));
+        let (link, local, handle, apply) = (self.link.clone(), self.local.clone(), self.replies.open(), Arc::new(apply));
         let each = move |outcome| {
             let (value, apply) = (read(outcome), apply.clone());
             handle.update(move |state, tx| apply(state, value, tx));
@@ -306,9 +346,9 @@ impl<S: 'static> Service<S> {
         opened: impl FnOnce(&mut S, Arc<[u8]>, &mut Tx) + Send + 'static,
         then: impl FnOnce(&mut S, Outcome, &mut Tx) + Send + 'static,
     ) {
-        let (link, handle) = (self.link.clone(), self.handle.clone());
+        let (link, handle) = (self.link.clone(), self.replies.open());
         let work = async move {
-            let bytes = source.clone().read().await?;
+            let bytes = source.clone().read(size_limit(media_type)).await?;
             if media_type.starts_with("image/") {
                 let copy: Arc<[u8]> = bytes.as_ref().into();
                 handle.update(move |state, tx| opened(state, copy, tx));
@@ -339,7 +379,7 @@ impl<S: 'static> Service<S> {
         run_id: String,
         each: impl Fn(&mut S, Vec<Value>, &mut Tx) + Send + std::marker::Sync + 'static,
     ) -> Task {
-        let (link, local, handle, each) = (self.link.clone(), self.local.clone(), self.handle.clone(), Arc::new(each));
+        let (link, local, handle, each) = (self.link.clone(), self.local.clone(), self.replies.open(), Arc::new(each));
         let task = self.runtime.spawn(async move {
             let deliver = |chunks: Vec<Value>| {
                 let each = each.clone();
@@ -365,7 +405,7 @@ impl<S: 'static> Service<S> {
         Task(task.abort_handle())
     }
 
-    pub fn restore(&self, then: impl FnOnce(&mut S, Option<User>, &mut Tx) + Send + 'static) {
+    pub fn restore(&self, then: impl FnOnce(&mut S, Result<Option<User>, String>, &mut Tx) + Send + 'static) {
         let link = self.link.clone();
         self.run(async move { link.session.restore().await }, then);
     }
@@ -387,7 +427,7 @@ impl<S: 'static> Service<S> {
     }
 
     pub fn keep_session(&self, lost: impl Fn(&mut S, &mut Tx) + Send + std::marker::Sync + 'static) -> Task {
-        let (link, handle, lost) = (self.link.clone(), self.handle.clone(), Arc::new(lost));
+        let (link, handle, lost) = (self.link.clone(), self.replies.open(), Arc::new(lost));
         let task = self.runtime.spawn(async move {
             loop {
                 match link.session.access_token(TokenNeed::Fresh).await {

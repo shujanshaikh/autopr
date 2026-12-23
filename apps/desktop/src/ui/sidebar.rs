@@ -516,7 +516,7 @@ pub fn row_menu(desk: &Desk, t: &Theme, id: &str, page: RowPage) -> El {
         }
         RowPage::Snooze => {
             let back = Item::new("Snooze").glyph(&icons::ARROW_LEFT).build(t, go(RowPage::Main));
-            let presets = snooze_presets(desk.now as i64, LocalTime::at(desk.now as i64)).into_iter().map(|(label, until)| {
+            let presets = snooze_presets(desk.now as i64, LocalTime::at).into_iter().map(|(label, until)| {
                 let id = id.to_owned();
                 Item::new(label).build(t, move |desk: &mut Desk, _| desk.snooze(&id, Some(until)))
             });
@@ -535,23 +535,26 @@ pub fn row_menu(desk: &Desk, t: &Theme, id: &str, page: RowPage) -> El {
     hanging(content, &format!("more-{id}"), Side::Right, Align::End)
 }
 
-fn snooze_presets(now: i64, local: LocalTime) -> Vec<(&'static str, f64)> {
+fn snooze_presets(now: i64, local: impl Fn(i64) -> LocalTime) -> Vec<(&'static str, f64)> {
     const HOUR: i64 = 3_600_000;
-    let offset = i64::from(local.offset) * 1000;
-    let today = (now + offset).div_euclid(24 * HOUR);
-    let midnight = today * 24 * HOUR - offset;
+    let offset = |at: i64| i64::from(local(at).offset) * 1000;
+    let today = (now + offset(now)).div_euclid(24 * HOUR);
+    let on = |day: i64, hour: i64| {
+        let there = (today + day) * 24 * HOUR + hour * HOUR;
+        there - offset(there - offset(now))
+    };
     let weekday = (today + 4).rem_euclid(7);
     let to_monday = match (8 - weekday) % 7 {
         0 => 7,
         days => days,
     };
-    let evening = midnight + 18 * HOUR;
+    let evening = on(0, 18);
     let mut presets = vec![("In 1 hour", now + HOUR), ("In 3 hours", now + 3 * HOUR)];
     if evening > now + HOUR {
         presets.push(("This evening", evening));
     }
-    presets.push(("Tomorrow", midnight + 33 * HOUR));
-    presets.push(("Next week", midnight + (to_monday * 24 + 9) * HOUR));
+    presets.push(("Tomorrow", on(1, 9)));
+    presets.push(("Next week", on(to_monday, 9)));
     presets.into_iter().map(|(label, at)| (label, at as f64)).collect()
 }
 
@@ -599,7 +602,7 @@ mod tests {
         for hour in 0..(24 * 8) {
             let now = 1_766_000_000_000 + hour * 3_600_000;
             for offset in [0, -5 * 3600, 5 * 3600 + 1800] {
-                let presets = snooze_presets(now, LocalTime::at_offset(now, offset));
+                let presets = snooze_presets(now, |at| LocalTime::at_offset(at, offset));
                 assert!(presets.iter().all(|(_, until)| *until > now as f64), "{presets:?}");
                 let monday = presets.last().unwrap().1 as i64;
                 let local = LocalTime::at_offset(monday, offset);
@@ -607,6 +610,17 @@ mod tests {
                 assert_eq!(((monday + i64::from(offset) * 1000).div_euclid(86_400_000) + 4) % 7, 1);
                 assert!(monday - now <= 8 * 86_400_000);
             }
+        }
+    }
+
+    #[test]
+    fn morning_presets_stay_at_nine_when_the_clocks_change() {
+        let change = 1_805_007_600_000;
+        let local = |at: i64| LocalTime::at_offset(at, if at < change { -5 * 3600 } else { -4 * 3600 });
+        let presets = snooze_presets(change - 14 * 3_600_000, local);
+        for label in ["Tomorrow", "Next week"] {
+            let at = presets.iter().find(|(known, _)| *known == label).unwrap().1 as i64;
+            assert_eq!((local(at).hour, local(at).minute), (9, 0), "{label}");
         }
     }
 }

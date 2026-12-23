@@ -159,11 +159,15 @@ pub fn file_change(slug: &str, input: &Value) -> Option<FileChange> {
         "edit" => {
             let edits = input["edits"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let whole: Vec<_> = edits.iter().filter_map(|edit| edit["oldText"].as_str().zip(edit["newText"].as_str())).collect();
+            let (old, new) = match whole.as_slice() {
+                [(old, new)] => ((*old).to_owned(), (*new).to_owned()),
+                _ => (joined(whole.iter().map(|edit| edit.0)), joined(whole.iter().map(|edit| edit.1))),
+            };
             Some(FileChange {
                 path: input["path"].as_str().map(str::to_owned),
                 created: false,
-                old: joined(whole.iter().map(|edit| edit.0)),
-                new: joined(whole.iter().map(|edit| edit.1)),
+                old,
+                new,
                 complete: !whole.is_empty() && whole.len() == edits.len(),
             })
         }

@@ -29,11 +29,12 @@ pub fn split_button(desk: &Desk, t: &Theme, open: &OpenThread) -> Option<El> {
         Some(pull_request) => (Some(GitAction::ViewPr), format!("PR #{}", pull_request.number)),
         None => (resolution.primary, step.label.clone()),
     };
-    let ship = step.tone == Tone::Ship && known.is_none();
+    let blocked = action.filter(|_| known.is_none()).and_then(|action| resolution.reason(action)).map(str::to_owned);
+    let ship = step.tone == Tone::Ship && known.is_none() && blocked.is_none();
     let (fill, ink, edge, hover) = if ship {
         (t.fg, t.bg, Color::TRANSPARENT, t.fg(0.88))
     } else {
-        (Color::TRANSPARENT, t.fg(if action.is_some() { 0.95 } else { 0.5 }), t.fg(0.1), t.fg(0.06))
+        (Color::TRANSPARENT, t.fg(if action.is_some() && blocked.is_none() { 0.95 } else { 0.5 }), t.fg(0.1), t.fg(0.06))
     };
     let lead = match running {
         Some(_) => spinner(14.0, ink),
@@ -48,11 +49,11 @@ pub fn split_button(desk: &Desk, t: &Theme, open: &OpenThread) -> Option<El> {
         .corners([8.0, 0.0, 0.0, 8.0])
         .role("button")
         .label(words.as_str())
-        .help(resolution.primary_reason.clone().filter(|_| known.is_none()).or(step.detail.clone()).unwrap_or_default())
+        .help(blocked.clone().or(resolution.primary_reason.clone().filter(|_| known.is_none())).or(step.detail.clone()).unwrap_or_default())
         .child(lead)
         .child(text(words).font(sans(14.0, 500.0)).color(ink))
         .children(step.detail.filter(|_| ship && running.is_none()).map(|detail| text(detail).font(sans(12.0, 400.0)).color(ink.alpha(0.65))));
-    let main = match action.filter(|_| running.is_none()) {
+    let main = match action.filter(|_| running.is_none() && blocked.is_none()) {
         Some(action) => main.hover_fill(hover).on_press(move |desk: &mut Desk, tx: &mut Tx| desk.git_action(action, tx)),
         None => main,
     };
@@ -90,7 +91,7 @@ pub fn menu(t: &Theme, open: &OpenThread) -> El {
 pub fn commit_dialog(desk: &Desk, t: &Theme, action: GitAction) -> El {
     let send = move |desk: &mut Desk| {
         let message = desk.entry.text.trim().to_owned();
-        desk.run_git(action, Some(message));
+        desk.run_git(action, Some(message), None);
     };
     let input = text_input(&desk.entry, sans(13.0, 400.0))
         .key("commit-message")
@@ -159,8 +160,9 @@ pub fn progress(t: &Theme, open: &OpenThread) -> Option<El> {
         }))
     });
     let retry = operation.failure.as_ref().filter(|failure| failure.retryable).map(|_| {
-        let message = operation.commit_message.clone();
-        row().child(button(t, Kind::Quiet, "Try again", true).on_press(move |desk: &mut Desk| desk.run_git(action, message.clone())))
+        let (message, id) = (operation.commit_message.clone(), operation.operation_id.clone());
+        row()
+            .child(button(t, Kind::Quiet, "Try again", true).on_press(move |desk: &mut Desk| desk.run_git(action, message.clone(), Some(id.clone()))))
     });
     Some(
         popover(t, 380.0)
