@@ -7,6 +7,7 @@ use super::parts::{Item, badge, hanging, icon_button, popover, provider_logo, se
 use super::theme::{Theme, mono, sans, title as title_font};
 use super::{icons, logos};
 use crate::app::{Account, Desk, Overlay, Route, RowPage, Tab};
+use crate::model::place::Place;
 use crate::model::thread::{Activity, Project, Signal, ThreadRow, relative_time};
 
 pub const WIDTH: f32 = 288.0;
@@ -39,7 +40,7 @@ fn entries(desk: &Desk) -> Vec<Entry> {
         }
     }
     list.push(Entry::Heading { title: "Threads", new: true });
-    if side.ready && shelves.pinned.is_empty() && shelves.active.is_empty() {
+    if side.is_ready() && shelves.pinned.is_empty() && shelves.active.is_empty() {
         list.push(Entry::Empty);
     }
     let plain = |index: &usize| Entry::Thread { index: *index, crew: false, shelved: false };
@@ -59,11 +60,11 @@ fn entries(desk: &Desk) -> Vec<Entry> {
         }
     }
     if !shelves.settled.is_empty() {
-        let more = if side.settled_done { "" } else { "+" };
+        let more = if side.has_all_settled() { "" } else { "+" };
         list.push(Entry::Fold { title: format!("Settled {}{more}", shelves.settled.len()), open: side.settled_open, snoozed: false });
         if side.settled_open {
             list.extend(shelves.settled.iter().map(shelved));
-            if !side.settled_done {
+            if !side.has_all_settled() {
                 list.push(Entry::More(25));
             }
         }
@@ -181,7 +182,7 @@ pub fn rail(desk: &Desk, t: &Theme, cx: &mut Cx<Desk>) -> El {
         .child(el().h(8.0))
         .child(icon_button(t, &icons::SEARCH, 32.0, 16.0, "Search", ink).on_press(Desk::toggle_palette))
         .child(el().h(8.0))
-        .child(web_button(t, &icons::GIT_PULL_REQUEST, "Pull requests", "/pulls").size(32.0, 32.0))
+        .children(desk.is_signed_in().then(|| web_button(t, &icons::GIT_PULL_REQUEST, "Pull requests", "/pulls").size(32.0, 32.0)))
         .child(el().grow(1.0))
         .child(el().w(48.0).h(1.0).fill(t.border.alpha(0.6)))
         .child(el().size(64.0, 60.0).center().pb(8.0).child(avatar(desk, t)))
@@ -373,6 +374,7 @@ fn thread_row(desk: &Desk, t: &Theme, thread: &ThreadRow, current: bool, menu: b
             .children(thread.pull_request_signal.map(|state| signal(t, state)))
             .child(badge(t, project))
             .child(el().grow(1.0).shrink().child(text(project).font(sans(11.5, 400.0)).color(t.fg(0.45)).truncate_fade()))
+            .children((desk.is_signed_in() && thread.place() == Place::Computer).then(|| icon(&icons::MONITOR, 12.0).color(t.fg(0.45))))
             .children(thread.provider().map(|provider| provider_logo(provider, 12.0).color(t.fg(0.45)).opacity(0.7)))
             .children(pull_request(t, thread))
     });
@@ -416,7 +418,11 @@ pub fn avatar(desk: &Desk, t: &Theme) -> El {
         .role("button")
         .label("Account")
         .on_press(|desk: &mut Desk| desk.show(Overlay::Account))
-        .child(text(initial).font(mono(10.0, 500.0)).color(t.fg(0.9)))
+        .child(if initial.is_empty() {
+            icon(&icons::SETTINGS, 14.0).color(t.fg(0.7))
+        } else {
+            text(initial).font(mono(10.0, 500.0)).color(t.fg(0.9))
+        })
 }
 
 fn web_button(t: &Theme, glyph: &'static rune::Icon, help: &str, path: &'static str) -> El {
@@ -434,8 +440,8 @@ fn footer(desk: &Desk, t: &Theme) -> El {
             .border_sides([1.0, 0.0, 0.0, 0.0], t.border.alpha(0.6))
             .child(avatar(desk, t))
             .child(el().grow(1.0))
-            .child(web_button(t, &icons::GIT_PULL_REQUEST, "Pull requests", "/pulls"))
-            .child(web_button(t, &icons::DRIVE, "Drive", "/drive")),
+            .children(desk.is_signed_in().then(|| web_button(t, &icons::GIT_PULL_REQUEST, "Pull requests", "/pulls")))
+            .children(desk.is_signed_in().then(|| web_button(t, &icons::DRIVE, "Drive", "/drive"))),
     )
 }
 
@@ -550,8 +556,15 @@ fn snooze_presets(now: i64, local: LocalTime) -> Vec<(&'static str, f64)> {
 }
 
 pub fn account_menu(desk: &Desk, t: &Theme) -> El {
-    let Account::In(user) = &desk.account else { return el() };
     let menu = popover(t, 232.0).padding(4.0).key("account-menu").role("menu");
+    let Account::In(user) = &desk.account else {
+        let content = menu
+            .child(Item::new("Settings").glyph(&icons::SETTINGS).build(t, |desk, _| desk.show_settings(Tab::General)))
+            .child(Item::new("Appearance").glyph(&icons::CONTRAST).build(t, |desk, _| desk.show_settings(Tab::Appearance)))
+            .child(separator(t))
+            .child(Item::new("Sign in").glyph(&icons::ARROW_UP_RIGHT).build(t, |desk, _| desk.sign_in()));
+        return hanging(content, "account", Side::Top, Align::Start);
+    };
     let person = col()
         .w_full()
         .px(8.0)
@@ -567,7 +580,7 @@ pub fn account_menu(desk: &Desk, t: &Theme) -> El {
         .child(Item::new("Open Autopr on the web").glyph(&icons::ARROW_UP_RIGHT).build(t, |desk, tx| {
             desk.close_overlay();
             let path = match &desk.route {
-                Route::Thread(id) => desk.row(id).map(|row| format!("/project/{}/thread/{id}", row.project_id)),
+                Route::Thread(id) if Place::of(id) == Place::Boat => desk.row(id).map(|row| format!("/project/{}/thread/{id}", row.project_id)),
                 _ => None,
             };
             desk.open_web(path.as_deref().unwrap_or("/"), tx);

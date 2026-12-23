@@ -35,7 +35,7 @@ fn option(desk: &Desk, t: &Theme, at: PickerAt, model: &ModelOption, scope: &str
 
 pub fn picker(desk: &Desk, t: &Theme, at: PickerAt) -> El {
     let search = desk.search.text.trim().to_lowercase();
-    let options = desk.harness.as_ref().map(|harness| harness.options.as_slice()).unwrap_or(&[]);
+    let options = desk.harness_for(desk.place_at(at)).map(|harness| harness.options.as_slice()).unwrap_or(&[]);
     let shown: Vec<&ModelOption> =
         options.iter().filter(|model| model.label.to_lowercase().contains(&search) || model.id.contains(&search)).collect();
     let mut rows = Vec::new();
@@ -53,8 +53,8 @@ pub fn picker(desk: &Desk, t: &Theme, at: PickerAt) -> El {
     }
     if rows.is_empty() {
         let words = if options.is_empty() { "Add a model key in Settings to choose a model." } else { "No matching models" };
-        rows.push(el().padding(16.0).child(text(words).font(sans(13.0, 400.0)).color(t.muted).wrap()).on_press(|desk: &mut Desk| {
-            if desk.harness.as_ref().is_none_or(|harness| harness.options.is_empty()) {
+        rows.push(el().padding(16.0).child(text(words).font(sans(13.0, 400.0)).color(t.muted).wrap()).on_press(move |desk: &mut Desk| {
+            if desk.harness_for(desk.place_at(at)).is_none_or(|harness| harness.options.is_empty()) {
                 desk.show_settings(Tab::Models);
             }
         }));

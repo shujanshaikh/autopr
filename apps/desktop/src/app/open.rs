@@ -17,7 +17,7 @@ use crate::model::message::{
 };
 use crate::model::models::Provider;
 use crate::model::stream::LiveReply;
-use crate::model::thread::{Run, Thread};
+use crate::model::thread::{Approval, Run, Thread};
 use crate::net::service::Task;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +236,10 @@ impl OpenThread {
         self.stopping || self.is_busy(now)
     }
 
+    pub fn approval(&self) -> Option<&Approval> {
+        self.thread.as_ref().filter(|_| !self.stopping)?.approvals.first()
+    }
+
     pub fn status(&self) -> Option<&GitStatus> {
         self.git.as_ref().or_else(|| self.thread.as_ref()?.git_status.as_ref())
     }
@@ -249,10 +253,17 @@ impl OpenThread {
         self.thread.as_ref().map(|thread| thread.title.as_str()).filter(|title| !title.is_empty()).unwrap_or("New thread")
     }
 
+    fn has_ended(&self) -> bool {
+        self.starting.is_none() && self.thread.as_ref().is_some_and(|thread| thread.run.as_ref().is_none_or(|run| !run.is_active()))
+    }
+
     fn active_message(&self) -> Option<&str> {
-        let run = self.run().filter(|run| run.is_active() && !self.stopping);
-        run.and_then(|run| run.assistant_message_id.as_deref())
-            .or_else(|| self.live.as_ref().filter(|live| !live.reply.finished && !self.stopping)?.reply.message_id.as_deref())
+        if self.stopping || self.has_ended() {
+            return None;
+        }
+        self.run()
+            .and_then(|run| run.assistant_message_id.as_deref())
+            .or_else(|| self.live.as_ref().filter(|live| !live.reply.finished)?.reply.message_id.as_deref())
     }
 
     pub fn missing_pieces(&mut self) -> Vec<PieceKey> {
@@ -335,7 +346,7 @@ impl OpenThread {
         let mut shown = self.stored.clone();
         self.optimistic.retain(|message| !shown.iter().any(|known| known.id == message.id));
         shown.extend(self.optimistic.iter().cloned());
-        let run_ended = self.run().is_some_and(|run| !run.is_active()) && self.starting.is_none();
+        let run_ended = self.has_ended();
         if let Some(live) = &self.live
             && let Some(id) = &live.reply.message_id
         {
@@ -633,5 +644,21 @@ mod tests {
         open.apply(&[json!({ "type": "text-delta", "id": "1", "delta": "lo" })]);
         open.collect();
         assert_ne!(open.lines.last().unwrap().rev, rev);
+    }
+
+    #[test]
+    fn a_stopped_run_is_no_longer_shown_as_working() {
+        let thread = |run: Value| serde_json::from_value::<Thread>(json!({ "threadId": "t", "projectId": "p", "title": "T", "run": run })).unwrap();
+        let mut open = sample();
+        open.thread = Some(thread(json!({ "status": "running", "runId": "r", "assistantMessageId": "a2" })));
+        open.follow_run("r", None);
+        open.apply(&[json!({ "type": "start", "messageId": "a2" }), json!({ "type": "start-step" })]);
+        assert_eq!(open.active_message(), Some("a2"));
+        open.stopping = true;
+        assert!(open.is_settling(0.0));
+        open.thread = Some(thread(Value::Null));
+        open.stopping = false;
+        assert!(!open.is_settling(0.0));
+        assert_eq!(open.active_message(), None);
     }
 }

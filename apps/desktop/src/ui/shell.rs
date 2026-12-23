@@ -15,7 +15,7 @@ pub fn view(desk: &Desk, cx: &mut Cx<Desk>) -> El {
     let (width, _) = cx.window_size();
     let width = width / desk.look.scale;
     let root = el().w_full().h_full().fill(t.sidebar).color(t.fg);
-    if !matches!(desk.account, Account::In(_)) {
+    if !desk.is_inside() {
         return root.child(gate(desk, &t));
     }
     let content = match &desk.route {
@@ -137,6 +137,8 @@ fn overlay(desk: &Desk, t: &Theme) -> Option<El> {
     Some(match desk.overlay.as_ref()? {
         Overlay::Row { thread, page } => sidebar::row_menu(desk, t, thread, *page),
         Overlay::Projects => start::projects_menu(desk, t),
+        Overlay::Places => start::places_menu(desk, t),
+        Overlay::Permissions(at) => super::composer::permission_menu(desk, t, *at),
         Overlay::Branches => start::branches_menu(desk, t),
         Overlay::Models(at) => models::picker(desk, t, *at),
         Overlay::Git => git::menu(t, open?),
@@ -151,6 +153,8 @@ fn overlay(desk: &Desk, t: &Theme) -> Option<El> {
         Overlay::Choice(choice) => settings::choice_menu(desk, t, *choice),
         Overlay::Picture(name) => dialogs::picture(desk, name)?,
         Overlay::Disconnect(account) => dialogs::disconnect(t, *account),
+        Overlay::RemoveFolder(id) => dialogs::remove_folder(desk, t, id),
+        Overlay::Quit => dialogs::quit(t),
     })
 }
 
@@ -182,15 +186,18 @@ fn gate(desk: &Desk, t: &Theme) -> El {
     let words = |words: &str| text(words).font(sans(13.0, 400.0)).color(t.muted).wrap();
     let quiet = |label: &str| button(t, Kind::Quiet, label, true);
     let sign_in = || button(t, Kind::Primary, "Sign in", true).on_press(|desk: &mut Desk| desk.sign_in());
+    let here = || button(t, Kind::Quiet, "Use it on this computer", true).on_press(Desk::enter_computer);
     let body = match &desk.account {
-        _ if desk.broken.is_some() => col().items_center().child(words(desk.broken.as_deref().unwrap_or_default())),
+        Account::SignedOut { .. } if desk.broken.is_some() => {
+            col().items_center().gap(16.0).child(words(desk.broken.as_deref().unwrap_or_default())).child(here())
+        }
         Account::Restoring | Account::Finishing | Account::In(_) => col().items_center().child(spinner(16.0, t.muted)),
         Account::SignedOut { problem } => col()
             .items_center()
             .gap(16.0)
-            .child(words("Sign in with the account you use on the web."))
+            .child(words("Sign in with the account you use on the web, or work on this computer without one."))
             .children(problem.as_deref().map(|problem| words(problem).color(t.danger)))
-            .child(sign_in()),
+            .child(row().gap(8.0).child(here()).child(sign_in())),
         Account::Opening => col().items_center().gap(16.0).child(words("Opening your browser…")),
         Account::Waiting(_) => col().items_center().gap(16.0).child(words("Finish signing in in your browser. Autopr continues on its own.")).child(
             row()

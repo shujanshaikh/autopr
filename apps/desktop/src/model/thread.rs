@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 use super::git::GitStatus;
 use super::models::Provider;
+use super::place::{Permission, Place};
 
 const HOUR: f64 = 3_600_000.0;
 const DAY: f64 = 24.0 * HOUR;
@@ -114,6 +115,10 @@ impl ThreadRow {
 
     pub fn is_snoozed(&self, now: f64) -> bool {
         !self.is_running() && self.snoozed_until.is_some_and(|until| until > now)
+    }
+
+    pub fn place(&self) -> Place {
+        Place::of(&self.thread_id)
     }
 
     pub fn provider(&self) -> Option<Provider> {
@@ -239,9 +244,15 @@ pub struct Project {
     pub updated_at: f64,
     pub last_opened_at: Option<f64>,
     pub agent_settings: Option<AgentSettings>,
+    pub path: Option<String>,
+    pub git: bool,
 }
 
 impl Project {
+    pub fn place(&self) -> Place {
+        Place::of(&self.project_id)
+    }
+
     pub fn name(&self) -> &str {
         self.repo_full_name.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.repo_full_name)
     }
@@ -279,9 +290,26 @@ pub struct Thread {
     pub git_status_invalidated_at: Option<f64>,
     pub pull_request: Option<LinkedPr>,
     pub autopilot: Option<Autopilot>,
+    pub permission_mode: Option<String>,
+    pub work_dir: Option<String>,
+    pub worktree: bool,
+    pub approvals: Vec<Approval>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Approval {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub remember: Option<String>,
 }
 
 impl Thread {
+    pub fn permission(&self) -> Permission {
+        self.permission_mode.as_deref().and_then(Permission::read).unwrap_or_default()
+    }
+
     pub fn is_busy(&self, now: f64) -> bool {
         self.run.as_ref().is_some_and(|run| run.is_busy(now))
     }

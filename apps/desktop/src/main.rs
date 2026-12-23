@@ -55,8 +55,10 @@ fn main() {
         .keep_running()
         .on_placement(native::keep_placement)
         .on_close_request(native::close_window)
+        .on_quit_request_with_reason(native::before_quit)
         .on_quit(|desk: &mut Desk, _| desk.save_session())
         .on_open_url(Desk::open_link)
+        .on_open_files(Desk::open_paths)
         .on_focus(Desk::window_focused);
     if let Some(placement) = placement {
         window = window.window_placement(placement);
@@ -74,7 +76,11 @@ fn main() {
                 return desk;
             }
             desk.handle = Some(start.clone());
-            match Config::load().and_then(|config| Service::new(config, start, Credentials::system())) {
+            let config = Config::load().unwrap_or_else(|problem| {
+                desk.broken = Some(problem);
+                Config::default()
+            });
+            match Service::new(config, start, Credentials::system()) {
                 Ok(service) => desk.service = Some(service),
                 Err(problem) => desk.broken = Some(problem),
             }

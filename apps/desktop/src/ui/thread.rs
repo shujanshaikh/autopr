@@ -24,7 +24,7 @@ pub fn page(desk: &Desk, t: &Theme, open: &OpenThread, width: f32) -> El {
     let chat = col().w(chat_width).h_full().child(transcript(desk, t, open, chat_width)).child(composer::dock(desk, t, open, chat_width));
     let body = row().w_full().grow(1.0).min_h(0.0).child(chat);
     let body = if open.panel { body.child(changes::panel(desk, t, open, width - chat_width)) } else { body };
-    col().w_full().h_full().child(header(desk, t, open)).child(body).children(git::progress(t, open))
+    col().key(format!("thread-{}", open.id)).w_full().h_full().child(header(desk, t, open)).child(body).children(git::progress(t, open))
 }
 
 fn header(desk: &Desk, t: &Theme, open: &OpenThread) -> El {

@@ -7,8 +7,9 @@ use super::parts::{Item, badge, field, hanging, popover, provider_logo, switch};
 use super::sidebar::avatar;
 use super::theme::{DiffColors, PaletteInks, PaletteSource, Theme, mono, sans, title as heading};
 use crate::app::look::{Mode, TEXT_SIZES};
-use crate::app::{Account, Account2, Desk, Overlay, Tab};
+use crate::app::{Account, Account2, Desk, Overlay, PickerAt, Tab};
 use crate::model::models::Provider;
+use crate::model::place::{Permission, Place};
 
 const NAV: f32 = 240.0;
 const COLUMN: f32 = 640.0;
@@ -33,9 +34,14 @@ impl Tab {
             }
             Tab::Github => ("GitHub", "The account the agent pushes with.", &icons::GIT_HUB, "connect repositories installation"),
             Tab::Models => ("Models", "Your own keys for the models you use.", &icons::SPARKLE, "api key anthropic openai chatgpt"),
-            Tab::Sandboxes => ("Sandboxes", "Where threads run.", &icons::SAILBOAT, "boat cleanup machine"),
+            Tab::Sandboxes => (
+                "Where threads run",
+                "This computer, and your Boat account.",
+                &icons::MONITOR,
+                "boat sandboxes cleanup machine computer permissions local",
+            ),
             Tab::Git => ("Git", "Commits, pull requests, and branches.", &icons::GIT_BRANCH, "commit style branch naming instructions"),
-            Tab::Projects => ("Projects", "Repositories you work on.", &icons::FOLDER, "repository default model"),
+            Tab::Projects => ("Projects", "Folders and repositories you work on.", &icons::FOLDER, "repository folder default model"),
         }
     }
 }
@@ -48,6 +54,7 @@ pub enum Choice {
     CommitStyle,
     BranchNaming,
     Retention,
+    Permission,
     TextSize,
     DiffView,
     DiffColors,
@@ -81,6 +88,7 @@ impl Choice {
             Choice::Retention => &[("7", "7 days"), ("14", "14 days"), ("30", "30 days")],
             Choice::DiffView => &[("unified", "Unified"), ("split", "Split")],
             Choice::DiffColors => &[("green-red", "Green/red"), ("blue-orange", "Blue/orange")],
+            Choice::Permission => return Permission::ALL.iter().map(|mode| (mode.id().to_owned(), mode.label())).collect(),
             Choice::TextSize => return TEXT_SIZES.iter().map(|(label, scale)| (scale.to_string(), *label)).collect(),
         };
         list.iter().map(|(value, label)| ((*value).to_owned(), *label)).collect()
@@ -91,6 +99,7 @@ impl Choice {
             return desk.preference(key, default);
         }
         match self {
+            Choice::Permission => desk.start.permission.id().into(),
             Choice::DiffView => if desk.look.split { "split" } else { "unified" }.into(),
             Choice::DiffColors => if desk.look.diff == DiffColors::BlueOrange { "blue-orange" } else { "green-red" }.into(),
             _ => desk.look.scale.to_string(),
@@ -104,6 +113,7 @@ impl Choice {
             return desk.prefer(key, value);
         }
         match self {
+            Choice::Permission => desk.pick_permission(PickerAt::Start, Permission::read(value).unwrap_or_default()),
             Choice::DiffView => desk.split_diffs(value == "split", tx),
             Choice::DiffColors => {
                 let colors = if value == "blue-orange" { DiffColors::BlueOrange } else { DiffColors::GreenRed };
@@ -375,7 +385,11 @@ fn general(desk: &Desk, t: &Theme) -> Vec<El> {
                 ),
             ],
         )),
-        _ => None,
+        _ => Some(section(
+            t,
+            "Account",
+            [signed_out(t, "You are signed out", "Sign in to run threads on Boat and see them on the web and your phone.")],
+        )),
     };
     [input, computer].into_iter().chain(account).collect()
 }
@@ -481,7 +495,15 @@ fn appearance(desk: &Desk, t: &Theme) -> Vec<El> {
     ]
 }
 
+fn signed_out(t: &Theme, label: &str, detail: &str) -> El {
+    setting(t, label, detail, Some(small_button(t, None, "Sign in").on_press(|desk: &mut Desk| desk.sign_in())))
+}
+
 fn github(desk: &Desk, t: &Theme) -> Vec<El> {
+    if !desk.is_signed_in() {
+        let detail = "Threads on Boat push with your GitHub account. Threads on this computer use the Git and GitHub CLI you already have.";
+        return vec![section(t, "Connection", [signed_out(t, "Your GitHub account", detail)])];
+    }
     let github = &desk.github;
     let detail = match (&github.login, github.reconnect) {
         _ if !github.loaded => "Checking your GitHub connection.".to_owned(),
@@ -513,64 +535,106 @@ fn key_page(provider: Provider) -> &'static str {
 }
 
 fn models(desk: &Desk, t: &Theme) -> Vec<El> {
-    let mut rows: Vec<El> = Provider::ALL
-        .into_iter()
-        .map(|provider| {
-            let hint = desk.harness.as_ref().and_then(|harness| harness.key_hints.iter().find(|(known, _)| *known == provider)).map(|(_, hint)| hint);
-            let side = match hint {
-                Some(hint) => text(format!("API key ending in {hint}")).font(sans(13.0, 400.0)).color(t.muted),
-                None => row()
-                    .gap(4.0)
-                    .center_y()
-                    .role("link")
-                    .on_press(move |_: &mut Desk, tx: &mut Tx| super::thread::open_link(key_page(provider), tx))
-                    .child(text("Get an API key").font(sans(13.0, 400.0)).color(t.muted))
-                    .child(icon(&icons::ARROW_UP_RIGHT, 14.0).color(t.muted)),
-            };
-            let placeholder =
-                if hint.is_some() { "Paste a new key to replace it".to_owned() } else { format!("Paste your {} API key", provider.label()) };
-            let input = text_input(&desk.keys[provider as usize], sans(13.0, 400.0))
-                .key(format!("key-{}", provider.id()))
-                .single_line()
-                .secure()
-                .color(t.fg)
-                .label(format!("{} API key", provider.label()))
-                .placeholder(placeholder, t.muted.alpha(0.7))
-                .on_edit(move |desk: &mut Desk| &mut desk.keys[provider as usize])
-                .on_submit(move |desk: &mut Desk, _| desk.save_key(provider));
-            let busy = desk.key_busy == Some(provider);
-            let ready = !busy && !desk.keys[provider as usize].text.trim().is_empty();
-            let save = super::parts::button(t, super::parts::Kind::Primary, if hint.is_some() { "Replace" } else { "Save" }, ready);
-            let save = if ready { save.on_press(move |desk: &mut Desk| desk.save_key(provider)) } else { save };
-            let remove = hint.map(|_| {
-                super::parts::button(t, super::parts::Kind::Quiet, "Remove", true).on_press(move |desk: &mut Desk| desk.remove_key(provider))
-            });
-            let problem = desk.key_problem.as_ref().filter(|(known, _)| *known == provider).map(|(_, words)| note(t, words).color(t.danger));
-            col()
-                .w_full()
-                .gap(12.0)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .center_y()
-                        .child(provider_logo(provider, 20.0).color(t.fg))
-                        .child(text(provider.label()).font(sans(16.0, 500.0)).color(t.fg).grow(1.0))
-                        .child(side),
-                )
-                .child(row().w_full().gap(8.0).center_y().child(field(t, input).grow(1.0).shrink()).child(save).children(remove))
-                .children(problem)
-        })
-        .collect();
-    let plan = desk.harness.as_ref().is_some_and(|harness| harness.chatgpt);
-    if plan {
-        rows.push(note(t, "GPT runs use your ChatGPT plan. Change that in Settings on the web."));
+    let about = |place: Place| match place {
+        Place::Computer => "Kept in your system's keychain. They go straight from this computer to the provider.",
+        Place::Boat => "Encrypted on the server and kept out of thread machines. The web and mobile apps use them too.",
+    };
+    let group = |place: Place| {
+        col()
+            .w_full()
+            .gap(24.0)
+            .child(col().gap(4.0).child(text(place.label()).font(heading(13.0)).color(t.fg)).child(note(t, about(place))))
+            .children(Provider::ALL.map(|provider| key_row(desk, t, place, provider)))
+    };
+    let mut rows = vec![group(Place::Computer)];
+    if desk.is_signed_in() {
+        rows.push(el().w_full().h(1.0).fill(t.border.alpha(0.7)));
+        rows.push(group(Place::Boat));
+        if desk.harness.as_ref().is_some_and(|harness| harness.chatgpt) {
+            rows.push(note(t, "GPT runs on Boat use your ChatGPT plan. Change that in Settings on the web."));
+        }
     }
-    rows.push(note(t, "Credentials are encrypted and stay out of thread machines."));
     rows
 }
 
+fn key_row(desk: &Desk, t: &Theme, place: Place, provider: Provider) -> El {
+    let hint = desk.harness_for(place).and_then(|harness| harness.key_hints.iter().find(|(known, _)| *known == provider)).map(|(_, hint)| hint);
+    let (own, index) = (place as usize, provider as usize);
+    let side = match hint {
+        Some(hint) => text(format!("API key ending in {hint}")).font(sans(13.0, 400.0)).color(t.muted),
+        None => row()
+            .gap(4.0)
+            .center_y()
+            .role("link")
+            .on_press(move |_: &mut Desk, tx: &mut Tx| super::thread::open_link(key_page(provider), tx))
+            .child(text("Get an API key").font(sans(13.0, 400.0)).color(t.muted))
+            .child(icon(&icons::ARROW_UP_RIGHT, 14.0).color(t.muted)),
+    };
+    let placeholder = if hint.is_some() { "Paste a new key to replace it".to_owned() } else { format!("Paste your {} API key", provider.label()) };
+    let input = text_input(&desk.keys[own][index], sans(13.0, 400.0))
+        .key(format!("key-{}-{}", place.id(), provider.id()))
+        .single_line()
+        .secure()
+        .color(t.fg)
+        .label(format!("{} API key", provider.label()))
+        .placeholder(placeholder, t.muted.alpha(0.7))
+        .on_edit(move |desk: &mut Desk| &mut desk.keys[own][index])
+        .on_submit(move |desk: &mut Desk, _| desk.save_key(place, provider));
+    let busy = desk.key_busy == Some((place, provider));
+    let ready = !busy && !desk.keys[own][index].text.trim().is_empty();
+    let save = super::parts::button(t, super::parts::Kind::Primary, if hint.is_some() { "Replace" } else { "Save" }, ready);
+    let save = if ready { save.on_press(move |desk: &mut Desk| desk.save_key(place, provider)) } else { save };
+    let remove = hint.map(|_| {
+        super::parts::button(t, super::parts::Kind::Quiet, "Remove", true).on_press(move |desk: &mut Desk| desk.remove_key(place, provider))
+    });
+    let problem =
+        desk.key_problem.as_ref().filter(|(at, known, _)| (*at, *known) == (place, provider)).map(|(_, _, words)| note(t, words).color(t.danger));
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(provider_logo(provider, 20.0).color(t.fg))
+                .child(text(provider.label()).font(sans(16.0, 500.0)).color(t.fg).grow(1.0))
+                .child(side),
+        )
+        .child(row().w_full().gap(8.0).center_y().child(field(t, input).grow(1.0).shrink()).child(save).children(remove))
+        .children(problem)
+}
+
+fn this_computer(desk: &Desk, t: &Theme) -> El {
+    let computer = &desk.computer;
+    let status = match &computer.problem {
+        Some(problem) => {
+            let again = small_button(t, Some(&icons::REFRESH), "Try again").on_press(|desk: &mut Desk| desk.retry_computer());
+            setting(t, "Not available", problem, Some(again))
+        }
+        None if computer.ready => setting(t, "Ready", "Threads work in your own folders, with the tools and Git account you already use here.", None),
+        None => setting(t, "Starting", "Looking for the tools threads need.", None),
+    };
+    let permission = desk.start.permission;
+    section(t, "This computer", [status, setting(t, "New threads", permission.detail(), Some(select(desk, t, Choice::Permission, 144.0)))])
+}
+
 fn sandboxes(desk: &Desk, t: &Theme) -> Vec<El> {
+    let careful = note(
+        t,
+        "Threads on this computer are not in a sandbox. A command you allow can do whatever you can do here. They stop when Autopr quits or this computer sleeps.",
+    );
+    let mut sections = vec![this_computer(desk, t), careful];
+    if desk.is_signed_in() {
+        sections.extend(boat(desk, t));
+    } else {
+        let detail = "Threads on Boat work on their own machine and keep going when this computer is off.";
+        sections.push(section(t, "Boat account", [signed_out(t, "Your Boat account", detail)]));
+    }
+    sections
+}
+
+fn boat(desk: &Desk, t: &Theme) -> Vec<El> {
     let boat = &desk.boat;
     let detail = match (boat.connected, &boat.name) {
         (true, Some(name)) => format!("{name}. Boat bills you directly for these sandboxes."),
@@ -688,7 +752,39 @@ fn git(desk: &Desk, t: &Theme) -> Vec<El> {
 }
 
 fn projects(desk: &Desk, t: &Theme) -> Vec<El> {
-    let rows = desk.projects.iter().map(|project| {
+    let folders = desk.projects.iter().filter(|project| project.place() == Place::Computer).map(|project| {
+        let (id, drop) = (project.project_id.clone(), project.project_id.clone());
+        let path = super::start::short_path(project.path.as_deref().unwrap_or_default());
+        row()
+            .key(project.project_id.as_str())
+            .w_full()
+            .h(48.0)
+            .pl(16.0)
+            .pr(10.0)
+            .gap(12.0)
+            .center_y()
+            .hover_fill(t.fg(0.03))
+            .role("button")
+            .label(project.name())
+            .help("Start a thread in this folder")
+            .on_press(move |desk: &mut Desk, tx: &mut Tx| {
+                desk.pick_project(&id);
+                desk.new_thread(tx);
+            })
+            .child(badge(t, project.name()))
+            .child(text(project.name()).font(sans(13.0, 500.0)).color(t.fg))
+            .child(text(path).font(mono(11.0, 400.0)).color(t.muted).truncate().grow(1.0).shrink())
+            .child(
+                super::parts::icon_button(t, &icons::X, 28.0, 14.0, "Remove from Autopr", t.muted)
+                    .on_press(move |desk: &mut Desk| desk.show(Overlay::RemoveFolder(drop.clone()))),
+            )
+    });
+    let open = add_row(t, "Open a folder").on_press(|desk: &mut Desk, tx: &mut Tx| desk.choose_folder(tx));
+    let folders = section(t, "Folders on this computer", folders.chain([open]));
+    if !desk.is_signed_in() {
+        return vec![folders];
+    }
+    let rows = desk.projects.iter().filter(|project| project.place() == Place::Boat).map(|project| {
         let id = project.project_id.clone();
         let (owner, name) = project.repo_full_name.split_once('/').unwrap_or(("", &project.repo_full_name));
         row()
@@ -718,7 +814,12 @@ fn projects(desk: &Desk, t: &Theme) -> Vec<El> {
             .child(text(project.default_branch.as_deref().unwrap_or("main")).font(mono(11.0, 400.0)).color(t.muted))
             .child(icon(&icons::CHEVRON_RIGHT, 14.0).color(t.muted.alpha(0.6)))
     });
-    let add = row()
+    let add = add_row(t, "Add a repository").on_press(|desk: &mut Desk| desk.add_repository());
+    vec![folders, section(t, "Repositories", rows.chain([add]))]
+}
+
+fn add_row(t: &Theme, label: &str) -> El {
+    row()
         .w_full()
         .h(48.0)
         .px(16.0)
@@ -726,9 +827,7 @@ fn projects(desk: &Desk, t: &Theme) -> Vec<El> {
         .center_y()
         .hover_fill(t.fg(0.03))
         .role("button")
-        .label("Add a repository")
-        .on_press(|desk: &mut Desk| desk.add_repository())
+        .label(label)
         .child(icon(&icons::PLUS, 16.0).color(t.muted))
-        .child(text("Add a repository").font(sans(13.0, 500.0)).color(t.fg));
-    vec![section(t, "Repositories", rows.chain([add]))]
+        .child(text(label).font(sans(13.0, 500.0)).color(t.fg))
 }

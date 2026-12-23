@@ -55,7 +55,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.build-dependencies]
@@ -65,6 +65,7 @@ winresource = "0.1"
 name = "Autopr"
 id = "dev.autopr.desktop"
 icon = "assets/icon.png"
+resources = ["../local/dist/app:agent"]
 schemes = ["autopr"]
 publisher = "Autopr"
 copyright = "Autopr contributors"

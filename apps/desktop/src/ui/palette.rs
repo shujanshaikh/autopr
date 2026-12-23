@@ -12,6 +12,7 @@ pub const SEARCH: &str = "palette-search";
 enum Choice {
     New,
     AddRepository,
+    OpenFolder,
     Settings(Tab),
     Thread(String),
     Project(String),
@@ -36,6 +37,7 @@ fn hits(desk: &Desk) -> Vec<Hit> {
     let actions = [
         action(&icons::COMPOSE, "New thread", "mod+N", Choice::New),
         action(&icons::SETTINGS, "Settings", "mod+,", Choice::Settings(Tab::General)),
+        action(&icons::FOLDER, "Open a folder", "mod+O", Choice::OpenFolder),
         action(&icons::PLUS, "Add a repository", "", Choice::AddRepository),
         action(&icons::CONTRAST, "Appearance", "", Choice::Settings(Tab::Appearance)),
         action(&icons::KEY, "Model keys", "", Choice::Settings(Tab::Models)),
@@ -45,7 +47,7 @@ fn hits(desk: &Desk) -> Vec<Hit> {
     let mut list: Vec<Hit> = actions.into_iter().take(shown).filter(|hit| found(&search, &hit.label)).collect();
     let project = |id: &str| desk.project(id).map(|project| project.name().to_owned()).unwrap_or_default();
     let mut threads: Vec<&ThreadRow> = desk.sidebar.threads.iter().filter(|thread| found(&search, &thread.title)).collect();
-    for thread in &desk.sidebar.found {
+    for thread in desk.sidebar.boat.found.iter().chain(&desk.sidebar.computer.found) {
         if !threads.iter().any(|known| known.thread_id == thread.thread_id) {
             threads.push(thread);
         }
@@ -74,6 +76,7 @@ fn run(desk: &mut Desk, choice: &Choice, tx: &mut Tx) {
     match choice {
         Choice::New => desk.new_thread(tx),
         Choice::AddRepository => desk.add_repository(),
+        Choice::OpenFolder => desk.choose_folder(tx),
         Choice::Settings(tab) => desk.show_settings(*tab),
         Choice::Thread(id) => desk.open_thread(id, tx),
         Choice::Project(id) => {

@@ -3,7 +3,7 @@ use reqwest::Url;
 pub const REDIRECT_URI: &str = "autopr://auth/callback";
 pub const URL_SCHEME: &str = "autopr";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
     pub convex_url: String,
     pub web_url: String,

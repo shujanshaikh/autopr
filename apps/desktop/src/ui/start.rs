@@ -2,12 +2,13 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use rune::{Align, Color, Cx, El, Pixels, ScrollSpec, Side, Tx, col, el, icon, row, text, text_input};
 
-use super::composer::{add_button, attachments, card, input, model_button, send_button};
+use super::composer::{add_button, attachments, card, input, model_button, permission_button, send_button};
 use super::icons;
 use super::parts::{Item, hanging, icon_button, popover, separator, shimmer};
 use super::theme::{Theme, mono, sans};
 use super::thread::problem;
 use crate::app::{Desk, Overlay, PickerAt, Tab};
+use crate::model::place::Place;
 
 fn dot(t: &Theme) -> Pixels {
     const SIZE: u32 = 24;
@@ -54,11 +55,7 @@ pub fn page(desk: &Desk, t: &Theme, cx: &mut Cx<Desk>, width: f32) -> El {
                 .child(
                     card(desk, t)
                         .children(attachments(t, &start.files))
-                        .child(col().w_full().min_h(74.0).max_h(260.0).px(16.0).pt(14.0).scroll(ScrollSpec { stick_bottom: false }).child(input(
-                            &start.composer,
-                            t,
-                            "Ask anything…",
-                        )))
+                        .child(input(&start.composer, t, "Ask anything…").w_full().min_h(74.0).max_h(260.0).px(16.0).pt(14.0))
                         .child(bottom_bar(desk, t)),
                 )
                 .children(start.problem.as_ref().map(|words| problem(t, words)))
@@ -83,33 +80,60 @@ fn chip(t: &Theme, key: &str, glyph: &'static rune::Icon, label: El, chevron: bo
 }
 
 fn toolbar(desk: &Desk, t: &Theme) -> El {
-    let project = desk.start_project().map(|project| project.name().to_owned());
-    let label = project.clone().unwrap_or_else(|| if desk.projects_ready { "Add a repository".into() } else { "Loading".into() });
-    let folder = chip(t, "projects", &icons::FOLDER, text(label).font(sans(13.0, 400.0)), true).on_press(|desk: &mut Desk| {
-        if desk.projects.is_empty() {
-            desk.add_repository();
-        } else {
-            desk.show(Overlay::Projects);
-        }
+    let place = desk.start_place();
+    let known = desk.start_project();
+    let ready = if place == Place::Boat { desk.projects_ready } else { desk.folders_ready || desk.computer.problem.is_some() };
+    let label = match (known, place) {
+        (Some(project), _) => project.name().to_owned(),
+        (None, _) if !ready => "Loading".into(),
+        (None, Place::Boat) => "Add a repository".into(),
+        (None, Place::Computer) => "Open a folder".into(),
+    };
+    let glyph = if place == Place::Boat { &icons::SAILBOAT } else { &icons::MONITOR };
+    let where_it_runs = chip(t, "places", glyph, text(place.label()).font(sans(13.0, 400.0)), true)
+        .help("Where this thread runs")
+        .on_press(|desk: &mut Desk| desk.show(Overlay::Places));
+    let folder = chip(t, "projects", &icons::FOLDER, text(label).font(sans(13.0, 400.0)), true)
+        .help(known.and_then(|project| project.path.clone()).unwrap_or_default())
+        .on_press(|desk: &mut Desk, tx: &mut Tx| {
+            if desk.start_project().is_some() {
+                desk.show(Overlay::Projects);
+            } else {
+                desk.add_project(tx);
+            }
+        });
+    let picks = place == Place::Boat || desk.start.worktree;
+    let branch = known.filter(|project| place == Place::Boat || project.git).map(|_| {
+        let chip = chip(t, "branches", &icons::GIT_BRANCH, text(desk.start_branch()).font(mono(12.0, 400.0)), picks);
+        if picks { chip.on_press(|desk: &mut Desk| desk.show_branches()) } else { chip.help("The branch checked out in this folder") }
     });
-    let boat = chip(t, "boat", &icons::SAILBOAT, text(if desk.boat.connected { "Boat" } else { "Connect Boat" }).font(sans(13.0, 400.0)), false)
-        .on_press(|desk: &mut Desk| desk.show_settings(Tab::Sandboxes));
-    let branch = project.map(|_| {
-        chip(t, "branches", &icons::GIT_BRANCH, text(desk.start_branch()).font(mono(12.0, 400.0)), true)
-            .on_press(|desk: &mut Desk| desk.show_branches())
-    });
-    row().w_full().h(28.0).gap(2.0).center_y().child(folder).child(boat).child(el().grow(1.0)).children(branch)
+    row().w_full().h(28.0).gap(2.0).center_y().child(where_it_runs).child(folder).child(el().grow(1.0)).children(branch)
+}
+
+fn branch_toggle(desk: &Desk, t: &Theme) -> Option<El> {
+    let label = |words: String| text(words).font(sans(13.0, 400.0));
+    if desk.start_place() == Place::Computer {
+        desk.start_project().filter(|project| project.git)?;
+        let worktree = desk.start.worktree;
+        let (glyph, words) = if worktree { (&icons::GIT_BRANCH_PLUS, "New worktree") } else { (&icons::FOLDER, "Current folder") };
+        let help = if worktree { "Works in its own copy on a new branch, so your folder stays as it is" } else { "Works right in this folder" };
+        return Some(
+            chip(t, "branch-mode", glyph, label(words.into()), false).help(help).on_press(move |desk: &mut Desk| desk.pick_worktree(!worktree)),
+        );
+    }
+    let keep = desk.start.keep_branch;
+    let words = if keep { format!("Work on {}", desk.start_branch()) } else { "New branch".into() };
+    let glyph = if keep { &icons::GIT_BRANCH } else { &icons::GIT_BRANCH_PLUS };
+    let toggle = chip(t, "branch-mode", glyph, label(words), false);
+    let help = if keep { "Commit straight to this branch" } else { "Start a new branch for this thread" };
+    Some(toggle.help(help).on_press(|desk: &mut Desk| desk.start.keep_branch = !desk.start.keep_branch))
 }
 
 fn bottom_bar(desk: &Desk, t: &Theme) -> El {
-    let keep = desk.start.keep_branch;
-    let branch = if keep { format!("Work on {}", desk.start_branch()) } else { "New branch".into() };
-    let glyph = if keep { &icons::GIT_BRANCH } else { &icons::GIT_BRANCH_PLUS };
-    let toggle = chip(t, "branch-mode", glyph, text(branch).font(sans(13.0, 400.0)), false)
-        .help(if keep { "Commit straight to this branch" } else { "Start a new branch for this thread" })
-        .on_press(|desk: &mut Desk| desk.start.keep_branch = !desk.start.keep_branch);
     let send = if desk.start.sending { shimmer(send_button(t, false, 32.0)) } else { send_button(t, true, 32.0) };
+    let local = desk.start_place() == Place::Computer;
     row()
+        .key("start-bar")
         .w_full()
         .h(48.0)
         .px(8.0)
@@ -117,15 +141,32 @@ fn bottom_bar(desk: &Desk, t: &Theme) -> El {
         .center_y()
         .child(add_button(t))
         .child(model_button(desk, t, PickerAt::Start, 12.0))
-        .child(toggle)
+        .children(branch_toggle(desk, t))
+        .children(local.then(|| permission_button(desk, t, PickerAt::Start, 13.0)))
         .child(el().grow(1.0))
         .child(send)
 }
 
+pub fn places_menu(desk: &Desk, t: &Theme) -> El {
+    let current = desk.start_place();
+    let items = [Place::Computer, Place::Boat].map(|place| {
+        let (glyph, detail) = match place {
+            Place::Computer => (&icons::MONITOR, "Works in a folder here, with your own tools. Stops when Autopr quits"),
+            Place::Boat if !desk.is_signed_in() => (&icons::SAILBOAT, "Sign in to run threads on your Boat account"),
+            Place::Boat => (&icons::SAILBOAT, "Works on its own machine and keeps going when this computer is off"),
+        };
+        Item::new(place.label()).glyph(glyph).detail(detail).checked(t, place == current).build(t, move |desk, _| desk.pick_place(place))
+    });
+    hanging(popover(t, 320.0).key("places-menu").role("menu").padding(4.0).children(items), "places", Side::Top, Align::Start)
+}
+
 fn connect_hint(desk: &Desk, t: &Theme) -> Option<El> {
-    let (words, label, tab) = if desk.harness.as_ref().is_some_and(|harness| !harness.is_connected()) {
+    let place = desk.start_place();
+    let (words, label, tab) = if let Some(problem) = desk.computer.problem.as_deref().filter(|_| place == Place::Computer) {
+        (problem, "See more", Tab::Sandboxes)
+    } else if desk.harness_for(place).is_some_and(|harness| !harness.is_connected()) {
         ("Autopr runs on your own model key.", "Add a key", Tab::Models)
-    } else if desk.boat.loaded && !desk.boat.connected {
+    } else if place == Place::Boat && desk.boat.loaded && !desk.boat.connected {
         ("Threads run on a machine in your Boat account.", "Connect Boat", Tab::Sandboxes)
     } else {
         return None;
@@ -178,14 +219,20 @@ fn matching(search: &str, name: &str) -> bool {
 pub fn projects_menu(desk: &Desk, t: &Theme) -> El {
     let search = &desk.search.text;
     let chosen = desk.start_project().map(|project| project.project_id.clone());
-    let items = desk.projects.iter().filter(|project| matching(search, &project.repo_full_name)).map(|project| {
-        let id = project.project_id.clone();
-        let current = chosen.as_ref() == Some(&project.project_id);
-        Item::new(project.repo_full_name.as_str())
-            .leading(super::parts::badge(t, project.name()))
-            .checked(t, current)
-            .build(t, move |desk, _| desk.pick_project(&id))
-    });
+    let place = desk.start_place();
+    let known = desk.projects.iter().filter(|project| project.place() == place);
+    let items =
+        known.filter(|project| matching(search, &format!("{} {}", project.repo_full_name, project.path.as_deref().unwrap_or("")))).map(|project| {
+            let id = project.project_id.clone();
+            let current = chosen.as_ref() == Some(&project.project_id);
+            let item = Item::new(if place == Place::Boat { project.repo_full_name.as_str() } else { project.name() });
+            let item = match &project.path {
+                Some(path) => item.detail(short_path(path)),
+                None => item,
+            };
+            item.leading(super::parts::badge(t, project.name())).checked(t, current).build(t, move |desk, _| desk.pick_project(&id))
+        });
+    let add = if place == Place::Boat { "Add a repository" } else { "Open a folder" };
     let menu = popover(t, 300.0)
         .key("projects-menu")
         .child(search_box(desk, t, "projects-search", "Find a project"))
@@ -195,9 +242,17 @@ pub fn projects_menu(desk: &Desk, t: &Theme) -> El {
                 .w_full()
                 .padding(4.0)
                 .border_sides([1.0, 0.0, 0.0, 0.0], t.border)
-                .child(Item::new("Add a repository").glyph(&icons::PLUS).build(t, |desk, _| desk.add_repository())),
+                .child(Item::new(add).glyph(&icons::PLUS).build(t, |desk, tx| desk.add_project(tx))),
         );
     hanging(menu, "projects", Side::Top, Align::Start)
+}
+
+pub fn short_path(path: &str) -> String {
+    let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).filter(|home| !home.is_empty());
+    match home.and_then(|home| path.strip_prefix(&home).map(str::to_owned)) {
+        Some(rest) => format!("~{rest}"),
+        None => path.to_owned(),
+    }
 }
 
 pub fn branches_menu(desk: &Desk, t: &Theme) -> El {

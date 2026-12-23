@@ -1,7 +1,9 @@
-use rune::{AppHandle, CloseResponse, MenuItem, Shortcut, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowPlacement};
+use rune::{
+    AppHandle, CloseResponse, MenuItem, QuitReason, QuitResponse, Shortcut, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowPlacement,
+};
 use rune_notify::{Click, Identity, Notification};
 
-use crate::app::{Desk, Tab};
+use crate::app::{Desk, Overlay, Tab};
 use crate::net::config::URL_SCHEME;
 
 fn identity() -> Identity {
@@ -37,7 +39,7 @@ pub fn tray(handle: AppHandle<Desk>) -> Option<Tray> {
         TrayEvent::Activate { token: Some(token) } => handle.activate(token),
         TrayEvent::Activate { token: None } => handle.open(),
         TrayEvent::Menu(id) => match id.as_str() {
-            "quit" => handle.quit(),
+            "quit" => handle.request_quit(),
             "new" => {
                 handle.open();
                 handle.update(|desk, tx| desk.new_thread(tx));
@@ -72,9 +74,17 @@ fn item(menu: &'static str, id: &'static str, label: &'static str, keys: &str, r
     }
 }
 
+pub fn quit(desk: &mut Desk, tx: &mut Tx) {
+    match &desk.handle {
+        Some(handle) => handle.request_quit(),
+        None => tx.quit(),
+    }
+}
+
 pub fn menus() -> Vec<MenuItem<Desk>> {
     vec![
         item("File", "new-thread", "New Thread", "mod+n", Desk::new_thread),
+        item("File", "open-folder", "Open Folder…", "mod+o", Desk::choose_folder),
         item("File", "add-repository", "Add Repository…", "", |desk, _| desk.add_repository()),
         item("File", "settings", "Settings…", "mod+,", |desk, _| desk.show_settings(Tab::General)),
         item("View", "search", "Search", "mod+k", Desk::toggle_palette),
@@ -88,10 +98,26 @@ pub fn menus() -> Vec<MenuItem<Desk>> {
 
 pub fn close_window(desk: &mut Desk, tx: &mut Tx) -> CloseResponse {
     desk.save_session();
-    if desk.tray.is_none() && !cfg!(target_os = "macos") {
+    let hides_in_tray = desk.tray.as_ref().is_some_and(|tray| tray.host_shown() != Some(false));
+    if !hides_in_tray && !cfg!(target_os = "macos") {
+        if desk.has_local_run() {
+            desk.show(Overlay::Quit);
+            return CloseResponse::Defer;
+        }
         tx.quit();
     }
     CloseResponse::Close
+}
+
+pub fn before_quit(desk: &mut Desk, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+    if reason == QuitReason::SessionEnd || !desk.has_local_run() {
+        return QuitResponse::Quit;
+    }
+    desk.show(Overlay::Quit);
+    if let Some(handle) = &desk.handle {
+        handle.open();
+    }
+    QuitResponse::Defer
 }
 
 pub type Placement = ((i32, i32), (u32, u32), f64, bool, bool, Option<((i32, i32), (u32, u32))>);

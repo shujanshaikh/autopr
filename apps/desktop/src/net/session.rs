@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use super::config::{Config, REDIRECT_URI};
 use super::http::{ApiError, read_error};
 
-const SERVICE: &str = "dev.autopr.desktop";
+pub const SERVICE: &str = "dev.autopr.desktop";
 const ACCOUNT: &str = "session";
 const REFRESH_AHEAD: Duration = Duration::from_secs(90);
 

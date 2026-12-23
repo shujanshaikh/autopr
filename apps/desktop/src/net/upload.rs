@@ -1,21 +1,22 @@
 use std::path::PathBuf;
 
 use bytes::Bytes;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
 use super::convex::Sync;
 use crate::app::files::{file_part, too_large};
 
+#[derive(Clone)]
 pub enum Source {
     Path(PathBuf),
-    Bytes(Vec<u8>),
+    Bytes(Bytes),
 }
 
 impl Source {
     pub async fn read(self) -> Result<Bytes, String> {
         match self {
-            Source::Bytes(bytes) => Ok(bytes.into()),
+            Source::Bytes(bytes) => Ok(bytes),
             Source::Path(path) => tokio::task::spawn_blocking(move || std::fs::read(path))
                 .await
                 .ok()
@@ -54,4 +55,44 @@ pub async fn download(client: &Client, sync: Sync, key: Option<String>, url: Str
     };
     let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
     response.bytes().await.ok()
+}
+
+pub async fn attach(source: &Source, name: &str, media_type: &str, bytes: &Bytes) -> Result<Value, String> {
+    if let Some(problem) = too_large(media_type, bytes.len()) {
+        return Err(problem.into());
+    }
+    let path = match source {
+        Source::Path(path) => path.clone(),
+        Source::Bytes(bytes) => {
+            let path = std::env::temp_dir().join(format!("autopr-{}.png", uuid::Uuid::new_v4()));
+            tokio::fs::write(&path, bytes).await.map_err(|_| "Could not keep that image.".to_owned())?;
+            path
+        }
+    };
+    let url = Url::from_file_path(&path).map_err(|()| "Could not read that file.".to_owned())?;
+    Ok(json!({ "type": "file", "filename": name, "mediaType": media_type, "url": url.as_str() }))
+}
+
+pub async fn open_file(url: &str) -> Option<Bytes> {
+    let path = Url::parse(url).ok()?.to_file_path().ok()?;
+    tokio::fs::read(path).await.ok().map(Bytes::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attaches_a_file_where_it_is_and_keeps_a_pasted_one() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let here = std::env::temp_dir().join("autopr a#1.png");
+            let bytes = Bytes::from_static(b"png");
+            let part = attach(&Source::Path(here), "a.png", "image/png", &bytes).await.unwrap();
+            assert!(part["url"].as_str().unwrap().ends_with("autopr%20a%231.png"));
+            let pasted = attach(&Source::Bytes(bytes.clone()), "Pasted image.png", "image/png", &bytes).await.unwrap();
+            let url = pasted["url"].as_str().unwrap();
+            assert_eq!(open_file(url).await, Some(bytes));
+            std::fs::remove_file(Url::parse(url).unwrap().to_file_path().unwrap()).unwrap();
+        });
+    }
 }

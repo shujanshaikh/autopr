@@ -1,12 +1,13 @@
+use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
 use reqwest::Method;
 use rune::credentials::Credentials;
 use rune::{AppHandle, Tx};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
@@ -14,11 +15,20 @@ use tokio::task::AbortHandle;
 use super::config::Config;
 use super::convex::{Outcome, Sync};
 use super::http::{Api, ApiError, http_client};
-use super::session::{SessionStore, SignInStart, TokenNeed, User, callback_code};
+use super::local::{Event, Local};
+use super::session::{SERVICE, SessionStore, SignInStart, TokenNeed, User, callback_code};
 use super::stream::RunStream;
-use super::upload::{Source, download, upload};
+use super::upload::{Source, attach, download, open_file, upload};
+use crate::model::models::Provider;
+use crate::model::place::Place;
 
 pub struct Task(AbortHandle);
+
+impl Task {
+    pub fn detach(self) {
+        std::mem::forget(self);
+    }
+}
 
 impl Drop for Task {
     fn drop(&mut self) {
@@ -44,9 +54,55 @@ impl Link {
     }
 }
 
+struct KeyRing {
+    vault: Credentials,
+    held: Mutex<BTreeMap<&'static str, String>>,
+}
+
+impl KeyRing {
+    fn account(provider: Provider) -> &'static str {
+        match provider {
+            Provider::Anthropic => "anthropic-key",
+            Provider::Openai => "openai-key",
+        }
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<&'static str, String>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn load(&self) {
+        for provider in Provider::ALL {
+            let stored = self.vault.read_account(SERVICE, KeyRing::account(provider)).ok().flatten();
+            if let Some(key) = stored.and_then(|stored| String::from_utf8(stored.secret().to_vec()).ok()) {
+                self.held().insert(provider.id(), key);
+            }
+        }
+    }
+
+    fn save(&self, provider: Provider, key: Option<String>) -> Result<(), String> {
+        let account = KeyRing::account(provider);
+        let saved = match &key {
+            Some(key) => self.vault.write_account(SERVICE, account, key.as_bytes()),
+            None => self.vault.delete_account(SERVICE, account).map(|_| ()),
+        };
+        match key {
+            Some(key) => self.held().insert(provider.id(), key),
+            None => self.held().remove(provider.id()),
+        };
+        saved.map_err(|error| format!("Your system's keychain did not answer, so this only lasts until you quit Autopr. {error}"))
+    }
+
+    fn send(&self, local: &Local) {
+        local.keep("keys:set", json!(*self.held()));
+    }
+}
+
 pub struct Service<S: 'static> {
     runtime: Runtime,
     link: Arc<Link>,
+    local: Local,
+    keys: Arc<KeyRing>,
     handle: AppHandle<S>,
 }
 
@@ -54,6 +110,11 @@ pub struct Service<S: 'static> {
 pub enum Patience {
     Normal,
     Slow,
+}
+
+async fn ask(local: &Local, method: Method, path: &str, body: Option<Value>) -> Result<Value, ApiError> {
+    let answer = local.request(json!({ "http": method.as_str(), "path": path, "body": body })).await;
+    answer.map_err(|message| ApiError { status: None, message })
 }
 
 #[expect(deprecated, reason = "ring is the only provider that builds without a C toolchain on every desktop")]
@@ -71,9 +132,52 @@ impl<S: 'static> Service<S> {
             .build()
             .map_err(|error| format!("Could not start networking: {error}"))?;
         let client = http_client().map_err(|error| format!("Could not start networking: {error}"))?;
-        let session = Arc::new(SessionStore::new(config.clone(), client.clone(), vault));
+        let session = Arc::new(SessionStore::new(config.clone(), client.clone(), vault.clone()));
         let api = Api::new(config, client, session.clone());
-        Ok(Service { runtime, link: Arc::new(Link { api, session, sync: OnceCell::new() }), handle })
+        let keys = Arc::new(KeyRing { vault, held: Mutex::default() });
+        Ok(Service { runtime, link: Arc::new(Link { api, session, sync: OnceCell::new() }), local: Local::new(), keys, handle })
+    }
+
+    pub fn start_local(&self) {
+        if self.local.is_started() {
+            return;
+        }
+        let (local, keys) = (self.local.clone(), self.keys.clone());
+        self.runtime.spawn(self.local.clone().keep_running());
+        self.runtime.spawn_blocking(move || {
+            keys.load();
+            keys.send(&local);
+        });
+    }
+
+    pub fn has_local_threads(&self) -> bool {
+        self.local.has_threads()
+    }
+
+    pub fn retry_local(&self) {
+        self.local.try_again();
+    }
+
+    pub fn keep_local(&self, name: &'static str, args: Value) {
+        self.local.keep(name, args);
+    }
+
+    pub fn save_local_key(&self, provider: Provider, key: Option<String>, then: impl FnOnce(&mut S, Result<(), String>, &mut Tx) + Send + 'static) {
+        let (local, keys) = (self.local.clone(), self.keys.clone());
+        let work = async move {
+            let done = tokio::task::spawn_blocking(move || {
+                let saved = keys.save(provider, key);
+                keys.send(&local);
+                saved
+            });
+            done.await.unwrap_or_else(|_| Err("Could not save that key.".into()))
+        };
+        self.run(work, then);
+    }
+
+    pub fn call_local(&self, name: &'static str, args: Value, then: impl FnOnce(&mut S, Outcome, &mut Tx) + Send + 'static) {
+        let local = self.local.clone();
+        self.run(async move { local.call(name, args).await }, then);
     }
 
     pub fn config(&self) -> &Config {
@@ -104,19 +208,43 @@ impl<S: 'static> Service<S> {
         read: impl Fn(Outcome) -> T + Send + 'static,
         apply: impl Fn(&mut S, T, &mut Tx) + Send + std::marker::Sync + 'static,
     ) -> Task {
-        let (link, handle, apply) = (self.link.clone(), self.handle.clone(), Arc::new(apply));
+        self.follow_in(Place::of_args(&args), function, args, read, apply)
+    }
+
+    pub fn follow_in<T: Send + 'static>(
+        &self,
+        place: Place,
+        function: &'static str,
+        args: Value,
+        read: impl Fn(Outcome) -> T + Send + 'static,
+        apply: impl Fn(&mut S, T, &mut Tx) + Send + std::marker::Sync + 'static,
+    ) -> Task {
+        let (link, local, handle, apply) = (self.link.clone(), self.local.clone(), self.handle.clone(), Arc::new(apply));
+        let each = move |outcome| {
+            let (value, apply) = (read(outcome), apply.clone());
+            handle.update(move |state, tx| apply(state, value, tx));
+        };
         let task = self.runtime.spawn(async move {
-            let mut sync = link.sync().await;
-            let each = move |outcome| {
-                let (value, apply) = (read(outcome), apply.clone());
-                handle.update(move |state, tx| apply(state, value, tx));
-            };
-            sync.follow(function, args, each).await;
+            if place == Place::Boat {
+                link.sync().await.follow(function, args, each).await;
+                return;
+            }
+            let mut following = local.follow(function, &args);
+            while let Some(event) = following.next().await {
+                match event {
+                    Event::Value(value) => each(Ok(value)),
+                    Event::Failed(problem) => each(Err(problem)),
+                    Event::Chunks { .. } => {}
+                }
+            }
         });
         Task(task.abort_handle())
     }
 
     pub fn mutate(&self, function: &'static str, args: Value, then: impl FnOnce(&mut S, Outcome, &mut Tx) + Send + 'static) {
+        if Place::of_args(&args) == Place::Computer {
+            return self.call_local(function, args, then);
+        }
         let link = self.link.clone();
         self.run(async move { link.sync().await.mutation(function, args).await }, then);
     }
@@ -140,8 +268,11 @@ impl<S: 'static> Service<S> {
         body: Option<Value>,
         then: impl FnOnce(&mut S, Result<Value, ApiError>, &mut Tx) + Send + 'static,
     ) {
-        let link = self.link.clone();
+        let (link, local) = (self.link.clone(), self.local.clone());
         let work = async move {
+            if Place::of_path(&path) == Place::Computer {
+                return ask(&local, method, &path, body).await;
+            }
             match patience {
                 Patience::Normal => link.api.json(method, &path, body).await,
                 Patience::Slow => link.api.slow_json(method, &path, body).await,
@@ -156,12 +287,19 @@ impl<S: 'static> Service<S> {
         read: impl FnOnce(Result<Value, ApiError>) -> T + Send + 'static,
         then: impl FnOnce(&mut S, T, &mut Tx) + Send + 'static,
     ) {
-        let link = self.link.clone();
-        self.run(async move { read(link.api.slow_json(Method::GET, &path, None).await) }, then);
+        let (link, local) = (self.link.clone(), self.local.clone());
+        let work = async move {
+            if Place::of_path(&path) == Place::Computer {
+                return read(ask(&local, Method::GET, &path, None).await);
+            }
+            read(link.api.slow_json(Method::GET, &path, None).await)
+        };
+        self.run(work, then);
     }
 
     pub fn upload(
         &self,
+        place: Place,
         name: String,
         media_type: &'static str,
         source: Source,
@@ -170,10 +308,13 @@ impl<S: 'static> Service<S> {
     ) {
         let (link, handle) = (self.link.clone(), self.handle.clone());
         let work = async move {
-            let bytes = source.read().await?;
+            let bytes = source.clone().read().await?;
             if media_type.starts_with("image/") {
                 let copy: Arc<[u8]> = bytes.as_ref().into();
                 handle.update(move |state, tx| opened(state, copy, tx));
+            }
+            if place == Place::Computer {
+                return attach(&source, &name, media_type, &bytes).await;
             }
             upload(&link.api.client, link.sync().await, &name, media_type, bytes).await
         };
@@ -182,7 +323,13 @@ impl<S: 'static> Service<S> {
 
     pub fn picture(&self, key: Option<String>, url: String, then: impl FnOnce(&mut S, Option<Bytes>, &mut Tx) + Send + 'static) {
         let link = self.link.clone();
-        self.run(async move { download(&link.api.client, link.sync().await, key, url).await }, then);
+        let work = async move {
+            if url.starts_with("file:") {
+                return open_file(&url).await;
+            }
+            download(&link.api.client, link.sync().await, key, url).await
+        };
+        self.run(work, then);
     }
 
     pub fn read_run(
@@ -192,13 +339,25 @@ impl<S: 'static> Service<S> {
         run_id: String,
         each: impl Fn(&mut S, Vec<Value>, &mut Tx) + Send + std::marker::Sync + 'static,
     ) -> Task {
-        let (link, handle, each) = (self.link.clone(), self.handle.clone(), Arc::new(each));
+        let (link, local, handle, each) = (self.link.clone(), self.local.clone(), self.handle.clone(), Arc::new(each));
         let task = self.runtime.spawn(async move {
-            let stream = RunStream { api: &link.api, project_id: &project_id, thread_id: &thread_id, run_id: &run_id };
             let deliver = |chunks: Vec<Value>| {
                 let each = each.clone();
                 handle.update(move |state, tx| each(state, chunks, tx));
             };
+            if Place::of(&thread_id) == Place::Computer {
+                let mut following = local.follow_run(&thread_id, &run_id);
+                while let Some(Event::Chunks { chunks, ended }) = following.next().await {
+                    if !chunks.is_empty() {
+                        deliver(chunks);
+                    }
+                    if ended {
+                        return;
+                    }
+                }
+                return;
+            }
+            let stream = RunStream { api: &link.api, project_id: &project_id, thread_id: &thread_id, run_id: &run_id };
             if let Err(error) = stream.read(deliver).await {
                 eprintln!("autopr: live reply stopped: {error}");
             }

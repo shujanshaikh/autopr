@@ -1,17 +1,23 @@
 use rune::{Key, KeyEvent, Tx};
 
-use super::{Account, Desk, Overlay, PickerAt, Route, Tab};
+use super::{COMPOSER, Desk, Overlay, PickerAt, Route, Tab};
+use crate::native;
 use crate::ui::palette;
 
 impl Desk {
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if !matches!(self.account, Account::In(_)) {
+        if event.key == Key::Command('q') && !cfg!(target_os = "macos") {
+            native::quit(self, tx);
+            return true;
+        }
+        if !self.is_inside() {
             return false;
         }
         let mods = event.mods;
         match &event.key {
             Key::Command('k') if !mods.alt => self.toggle_palette(tx),
             Key::Command('o') if mods.shift => self.new_thread(tx),
+            Key::Command('o') => self.choose_folder(tx),
             Key::Command('n') => self.new_thread(tx),
             Key::Command(',') => self.show_settings(Tab::General),
             Key::Command('b') if !mods.alt => self.toggle_sidebar(tx),
@@ -33,7 +39,12 @@ impl Desk {
             }
             Key::Up if mods.cmd && mods.alt => self.step_thread(-1, tx),
             Key::Down if mods.cmd && mods.alt => self.step_thread(1, tx),
-            Key::Escape if self.overlay.is_some() => self.close_overlay(),
+            Key::Escape if self.overlay.is_some() => {
+                self.close_overlay();
+                if !matches!(self.route, Route::Settings(_)) {
+                    tx.focus_when_shown(COMPOSER, false);
+                }
+            }
             Key::Escape if matches!(self.route, Route::Settings(_)) => self.close_settings(tx),
             _ => return false,
         }

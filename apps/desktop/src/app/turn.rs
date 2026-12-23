@@ -10,6 +10,7 @@ use super::open::{OpenThread, Queued};
 use super::{COMPOSER, Desk, Overlay, PickerAt, Route, TRANSCRIPT, now_ms};
 use crate::model::message::{Message, Part, Role};
 use crate::model::models::Provider;
+use crate::model::place::Place;
 use crate::net::service::Patience;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,12 @@ fn prompt(text: &str, files: &[Attachment]) -> (Message, Vec<Value>) {
     (message, parts)
 }
 
+fn empty(edit: &mut TextEdit) {
+    let focused = edit.focused;
+    *edit = TextEdit::new("");
+    edit.focused = focused;
+}
+
 impl Desk {
     pub fn submit(&mut self, how: Send, tx: &mut Tx) {
         match self.route {
@@ -57,7 +64,7 @@ impl Desk {
             self.say(reason, true);
             return;
         }
-        open.composer = TextEdit::new("");
+        empty(&mut open.composer);
         open.problem = None;
         let files = std::mem::take(&mut open.files);
         let id = open.id.clone();
@@ -166,16 +173,21 @@ impl Desk {
             return;
         }
         let Some(project) = self.start_project().map(|project| project.project_id.clone()) else {
-            self.add_repository();
-            return;
+            return self.add_project(tx);
         };
-        if self.harness.as_ref().is_some_and(|harness| !harness.is_connected()) {
+        let place = self.start_place();
+        if self.harness_for(place).is_some_and(|harness| !harness.is_connected()) {
             self.start.problem = Some("Add a model key in Settings before you start a thread.".into());
             return;
         }
         let mut args = json!({ "projectId": project, "title": "New thread", "baseBranch": self.start_branch() });
-        if self.start.keep_branch {
-            args["continueOnBranch"] = json!(true);
+        match place {
+            Place::Boat if self.start.keep_branch => args["continueOnBranch"] = json!(true),
+            Place::Boat => {}
+            Place::Computer => {
+                args["place"] = json!(if self.start.worktree { "worktree" } else { "folder" });
+                args["permissionMode"] = json!(self.start.permission.id());
+            }
         }
         if let Some(model) = self.start_model() {
             args["agentProvider"] = json!(model.provider.id());
@@ -313,6 +325,9 @@ impl Desk {
         } else {
             self.favorites.retain(|known| known != key);
         }
+        if !self.is_signed_in() {
+            return self.keep_settings();
+        }
         let Some(service) = &self.service else { return };
         service.mutate("userSettings:setFavoriteModel", json!({ "modelKey": key, "favorite": favorite }), |_, _, _| {});
     }
@@ -335,7 +350,7 @@ impl Desk {
     pub fn show_models(&mut self, at: PickerAt) {
         self.show(Overlay::Models(at));
         let current = self.model_at(at).map(|model| model.key());
-        if let Some(harness) = &self.harness {
+        if let Some(harness) = self.harness_for(self.place_at(at)) {
             self.picked = harness.options.iter().position(|option| Some(option.key()) == current).unwrap_or(0);
         }
     }
@@ -346,5 +361,18 @@ impl Desk {
             Some(OpenThread { composer, .. }) => composer,
             None => &mut self.start.composer,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sending_a_message_keeps_the_composer_focused() {
+        let mut edit = TextEdit::new("Hello");
+        edit.focused = true;
+        empty(&mut edit);
+        assert!(edit.text.is_empty() && edit.focused);
     }
 }

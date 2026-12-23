@@ -20,6 +20,7 @@ use rune_kit::diff::DiffState;
 use serde_json::Value;
 
 use crate::model::models::{Harness, ModelOption, Provider};
+use crate::model::place::{Permission, Place};
 use crate::model::thread::{Project, Shelves, ThreadRow, shelve};
 use crate::native::{self, Placement};
 use crate::net::service::{Service, Task};
@@ -79,6 +80,8 @@ pub enum PickerAt {
 pub enum Overlay {
     Row { thread: String, page: RowPage },
     Projects,
+    Places,
+    Permissions(PickerAt),
     Branches,
     Models(PickerAt),
     Git,
@@ -93,6 +96,8 @@ pub enum Overlay {
     Choice(crate::ui::settings::Choice),
     Disconnect(Account2),
     Picture(String),
+    RemoveFolder(String),
+    Quit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,30 +107,70 @@ pub enum Account2 {
 }
 
 #[derive(Default)]
-pub struct Sidebar {
-    pub threads: Vec<ThreadRow>,
+pub struct Listed {
     pub recent: Vec<ThreadRow>,
     pub settled: Vec<ThreadRow>,
     pub found: Vec<ThreadRow>,
-    pub shelves: Shelves,
+    pub followed: bool,
     pub ready: bool,
+    pub settled_done: bool,
+    pub settled_task: Option<Task>,
+    pub search_task: Option<Task>,
+}
+
+#[derive(Default)]
+pub struct Sidebar {
+    pub threads: Vec<ThreadRow>,
+    pub boat: Listed,
+    pub computer: Listed,
+    pub shelves: Shelves,
     pub snoozed_open: bool,
     pub settled_open: bool,
     pub settled_shown: usize,
-    pub settled_done: bool,
     pub closed_pilots: HashSet<String>,
     pub rev: u64,
 }
 
+impl Sidebar {
+    pub fn listed(&mut self, place: Place) -> &mut Listed {
+        match place {
+            Place::Boat => &mut self.boat,
+            Place::Computer => &mut self.computer,
+        }
+    }
+
+    pub fn followed(&self) -> impl Iterator<Item = &Listed> {
+        [&self.boat, &self.computer].into_iter().filter(|listed| listed.followed)
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.followed().all(|listed| listed.ready)
+    }
+
+    pub fn has_all_settled(&self) -> bool {
+        self.followed().all(|listed| listed.settled_done)
+    }
+
+    fn rows_mut(&mut self, id: &str) -> impl Iterator<Item = &mut ThreadRow> {
+        let listed = self.listed(Place::of(id));
+        listed.recent.iter_mut().chain(&mut listed.settled).filter(move |row| row.thread_id == id)
+    }
+}
+
 #[derive(Default)]
 pub struct Branches {
+    pub current: Option<String>,
     pub names: Vec<String>,
     pub loading: bool,
     pub problem: Option<String>,
 }
 
 pub struct Start {
+    pub place: Option<Place>,
     pub project: Option<String>,
+    pub folder: Option<String>,
+    pub worktree: bool,
+    pub permission: Permission,
     pub branch: Option<String>,
     pub keep_branch: bool,
     pub model: Option<(Provider, String)>,
@@ -150,6 +195,12 @@ pub struct Boat {
     pub loaded: bool,
     pub connected: bool,
     pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Computer {
+    pub ready: bool,
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -183,13 +234,17 @@ pub struct Desk {
     pub look: Look,
     pub broken: Option<String>,
     pub account: Account,
+    pub offline: bool,
     pub focused: bool,
     pub route: Route,
     pub before_settings: Route,
     pub sidebar: Sidebar,
     pub projects: Vec<Project>,
     pub projects_ready: bool,
+    pub folders_ready: bool,
     pub harness: Option<Harness>,
+    pub own_harness: Option<Harness>,
+    pub computer: Computer,
     pub settings: Value,
     pub favorites: Vec<String>,
     pub github: Github,
@@ -202,17 +257,16 @@ pub struct Desk {
     pub search: TextEdit,
     pub entry: TextEdit,
     pub entry_problem: Option<String>,
-    pub keys: [TextEdit; 2],
-    pub key_busy: Option<Provider>,
-    pub key_problem: Option<(Provider, String)>,
+    pub keys: [[TextEdit; 2]; 2],
+    pub key_busy: Option<(Place, Provider)>,
+    pub key_problem: Option<(Place, Provider, String)>,
     pub instructions: [TextEdit; 2],
     pub settings_search: TextEdit,
     pub picked: usize,
     pub repositories: Repositories,
     pub notice: Option<Notice>,
     pub tasks: Vec<Task>,
-    pub settled_task: Option<Task>,
-    pub search_task: Option<Task>,
+    pub computer_tasks: Vec<Task>,
     pub clock: Option<Task>,
     pub now: f64,
     pub no_diff: DiffState,
@@ -223,6 +277,7 @@ pub struct Desk {
     pub shown: HashMap<String, Picture>,
     pub shown_rev: u64,
     pub dropping: bool,
+    pub waiting_folder: Option<std::path::PathBuf>,
     dots: RefCell<Option<(u64, Pixels)>>,
 }
 
@@ -234,33 +289,45 @@ impl Desk {
             let (provider, model) = key.split_once(':')?;
             Some((Provider::read(provider)?, model.to_owned()))
         });
+        let mut composer = TextEdit::new(text("draft").unwrap_or_default());
+        composer.focused = true;
         let start = Start {
+            place: text("place").as_deref().and_then(Place::read),
             project: text("project"),
+            folder: text("folder"),
+            worktree: text("worktree").is_some(),
+            permission: text("permission").as_deref().and_then(Permission::read).unwrap_or_default(),
             branch: None,
             keep_branch: false,
             model,
             effort: text("effort"),
-            composer: TextEdit::new(text("draft").unwrap_or_default()),
+            composer,
             sending: false,
             problem: None,
             branches: HashMap::new(),
             files: Vec::new(),
         };
         let tabs = text("tabs").map(|tabs| tabs.split(',').map(str::to_owned).collect()).unwrap_or_default();
-        Desk {
+        let settings = text("settings").and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or(Value::Null);
+        let offline = text("offline").is_some();
+        let mut desk = Desk {
             service: None,
             handle: None,
             look,
             prefs,
             broken: None,
             account: Account::Restoring,
+            offline,
             focused: true,
             route: Route::New,
             before_settings: Route::New,
             sidebar: Sidebar { settled_shown: 10, ..Sidebar::default() },
             projects: Vec::new(),
             projects_ready: false,
+            folders_ready: false,
             harness: None,
+            own_harness: None,
+            computer: Computer::default(),
             settings: Value::Null,
             favorites: Vec::new(),
             github: Github::default(),
@@ -273,7 +340,7 @@ impl Desk {
             search: TextEdit::new(""),
             entry: TextEdit::new(""),
             entry_problem: None,
-            keys: [TextEdit::new(""), TextEdit::new("")],
+            keys: std::array::from_fn(|_| std::array::from_fn(|_| TextEdit::new(""))),
             key_busy: None,
             key_problem: None,
             instructions: [TextEdit::new(""), TextEdit::new("")],
@@ -282,8 +349,7 @@ impl Desk {
             repositories: Repositories::default(),
             notice: None,
             tasks: Vec::new(),
-            settled_task: None,
-            search_task: None,
+            computer_tasks: Vec::new(),
             clock: None,
             now: now_ms(),
             no_diff: DiffState::new(Vec::new()),
@@ -294,8 +360,56 @@ impl Desk {
             shown: HashMap::new(),
             shown_rev: 0,
             dropping: false,
+            waiting_folder: None,
             dots: RefCell::new(None),
+        };
+        desk.read_settings(settings);
+        desk
+    }
+
+    pub fn is_signed_in(&self) -> bool {
+        matches!(self.account, Account::In(_))
+    }
+
+    pub fn is_inside(&self) -> bool {
+        self.is_signed_in() || (self.offline && matches!(self.account, Account::SignedOut { .. }))
+    }
+
+    pub fn start_place(&self) -> Place {
+        match self.start.place {
+            _ if !self.is_signed_in() => Place::Computer,
+            Some(place) => place,
+            None if self.projects.iter().any(|project| project.place() == Place::Boat) => Place::Boat,
+            None if self.projects.iter().any(|project| project.place() == Place::Computer) => Place::Computer,
+            None => Place::Boat,
         }
+    }
+
+    pub fn harness_for(&self, place: Place) -> Option<&Harness> {
+        match place {
+            Place::Boat => self.harness.as_ref(),
+            Place::Computer => self.own_harness.as_ref(),
+        }
+    }
+
+    pub fn place_at(&self, at: PickerAt) -> Place {
+        match at {
+            PickerAt::Start => self.start_place(),
+            PickerAt::Thread => self.current_id().map_or_else(|| self.start_place(), Place::of),
+        }
+    }
+
+    pub fn permission_at(&self, at: PickerAt) -> Permission {
+        match at {
+            PickerAt::Start => self.start.permission,
+            PickerAt::Thread => {
+                self.current().and_then(|open| open.thread.as_ref()).map(crate::model::thread::Thread::permission).unwrap_or_default()
+            }
+        }
+    }
+
+    pub fn has_local_run(&self) -> bool {
+        self.sidebar.computer.recent.iter().any(ThreadRow::is_running)
     }
 
     pub fn dots(&self, key: u64, draw: impl FnOnce() -> Pixels) -> Pixels {
@@ -336,19 +450,30 @@ impl Desk {
     }
 
     pub fn start_project(&self) -> Option<&Project> {
-        let chosen = self.start.project.as_deref().and_then(|id| self.project(id));
-        chosen.or_else(|| {
-            self.projects.iter().max_by(|a, b| a.last_opened_at.unwrap_or(a.updated_at).total_cmp(&b.last_opened_at.unwrap_or(b.updated_at)))
+        let place = self.start_place();
+        let chosen = match place {
+            Place::Boat => &self.start.project,
+            Place::Computer => &self.start.folder,
+        };
+        let opened = |project: &Project| project.last_opened_at.unwrap_or(project.updated_at);
+        chosen.as_deref().and_then(|id| self.project(id)).or_else(|| {
+            let known = self.projects.iter().filter(|project| project.place() == place);
+            known.max_by(|a, b| opened(a).total_cmp(&opened(b)))
         })
     }
 
     pub fn start_branch(&self) -> String {
-        let default = self.start_project().and_then(|project| project.default_branch.clone());
+        let project = self.start_project();
+        let default = project.and_then(|project| project.default_branch.clone());
+        let current = project.filter(|project| project.place() == Place::Computer && !self.start.worktree);
+        if let Some(branch) = current.and_then(|project| self.start.branches.get(&project.project_id)?.current.clone()) {
+            return branch;
+        }
         self.start.branch.clone().or(default).unwrap_or_else(|| "main".into())
     }
 
     pub fn start_model(&self) -> Option<&ModelOption> {
-        let harness = self.harness.as_ref()?;
+        let harness = self.harness_for(self.start_place())?;
         if let Some((provider, model)) = &self.start.model {
             return harness.select(Some(*provider), Some(model));
         }
@@ -358,11 +483,12 @@ impl Desk {
 
     pub fn thread_model(&self) -> Option<&ModelOption> {
         let open = self.current()?;
+        let harness = self.harness_for(Place::of(&open.id))?;
         if let Some((provider, model)) = &open.model {
-            return self.harness.as_ref()?.select(Some(*provider), Some(model));
+            return harness.select(Some(*provider), Some(model));
         }
         let thread = open.thread.as_ref()?;
-        self.harness.as_ref()?.select(thread.agent_provider.as_deref().and_then(Provider::read), thread.agent_model.as_deref())
+        harness.select(thread.agent_provider.as_deref().and_then(Provider::read), thread.agent_model.as_deref())
     }
 
     pub fn model_at(&self, at: PickerAt) -> Option<&ModelOption> {
@@ -391,10 +517,12 @@ impl Desk {
     }
 
     pub fn arrange_sidebar(&mut self) {
-        let mut threads: Vec<ThreadRow> = self.sidebar.recent.clone();
-        for extra in self.sidebar.settled.iter().chain(&self.sidebar.found) {
-            if !threads.iter().any(|known| known.thread_id == extra.thread_id) {
-                threads.push(extra.clone());
+        let mut threads: Vec<ThreadRow> = Vec::new();
+        for listed in [&self.sidebar.boat, &self.sidebar.computer] {
+            for row in listed.recent.iter().chain(&listed.settled).chain(&listed.found) {
+                if !threads.iter().any(|known| known.thread_id == row.thread_id) {
+                    threads.push(row.clone());
+                }
             }
         }
         self.sidebar.threads = threads;

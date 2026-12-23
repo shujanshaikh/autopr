@@ -4,9 +4,11 @@ use serde_json::{Value, json};
 
 use super::files::{Attachment, Picture, Upload, file_part};
 use super::open::{OpenThread, ReadDiff};
-use super::{Account, Boat, Desk, Github, Overlay, PickerAt, Repository, Route, RowPage, Tab, now_ms};
+use super::{Account, Boat, Branches, Computer, Desk, Github, Listed, Overlay, PickerAt, Repository, Route, RowPage, Tab, now_ms};
 use crate::model::models::Harness;
+use crate::model::place::{Permission, Place};
 use crate::net::session::User;
+use crate::net::upload::Source;
 
 type Scene = (&'static str, fn(&mut Desk));
 
@@ -75,6 +77,33 @@ pub const SCENES: &[Scene] = &[
     ("sandboxes", |desk| settings(desk, Tab::Sandboxes)),
     ("commits", |desk| settings(desk, Tab::Git)),
     ("projects", |desk| settings(desk, Tab::Projects)),
+    ("local-new", |desk| {
+        local(desk);
+        desk.start.composer = TextEdit::new("Add a dark mode toggle to the settings page");
+    }),
+    ("local-worktree", |desk| {
+        local(desk);
+        desk.start.worktree = true;
+        desk.start.permission = Permission::Full;
+        desk.show(Overlay::Projects);
+    }),
+    ("places", |desk| {
+        local(desk);
+        desk.show(Overlay::Places);
+    }),
+    ("permissions", |desk| {
+        local(desk);
+        desk.show(Overlay::Permissions(PickerAt::Start));
+    }),
+    ("local-thread", local_thread),
+    ("offline", |desk| {
+        local(desk);
+        desk.account = Account::SignedOut { problem: None };
+        desk.offline = true;
+        desk.projects.retain(|project| project.place() == Place::Computer);
+        desk.sidebar.boat = Listed::default();
+        desk.arrange_sidebar();
+    }),
     ("signed-out", |desk| desk.account = Account::SignedOut { problem: None }),
 ];
 
@@ -114,13 +143,78 @@ fn fill(desk: &mut Desk) -> Value {
     desk.projects = read(&mut data["projects"]);
     desk.projects_ready = true;
     desk.harness = Some(Harness::read(&data["harness"]));
-    desk.sidebar.recent = read(&mut data["sidebar"]);
-    desk.sidebar.ready = true;
-    desk.sidebar.settled_done = true;
+    let boat = &mut desk.sidebar.boat;
+    boat.recent = read(&mut data["sidebar"]);
+    (boat.followed, boat.ready, boat.settled_done) = (true, true, true);
     desk.github = Github { loaded: true, login: Some("sam".into()), reconnect: false, install_url: Some("https://github.com".into()) };
     desk.boat = Boat { loaded: true, connected: true, name: Some("sam@example.com".into()) };
     desk.arrange_sidebar();
     data
+}
+
+fn local(desk: &mut Desk) {
+    let data = fill(desk);
+    let now = now_ms();
+    let home = std::env::home_dir().unwrap_or_default().join("code");
+    let folder = |id: &str, name: &str, git: bool| {
+        let path = home.join(name);
+        json!({ "projectId": id, "repoFullName": name, "path": path, "git": git, "defaultBranch": "main", "updatedAt": now })
+    };
+    let folders = json!([folder("local_p1", "storefront", true), folder("local_p2", "cli", true), folder("local_p3", "notes", false)]);
+    desk.projects.extend(serde_json::from_value::<Vec<_>>(folders).expect("the sample folders match the model"));
+    desk.folders_ready = true;
+    desk.own_harness = Some(Harness::read(&data["harness"]));
+    if desk.own_harness.as_ref().is_none_or(|harness| !harness.is_connected()) {
+        desk.own_harness.clone_from(&desk.harness);
+    }
+    desk.computer = Computer { ready: true, problem: None };
+    desk.start.place = Some(Place::Computer);
+    desk.start.folder = Some("local_p1".into());
+    desk.start.branches.insert("local_p1".into(), Branches { current: Some("main".into()), names: vec!["main".into()], ..Branches::default() });
+    let row = |id: &str, title: &str, activity: &str, ago: f64| {
+        let run = (activity != "idle").then(|| json!({ "status": "running", "runId": "r", "assistantMessageId": "live" }));
+        let at = now - ago * 60_000.0;
+        json!({
+            "threadId": id, "projectId": "local_p1", "title": title, "createdAt": at, "updatedAt": at, "activity": activity,
+            "agentProvider": "anthropic", "run": run
+        })
+    };
+    let rows = json!([row("local_t1", "Add a dark mode toggle", "needs_you", 1.0), row("local_t2", "Explain the checkout reducer", "idle", 42.0),]);
+    let computer = &mut desk.sidebar.computer;
+    computer.recent = serde_json::from_value(rows).expect("the sample threads match the model");
+    (computer.followed, computer.ready, computer.settled_done) = (true, true, true);
+    desk.arrange_sidebar();
+}
+
+fn local_thread(desk: &mut Desk) {
+    local(desk);
+    let mut shown = OpenThread::new("local_t1".into());
+    let asked = "Add a dark mode toggle to the settings page. Follow the system by default.";
+    shown.latest = serde_json::from_value(json!([
+        { "messageId": "u1", "role": "user", "parts": [{ "type": "text", "text": asked }], "createdAt": now_ms() - 60_000.0 },
+    ]))
+    .expect("the sample message matches the model");
+    (shown.latest_ready, shown.earlier_ready, shown.earlier_done) = (true, true, true);
+    shown.follow_run("r1", None);
+    shown.apply(&[
+        json!({ "type": "start", "messageId": "live", "messageMetadata": { "run": { "startedAt": now_ms() - 58_000.0 } } }),
+        json!({ "type": "text-start", "id": "1" }),
+        json!({ "type": "text-delta", "id": "1", "delta": "The toggle is in `settings/appearance.tsx` and saves the choice. I'll run the settings tests before I finish." }),
+    ]);
+    shown.thread = serde_json::from_value(json!({
+        "threadId": "local_t1", "projectId": "local_p1", "title": "Add a dark mode toggle", "agentProvider": "anthropic",
+        "agentModel": "claude-opus-5-5", "featureBranch": "feat/dark-mode", "permissionMode": "ask", "workDir": "/home/sam/code/storefront",
+        "run": { "status": "running", "runId": "r1", "assistantMessageId": "live" },
+        "approvals": [{
+            "id": "a1", "title": "Run a command", "detail": "pnpm install && pnpm test --filter settings",
+            "remember": "Always allow this command in this thread"
+        }],
+    }))
+    .ok();
+    shown.collect();
+    desk.open.insert("local_t1".into(), shown);
+    desk.tabs = vec!["local_t1".into()];
+    desk.route = Route::Thread("local_t1".into());
 }
 
 fn open(desk: &mut Desk, id: &str) {
@@ -164,7 +258,15 @@ fn files(desk: &mut Desk) {
     let part = file_part("graph.png", "image/png", "k1", "https://files.example.com/graph.png", 48_210);
     open.latest[0].parts.insert(0, part.clone());
     open.collect();
-    let file = |id: &str, name: &str, media_type, upload, picture| Attachment { id: id.into(), name: name.into(), media_type, upload, picture };
+    let file = |id: &str, name: &str, media_type, upload, picture| Attachment {
+        id: id.into(),
+        name: name.into(),
+        media_type,
+        upload,
+        picture,
+        source: Source::Bytes(Default::default()),
+        place: Place::Boat,
+    };
     open.files = vec![
         file("1", "graph.png", "image/png", Upload::Ready(part), Some(image.clone())),
         file("2", "error.png", "image/png", Upload::Sending, Some(image.clone())),
@@ -182,7 +284,6 @@ fn changes(desk: &mut Desk) {
 }
 
 fn settings(desk: &mut Desk, tab: Tab) {
-    fill(desk);
-    desk.keys[0] = TextEdit::new("");
+    local(desk);
     desk.show_settings(tab);
 }

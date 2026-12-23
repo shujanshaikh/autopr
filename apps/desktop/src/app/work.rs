@@ -8,6 +8,7 @@ use super::open::{Changes, ReadDiff};
 use super::{Branches, Desk, Overlay, now_ms};
 use crate::model::diff::{Scope, ThreadDiff};
 use crate::model::git::{GitAction, GitStatus, Operation};
+use crate::model::place::{Permission, Place};
 use crate::net::http::ApiError;
 use crate::net::service::Patience;
 
@@ -219,12 +220,20 @@ impl Desk {
 
     pub fn pick_project(&mut self, id: &str) {
         self.close_overlay();
-        if self.start.project.as_deref() != Some(id) {
+        let place = Place::of(id);
+        self.pick_place(place);
+        let (chosen, key) = match place {
+            Place::Boat => (&mut self.start.project, "project"),
+            Place::Computer => (&mut self.start.folder, "folder"),
+        };
+        if chosen.as_deref() != Some(id) {
+            *chosen = Some(id.to_owned());
             self.start.branch = None;
             self.start.keep_branch = false;
         }
-        self.start.project = Some(id.to_owned());
-        self.remember("project", id);
+        self.start.problem = None;
+        self.remember(key, id);
+        self.load_branches();
         let Some(service) = &self.service else { return };
         service.mutate("projects:markOpened", json!({ "projectId": id }), |_, _, _| {});
     }
@@ -232,6 +241,9 @@ impl Desk {
     pub fn show_branches(&mut self) {
         self.show(Overlay::Branches);
         let Some(project) = self.start_project() else { return };
+        if project.place() == Place::Computer {
+            return self.load_branches();
+        }
         let (id, repository) = (project.project_id.clone(), project.repo_full_name.clone());
         let known = self.start.branches.entry(id.clone()).or_default();
         if known.loading {
@@ -251,6 +263,69 @@ impl Desk {
                 Err(error) => Branches { problem: Some(error.message), ..Branches::default() },
             };
             desk.start.branches.insert(id, known);
+        });
+    }
+
+    pub fn load_branches(&mut self) {
+        let Some(project) = self.start_project().filter(|project| project.place() == Place::Computer && project.git) else { return };
+        let id = project.project_id.clone();
+        let known = self.start.branches.entry(id.clone()).or_default();
+        if std::mem::replace(&mut known.loading, true) {
+            return;
+        }
+        let Some(service) = &self.service else { return };
+        service.call_local("projects:branches", json!({ "projectId": id }), move |desk, listed, _| {
+            let known = match listed {
+                Ok(listed) => {
+                    let branches = listed["branches"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                    let names = branches.iter().filter_map(|branch| branch["name"].as_str()).map(str::to_owned).collect();
+                    Branches { names, current: listed["current"].as_str().map(str::to_owned), ..Branches::default() }
+                }
+                Err(problem) => Branches { problem: Some(problem), ..Branches::default() },
+            };
+            desk.start.branches.insert(id, known);
+        });
+    }
+
+    pub fn pick_worktree(&mut self, worktree: bool) {
+        self.start.worktree = worktree;
+        self.remember("worktree", if worktree { "1" } else { "" });
+        self.load_branches();
+    }
+
+    pub fn pick_permission(&mut self, at: super::PickerAt, mode: Permission) {
+        self.close_overlay();
+        let open = match at {
+            super::PickerAt::Start => {
+                self.start.permission = mode;
+                return self.remember("permission", mode.id());
+            }
+            super::PickerAt::Thread => self.current_mut(),
+        };
+        let Some(open) = open else { return };
+        let args = json!({ "threadId": open.id, "permissionMode": mode.id() });
+        if let Some(thread) = &mut open.thread {
+            thread.permission_mode = Some(mode.id().into());
+        }
+        let Some(service) = &self.service else { return };
+        service.mutate("threads:setPermissionMode", args, |desk, saved, _| {
+            if let Err(problem) = saved {
+                desk.say(problem, true);
+            }
+        });
+    }
+
+    pub fn answer(&mut self, approval: &str, answer: &'static str) {
+        let Some(open) = self.current_mut() else { return };
+        let args = json!({ "threadId": open.id, "id": approval, "answer": answer });
+        if let Some(thread) = &mut open.thread {
+            thread.approvals.retain(|waiting| waiting.id != approval);
+        }
+        let Some(service) = &self.service else { return };
+        service.mutate("approvals:answer", args, |desk, done, _| {
+            if let Err(problem) = done {
+                desk.say(problem, true);
+            }
         });
     }
 

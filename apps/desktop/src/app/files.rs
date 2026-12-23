@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{Desk, Overlay, Route};
 use crate::model::message::Part;
+use crate::model::place::Place;
 use crate::net::upload::Source;
 
 const PICTURES: [(&str, &str); 9] = [
@@ -47,6 +48,8 @@ pub struct Attachment {
     pub media_type: &'static str,
     pub upload: Upload,
     pub picture: Option<Image>,
+    pub source: Source,
+    pub place: Place,
 }
 
 pub enum Picture {
@@ -115,6 +118,14 @@ impl Desk {
         });
     }
 
+    pub fn drop_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        self.dropping = false;
+        match paths {
+            [folder] if self.route == Route::New && folder.is_dir() => self.add_folder(folder, tx),
+            paths => self.attach_paths(paths),
+        }
+    }
+
     pub fn attach_paths(&mut self, paths: &[PathBuf]) {
         let mut skipped = 0;
         for path in paths {
@@ -138,18 +149,43 @@ impl Desk {
             return true;
         }
         let Some(image) = content.image().filter(|_| content.text().trim().is_empty()) else { return false };
-        self.attach("Pasted image.png".into(), "image/png", Source::Bytes(image.png().to_vec()));
+        self.attach("Pasted image.png".into(), "image/png", Source::Bytes(image.png().to_vec().into()));
         true
     }
 
     fn attach(&mut self, name: String, media_type: &'static str, source: Source) {
         let id = uuid::Uuid::new_v4().to_string();
-        let file = Attachment { id: id.clone(), name: name.clone(), media_type, upload: Upload::Sending, picture: None };
+        let place = self.current_id().map_or_else(|| self.start_place(), Place::of);
+        let file = Attachment { id, name, media_type, upload: Upload::Sending, picture: None, source, place };
         let Some(files) = self.files_mut() else { return };
-        files.push(file);
+        files.push(file.clone());
+        self.send_file(file);
+    }
+
+    pub fn place_files(&mut self) {
+        let place = self.start_place();
+        let moved: Vec<Attachment> = self
+            .start
+            .files
+            .iter_mut()
+            .filter(|file| file.place != place)
+            .map(|file| {
+                file.place = place;
+                file.upload = Upload::Sending;
+                file.clone()
+            })
+            .collect();
+        for file in moved {
+            self.send_file(file);
+        }
+    }
+
+    fn send_file(&mut self, file: Attachment) {
+        let Attachment { id, name, media_type, source, place, .. } = file;
         let Some(service) = &self.service else { return };
         let read = id.clone();
         service.upload(
+            place,
             name,
             media_type,
             source,
@@ -160,7 +196,7 @@ impl Desk {
                 }
             },
             move |desk, sent, _| {
-                let Some(file) = desk.attachment(&id) else { return };
+                let Some(file) = desk.attachment(&id).filter(|file| file.place == place) else { return };
                 file.upload = sent.map_or_else(Upload::Failed, Upload::Ready);
             },
         );
@@ -228,7 +264,8 @@ mod tests {
     use super::*;
 
     fn file(upload: Upload) -> Attachment {
-        Attachment { id: "f".into(), name: "a.png".into(), media_type: "image/png", upload, picture: None }
+        let source = Source::Bytes(bytes::Bytes::new());
+        Attachment { id: "f".into(), name: "a.png".into(), media_type: "image/png", upload, picture: None, source, place: Place::Boat }
     }
 
     #[test]

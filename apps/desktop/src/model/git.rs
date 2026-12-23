@@ -331,13 +331,14 @@ pub fn next_step(resolution: &Resolution, status: Option<&GitStatus>) -> NextSte
     let upstream = status.is_some_and(|status| status.has_upstream);
     let unpushed = status.and_then(|status| if status.has_upstream { status.ahead_count } else { status.ahead_of_base_count });
     let commits = unpushed.filter(|count| *count > 0.0).map(|count| plural(count, "commit", ""));
+    let has_pr = status.is_some_and(|status| status.pull_request.is_some());
     let ship = |label: &str, detail: Option<String>| NextStep { label: label.into(), detail, tone: Tone::Ship };
     match resolution.primary {
         Some(GitAction::CommitPushCreatePr) => ship("Create PR", files),
-        Some(GitAction::CommitPush) => ship("Push to PR", files),
+        Some(GitAction::CommitPush) => ship(if has_pr { "Push to PR" } else { "Commit & push" }, files),
         Some(GitAction::Commit) => ship("Commit", files),
         Some(GitAction::PushCreatePr) => ship("Create PR", commits),
-        Some(GitAction::Push) => ship("Push to PR", commits.filter(|_| upstream)),
+        Some(GitAction::Push) => ship(if has_pr { "Push to PR" } else { "Push" }, commits.filter(|_| upstream)),
         Some(GitAction::CreatePr) => ship("Create PR", None),
         Some(GitAction::Pull) => ship("Update branch", Some(format!("{} behind", status.and_then(|status| status.behind_count).unwrap_or(0.0)))),
         Some(GitAction::ViewPr) => NextStep {
@@ -448,5 +449,9 @@ mod tests {
         assert_eq!((step.label.as_str(), step.detail.as_deref(), step.tone), ("Create PR", Some("1 file"), Tone::Ship));
         let status = with_pr(clean());
         assert_eq!(next_step(&resolve(Some(&status)), Some(&status)).label, "PR #7");
+        let label = |status: GitStatus| next_step(&resolve(Some(&status)), Some(&status)).label;
+        let dirty = GitStatus { has_working_tree_changes: true, ..clean() };
+        assert_eq!(label(with_pr(dirty.clone())), "Push to PR");
+        assert_eq!(label(GitStatus { current_branch: Some("main".into()), ..dirty }), "Commit & push");
     }
 }

@@ -8,6 +8,7 @@ use super::open::OpenThread;
 use super::{COMPOSER, Desk, Overlay, Route, now_ms};
 use crate::model::git::Operation;
 use crate::model::message::{Part, PieceKey, StoredMessage};
+use crate::model::place::Place;
 use crate::model::thread::{Activity, Thread, ThreadRow, settled_before};
 use crate::native;
 use crate::net::convex::Outcome;
@@ -40,71 +41,87 @@ fn read_pieces(outcome: Outcome) -> Vec<(PieceKey, std::sync::Arc<Vec<Part>>)> {
 }
 
 impl Desk {
-    pub fn follow_sidebar(&mut self) {
+    pub fn follow_sidebar(&mut self, place: Place) {
         let Some(service) = &self.service else { return };
         let args = json!({ "settledBefore": settled_before(now_ms()) });
-        let recent = service.follow("threads:listForSidebar", args, read, |desk, rows: Result<Vec<ThreadRow>, String>, tx| {
+        let recent = service.follow_in(place, "threads:listForSidebar", args, read, move |desk, rows: Result<Vec<ThreadRow>, String>, tx| {
             let Ok(rows) = rows else { return };
             desk.now = now_ms();
-            desk.notice_finished(&rows);
-            desk.sidebar.recent = rows;
-            desk.sidebar.ready = true;
+            desk.notice_finished(place, &rows);
+            let listed = desk.sidebar.listed(place);
+            listed.recent = rows;
+            listed.ready = true;
             desk.arrange_sidebar();
             desk.mark_seen(tx);
         });
-        self.tasks.push(recent);
-        self.follow_settled();
+        match place {
+            Place::Boat => self.tasks.push(recent),
+            Place::Computer => self.computer_tasks.push(recent),
+        }
+        self.sidebar.listed(place).followed = true;
+        self.follow_settled(place);
     }
 
-    fn follow_settled(&mut self) {
+    fn follow_settled(&mut self, place: Place) {
         let Some(service) = &self.service else { return };
         let args = json!({
             "settledBefore": settled_before(now_ms()),
             "paginationOpts": { "numItems": self.sidebar.settled_shown.max(10), "cursor": null },
         });
-        self.settled_task =
-            Some(service.follow("threads:listSettledForSidebar", args, read_page, |desk, page: Result<(Vec<ThreadRow>, bool), String>, _| {
-                let Ok((rows, done)) = page else { return };
-                desk.sidebar.settled = rows;
-                desk.sidebar.settled_done = done;
-                desk.arrange_sidebar();
-            }));
+        let apply = move |desk: &mut Desk, page: Result<(Vec<ThreadRow>, bool), String>, _: &mut Tx| {
+            let Ok((rows, done)) = page else { return };
+            let listed = desk.sidebar.listed(place);
+            listed.settled = rows;
+            listed.settled_done = done;
+            desk.arrange_sidebar();
+        };
+        let task = service.follow_in(place, "threads:listSettledForSidebar", args, read_page, apply);
+        self.sidebar.listed(place).settled_task = Some(task);
     }
 
     pub fn show_more_settled(&mut self) {
         self.sidebar.settled_shown += 25;
-        self.follow_settled();
+        for place in Place::ALL {
+            if self.sidebar.listed(place).followed {
+                self.follow_settled(place);
+            }
+        }
     }
 
     pub fn search_threads(&mut self) {
         self.picked = 0;
         let search = self.search.text.trim().to_owned();
-        if search.chars().count() < 2 {
-            self.search_task = None;
-            self.sidebar.found.clear();
-            return;
-        }
-        let Some(service) = &self.service else { return };
-        self.search_task =
-            Some(service.follow("threads:searchForSidebar", json!({ "search": search }), read, |desk, rows: Result<Vec<ThreadRow>, String>, _| {
+        for place in Place::ALL {
+            let listed = self.sidebar.listed(place);
+            if search.chars().count() < 2 {
+                listed.search_task = None;
+                listed.found.clear();
+            }
+            let Some(service) = self.service.as_ref().filter(|_| listed.followed && search.chars().count() >= 2) else { continue };
+            let apply = move |desk: &mut Desk, rows: Result<Vec<ThreadRow>, String>, _: &mut Tx| {
                 if let Ok(rows) = rows {
-                    desk.sidebar.found = rows;
+                    desk.sidebar.listed(place).found = rows;
                 }
-            }));
+            };
+            listed.search_task = Some(service.follow_in(place, "threads:searchForSidebar", json!({ "search": search }), read, apply));
+        }
     }
 
-    fn notice_finished(&mut self, rows: &[ThreadRow]) {
-        if !self.sidebar.ready || !self.look.notify {
+    fn notice_finished(&mut self, place: Place, rows: &[ThreadRow]) {
+        let listed = self.sidebar.listed(place);
+        if !listed.ready || !self.look.notify {
             return;
         }
+        let known = std::mem::take(&mut listed.recent);
         for row in rows {
-            let was_working = self.sidebar.recent.iter().any(|known| known.thread_id == row.thread_id && known.activity == Activity::Working);
+            let was_working = known.iter().any(|known| known.thread_id == row.thread_id && known.activity == Activity::Working);
             let watching = self.focused && self.current_id() == Some(row.thread_id.as_str());
             if !was_working || row.activity == Activity::Working || watching {
                 continue;
             }
             let body = match row.activity {
                 Activity::Failed => "The last run failed.",
+                Activity::NeedsYou if place == Place::Computer => "The agent is waiting for your permission.",
                 Activity::NeedsYou => "This thread needs you.",
                 Activity::Waiting => continue,
                 _ => "The agent finished.",
@@ -269,8 +286,7 @@ impl Desk {
         if !self.focused {
             return;
         }
-        let Some(row) = self.sidebar.recent.iter_mut().chain(&mut self.sidebar.settled).find(|row| row.thread_id == id) else { return };
-        let Some(seen) = row.unread_at.take() else { return };
+        let Some(seen) = self.sidebar.rows_mut(&id).find_map(|row| row.unread_at.take()) else { return };
         self.arrange_sidebar();
         let Some(service) = &self.service else { return };
         service.mutate("threads:setUnread", json!({ "threadId": id, "unread": false, "seenUnreadAt": seen }), |_, _, _| {});
@@ -281,10 +297,11 @@ impl Desk {
         if !focused {
             self.save_session();
         }
-        if !focused || !matches!(self.account, super::Account::In(_)) {
+        if !focused || !self.is_inside() {
             return;
         }
         self.mark_seen(tx);
+        self.load_branches();
         if self.github.login.is_none() || self.github.reconnect {
             self.load_github();
         }
@@ -337,7 +354,7 @@ impl Desk {
 
     fn change_row(&mut self, id: &str, change: impl Fn(&mut ThreadRow), function: &'static str, args: Value) {
         self.close_overlay();
-        for row in self.sidebar.recent.iter_mut().chain(&mut self.sidebar.settled).filter(|row| row.thread_id == id) {
+        for row in self.sidebar.rows_mut(id) {
             change(row);
         }
         self.arrange_sidebar();

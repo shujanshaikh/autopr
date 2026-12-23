@@ -6,6 +6,7 @@ use super::theme::{Theme, mono, sans};
 use crate::app::files::Picture;
 use crate::app::open::OpenThread;
 use crate::app::{Account2, Desk};
+use crate::model::place::Place;
 
 fn actions(t: &Theme, confirm: El) -> El {
     row()
@@ -41,11 +42,19 @@ pub fn rename(desk: &Desk, t: &Theme, thread: &str) -> El {
 pub fn delete(desk: &Desk, t: &Theme, thread: &str) -> El {
     let id = thread.to_owned();
     let title = format!("Delete “{}”?", desk.title_of(thread));
+    let worktree = desk.open.get(thread).and_then(|open| open.thread.as_ref()).is_none_or(|thread| thread.worktree);
+    let detail = match Place::of(thread) {
+        Place::Boat => "This deletes the conversation and its machine, with any work that was never pushed. It cannot be undone.",
+        Place::Computer if worktree => {
+            "This deletes the conversation. If it has its own worktree, that goes too, with any work that was never committed. Your folder stays as it is."
+        }
+        Place::Computer => "This deletes the conversation. The files in your folder stay as they are.",
+    };
     dialog(
         t,
         420.0,
         [
-            heading(t, &title, Some("This deletes the conversation and its machine, with any work that was never pushed. It cannot be undone.")),
+            heading(t, &title, Some(detail)),
             actions(t, button(t, Kind::Danger, "Delete", true).on_press(move |desk: &mut Desk, tx: &mut Tx| desk.delete_thread(&id, tx))),
         ],
     )
@@ -58,6 +67,21 @@ pub fn disconnect(t: &Theme, account: Account2) -> El {
     };
     let confirm = button(t, Kind::Danger, "Disconnect", true).on_press(move |desk: &mut Desk| desk.disconnect(account));
     dialog(t, 420.0, [heading(t, title, Some(detail)), actions(t, confirm)])
+}
+
+pub fn remove_folder(desk: &Desk, t: &Theme, id: &str) -> El {
+    let title = format!("Remove {}?", desk.project(id).map_or("this folder", |project| project.name()));
+    let id = id.to_owned();
+    let confirm = button(t, Kind::Danger, "Remove", true).on_press(move |desk: &mut Desk, tx: &mut Tx| desk.remove_folder(&id, tx));
+    let detail =
+        "This deletes its threads and their worktrees from Autopr, with any work in them that was never committed. The folder itself stays as it is.";
+    dialog(t, 420.0, [heading(t, &title, Some(detail)), actions(t, confirm)])
+}
+
+pub fn quit(t: &Theme) -> El {
+    let detail = "An agent is still working on this computer. Quitting stops it. What it did so far is kept, and you can continue later.";
+    let confirm = button(t, Kind::Primary, "Quit anyway", true).on_press(|_: &mut Desk, tx: &mut Tx| tx.quit());
+    dialog(t, 420.0, [heading(t, "Quit Autopr?", Some(detail)), actions(t, confirm)])
 }
 
 pub fn thread_menu(t: &Theme, open: &OpenThread) -> El {
@@ -106,7 +130,18 @@ pub fn thread_menu(t: &Theme, open: &OpenThread) -> El {
             });
         col().w_full().child(separator(t)).child(item)
     });
-    let path = thread.map(|thread| format!("/project/{}/thread/{id}", thread.project_id));
+    let local = Place::of(&id) == Place::Computer;
+    let path = thread.filter(|_| !local).map(|thread| format!("/project/{}/thread/{id}", thread.project_id));
+    let folder = thread.and_then(|thread| thread.work_dir.clone()).map(|folder| {
+        let words = folder.clone();
+        let show = Item::new("Show folder").glyph(&icons::FOLDER).build(t, move |desk, tx| {
+            desk.close_overlay();
+            if tx.open_path(&folder).is_err() {
+                desk.say("Could not open that folder.", true);
+            }
+        });
+        [show, copy("Copy folder path", &icons::COPY, words, "Folder path copied")]
+    });
     let menu = popover(t, 288.0)
         .key("thread-actions")
         .role("menu")
@@ -125,6 +160,7 @@ pub fn thread_menu(t: &Theme, open: &OpenThread) -> El {
         .children(pull_request)
         .child(separator(t))
         .children(branch.map(|branch| copy("Copy branch name", &icons::GIT_BRANCH, branch, "Branch name copied")))
+        .children(folder.into_iter().flatten())
         .child(copy("Copy app link", &icons::CHAIN, format!("autopr://thread/{id}"), "Link copied"))
         .children(path.map(|path| {
             Item::new("Open on the web").glyph(&icons::GLOBE).build(t, move |desk, tx| {

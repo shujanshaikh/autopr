@@ -2,8 +2,9 @@ use reqwest::Method;
 use rune::Tx;
 use serde_json::{Value, json};
 
-use super::{Account, Account2, Boat, Desk, Github, Overlay, Project, Repositories, Repository, Route, Tab};
+use super::{Account, Account2, Boat, COMPOSER, Computer, Desk, Github, Overlay, Project, Repositories, Repository, Route, Tab};
 use crate::model::models::{Harness, Provider};
+use crate::model::place::Place;
 use crate::net::config::REDIRECT_URI;
 use crate::net::service::Patience;
 use crate::net::session::User;
@@ -16,13 +17,63 @@ impl Desk {
     pub fn begin(&mut self) {
         let Some(service) = &self.service else { return };
         self.account = Account::Restoring;
+        if self.broken.is_some() {
+            return service.after(std::time::Duration::ZERO, |desk, tx| desk.stay_signed_out(None, tx)).detach();
+        }
         service.restore(|desk, user, tx| match user {
             Some(user) => desk.enter(user, tx),
-            None => desk.account = Account::SignedOut { problem: None },
+            None => desk.stay_signed_out(None, tx),
         });
     }
 
+    fn stay_signed_out(&mut self, problem: Option<String>, tx: &mut Tx) {
+        self.account = Account::SignedOut { problem: problem.clone() };
+        if !self.offline {
+            return;
+        }
+        if let Some(problem) = problem {
+            self.say(problem, true);
+        }
+        if self.computer_tasks.is_empty() {
+            self.enter_computer(tx);
+        }
+    }
+
+    pub fn enter_computer(&mut self, tx: &mut Tx) {
+        self.offline = true;
+        self.remember("offline", "1");
+        self.account = Account::SignedOut { problem: None };
+        self.tabs.retain(|id| Place::of(id) == Place::Computer);
+        self.use_computer();
+        self.resume(tx);
+    }
+
+    fn resume(&mut self, tx: &mut Tx) {
+        self.tick();
+        match std::mem::take(&mut self.route) {
+            Route::Thread(id) => self.open_thread(&id, tx),
+            route => self.route = route,
+        }
+        if let Some(folder) = self.waiting_folder.take() {
+            self.add_folder(&folder, tx);
+        }
+    }
+
+    pub fn open_paths(&mut self, paths: &[std::path::PathBuf], tx: &mut Tx) {
+        let Some(folder) = paths.iter().find(|path| path.is_dir()) else { return };
+        if self.is_inside() {
+            self.add_folder(folder, tx);
+        } else {
+            self.waiting_folder = Some(folder.clone());
+        }
+    }
+
     pub fn sign_in(&mut self) {
+        self.close_overlay();
+        if let Some(problem) = self.broken.clone() {
+            self.say(problem, true);
+            return;
+        }
         let Some(service) = &self.service else { return };
         self.account = Account::Opening;
         service.start_sign_in(|desk, start, tx| match start {
@@ -30,10 +81,10 @@ impl Desk {
                 if tx.open_url(&start.url).is_ok() {
                     desk.account = Account::Waiting(start);
                 } else {
-                    desk.account = Account::SignedOut { problem: Some("Could not open the browser.".into()) };
+                    desk.stay_signed_out(Some("Could not open the browser.".into()), tx);
                 }
             }
-            Err(error) => desk.account = Account::SignedOut { problem: Some(error.message) },
+            Err(error) => desk.stay_signed_out(Some(error.message), tx),
         });
     }
 
@@ -46,8 +97,7 @@ impl Desk {
             let start = match std::mem::replace(&mut self.account, Account::Finishing) {
                 Account::Waiting(start) => start,
                 Account::SignedOut { .. } => {
-                    self.account = Account::SignedOut { problem: Some("That sign-in link is from an earlier attempt. Try again.".into()) };
-                    return;
+                    return self.stay_signed_out(Some("That sign-in link is from an earlier attempt. Try again.".into()), tx);
                 }
                 other => {
                     self.account = other;
@@ -57,7 +107,7 @@ impl Desk {
             let Some(service) = &self.service else { return };
             service.finish_sign_in(url.to_owned(), start, |desk, user, tx| match user {
                 Ok(user) => desk.enter(user, tx),
-                Err(problem) => desk.account = Account::SignedOut { problem: Some(problem) },
+                Err(problem) => desk.stay_signed_out(Some(problem), tx),
             });
         } else if let Some(thread) = url.strip_prefix("autopr://thread/") {
             let id: String = thread.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
@@ -73,7 +123,8 @@ impl Desk {
         let list = |outcome: Result<Value, String>| outcome.and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()));
         let projects = service.follow("projects:list", json!({}), list, |desk, projects: Result<Vec<Project>, String>, _| {
             if let Ok(projects) = projects {
-                desk.projects = projects;
+                desk.projects.retain(|project| project.place() == Place::Computer);
+                desk.projects.extend(projects);
             }
             desk.projects_ready = true;
         });
@@ -83,9 +134,8 @@ impl Desk {
             |outcome| outcome,
             |desk, settings, _| {
                 if let Ok(settings) = settings {
-                    let favorites = settings["favoriteModelKeys"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-                    desk.favorites = favorites.iter().filter_map(text).collect();
-                    desk.settings = settings;
+                    desk.read_settings(settings);
+                    desk.share_git_preferences();
                 }
             },
         );
@@ -105,15 +155,138 @@ impl Desk {
         );
         let session = service.keep_session(|desk, tx| desk.leave(Some("You were signed out. Sign in again to continue.".into()), tx));
         self.tasks = vec![projects, settings, boat, session];
-        self.follow_sidebar();
+        let needs_computer = service.has_local_threads() || self.start.place == Some(Place::Computer);
+        self.follow_sidebar(Place::Boat);
         self.load_harness();
         self.load_github();
-        self.tick();
-        let route = std::mem::take(&mut self.route);
-        match route {
-            Route::Thread(id) => self.open_thread(&id, tx),
-            route => self.route = route,
+        if needs_computer {
+            self.use_computer();
         }
+        self.resume(tx);
+    }
+
+    pub fn use_computer(&mut self) {
+        let Some(service) = self.service.as_ref().filter(|_| self.computer_tasks.is_empty()) else { return };
+        service.start_local();
+        let list = |outcome: Result<Value, String>| outcome.and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()));
+        let folders = service.follow_in(Place::Computer, "projects:list", json!({}), list, |desk, folders: Result<Vec<Project>, String>, _| {
+            if let Ok(folders) = folders {
+                desk.projects.retain(|project| project.place() == Place::Boat);
+                desk.projects.extend(folders);
+                desk.load_branches();
+            }
+            desk.folders_ready = true;
+        });
+        let harness = service.follow_in(
+            Place::Computer,
+            "harness:status",
+            json!({}),
+            |outcome| outcome,
+            |desk, status, _| {
+                if let Ok(status) = status {
+                    desk.own_harness = Some(Harness::read(&status));
+                }
+            },
+        );
+        let computer = service.follow_in(
+            Place::Computer,
+            "computer:status",
+            json!({}),
+            |outcome| outcome,
+            |desk, status, _| {
+                desk.computer = match status {
+                    Ok(status) => Computer { ready: status["ready"] == true, problem: text(&status["problem"]) },
+                    Err(problem) => Computer { ready: false, problem: Some(problem) },
+                };
+            },
+        );
+        self.computer_tasks = vec![folders, harness, computer];
+        self.follow_sidebar(Place::Computer);
+        self.share_git_preferences();
+    }
+
+    pub fn retry_computer(&mut self) {
+        self.computer = Computer::default();
+        if let Some(service) = &self.service {
+            service.retry_local();
+        }
+    }
+
+    pub(super) fn read_settings(&mut self, settings: Value) {
+        let favorites = settings["favoriteModelKeys"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        self.favorites = favorites.iter().filter_map(text).collect();
+        self.settings = settings;
+    }
+
+    pub(super) fn keep_settings(&mut self) {
+        self.settings["favoriteModelKeys"] = json!(self.favorites);
+        let settings = self.settings.to_string();
+        self.remember("settings", &settings);
+    }
+
+    fn share_git_preferences(&self) {
+        let Some(service) = &self.service else { return };
+        let known = ["commitStyle", "commitInstructions", "branchNaming", "branchInstructions"];
+        let shared = known.into_iter().filter_map(|key| Some((key.to_owned(), json!(self.settings[key].as_str()?)))).collect();
+        service.keep_local("preferences:set", Value::Object(shared));
+    }
+
+    pub fn choose_folder(&mut self, tx: &mut Tx) {
+        self.close_overlay();
+        let options = rune::FileDialogOptions::new().confirm_label("Open folder");
+        tx.open_folder(options, |desk: &mut Desk, picked, tx| match picked {
+            Ok(Some(path)) => desk.add_folder(&path, tx),
+            Ok(None) => {}
+            Err(_) => desk.say("Could not open the folder picker. Drop a folder on this window instead.", true),
+        });
+    }
+
+    pub fn add_folder(&mut self, path: &std::path::Path, tx: &mut Tx) {
+        self.use_computer();
+        self.pick_place(Place::Computer);
+        self.new_thread(tx);
+        let Some(service) = &self.service else { return };
+        service.call_local("projects:add", json!({ "path": path }), |desk, added, _| match added {
+            Ok(added) => {
+                if let Some(id) = added["projectId"].as_str() {
+                    desk.pick_project(id);
+                }
+            }
+            Err(problem) => desk.start.problem = Some(problem),
+        });
+    }
+
+    pub fn remove_folder(&mut self, id: &str, tx: &mut Tx) {
+        self.close_overlay();
+        let threads: Vec<String> = self.sidebar.threads.iter().filter(|row| row.project_id == id).map(|row| row.thread_id.clone()).collect();
+        for thread in threads {
+            self.close_tab(&thread, tx);
+            self.open.remove(&thread);
+        }
+        let Some(service) = &self.service else { return };
+        service.call_local("projects:remove", json!({ "projectId": id }), |desk, removed, _| {
+            if let Err(problem) = removed {
+                desk.say(problem, true);
+            }
+        });
+    }
+
+    pub fn pick_place(&mut self, place: Place) {
+        self.close_overlay();
+        if place == Place::Boat && !self.is_signed_in() {
+            return self.sign_in();
+        }
+        if place == Place::Computer {
+            self.use_computer();
+        }
+        if self.start_place() != place {
+            self.start.branch = None;
+            self.start.problem = None;
+        }
+        self.start.place = Some(place);
+        self.remember("place", place.id());
+        self.load_branches();
+        self.place_files();
     }
 
     pub fn leave(&mut self, problem: Option<String>, tx: &mut Tx) {
@@ -123,25 +296,28 @@ impl Desk {
         fresh.tray = self.tray.take();
         fresh.placement = self.placement.take();
         fresh.focused = self.focused;
-        fresh.account = Account::SignedOut { problem };
-        fresh.tabs.clear();
+        fresh.broken = self.broken.take();
+        fresh.tabs.retain(|id| Place::of(id) == Place::Computer);
         *self = fresh;
-        for key in ["tabs", "project", "draft"] {
+        self.save_tabs();
+        for key in ["project", "draft"] {
             self.remember(key, "");
         }
         tx.set_title("Autopr");
+        self.stay_signed_out(problem, tx);
     }
 
     pub fn sign_out(&mut self) {
         let Some(service) = &self.service else { return };
         self.account = Account::Finishing;
         self.tasks.clear();
+        self.computer_tasks.clear();
         self.open.clear();
         service.sign_out(|desk, tx| desk.leave(None, tx));
     }
 
     pub fn load_harness(&mut self) {
-        let Some(service) = &self.service else { return };
+        let Some(service) = self.service.as_ref().filter(|_| self.is_signed_in()) else { return };
         service.request(Patience::Normal, Method::GET, "/api/harness/status".into(), None, |desk, status, _| match status {
             Ok(status) => desk.harness = Some(Harness::read(&status)),
             Err(error) if desk.harness.is_none() => desk.say(error.message, true),
@@ -150,7 +326,7 @@ impl Desk {
     }
 
     pub fn load_github(&mut self) {
-        let Some(service) = &self.service else { return };
+        let Some(service) = self.service.as_ref().filter(|_| self.is_signed_in()) else { return };
         service.request(Patience::Normal, Method::GET, "/api/github/account".into(), None, |desk, account, _| {
             let Ok(account) = account else { return };
             let before = desk.github.login.is_some();
@@ -201,29 +377,43 @@ impl Desk {
         }
     }
 
-    pub fn save_key(&mut self, provider: Provider) {
-        let key = self.keys[provider as usize].text.trim().to_owned();
+    pub fn save_key(&mut self, place: Place, provider: Provider) {
+        let key = self.keys[place as usize][provider as usize].text.trim().to_owned();
         if key.is_empty() || self.key_busy.is_some() {
             return;
         }
         let Some(service) = &self.service else { return };
-        self.key_busy = Some(provider);
+        self.key_busy = Some((place, provider));
         self.key_problem = None;
+        if place == Place::Computer {
+            return service.save_local_key(provider, Some(key), move |desk, saved, _| {
+                desk.key_busy = None;
+                desk.keys[place as usize][provider as usize] = rune::TextEdit::new("");
+                desk.key_problem = saved.err().map(|problem| (place, provider, problem));
+            });
+        }
         let body = json!({ "name": provider.id(), "key": key });
         service.request(Patience::Slow, Method::PUT, "/api/harness/keys".into(), Some(body), move |desk, saved, _| {
             desk.key_busy = None;
             match saved {
                 Ok(_) => {
-                    desk.keys[provider as usize] = rune::TextEdit::new("");
+                    desk.keys[place as usize][provider as usize] = rune::TextEdit::new("");
                     desk.load_harness();
                 }
-                Err(error) => desk.key_problem = Some((provider, error.message)),
+                Err(error) => desk.key_problem = Some((place, provider, error.message)),
             }
         });
     }
 
-    pub fn remove_key(&mut self, provider: Provider) {
+    pub fn remove_key(&mut self, place: Place, provider: Provider) {
         let Some(service) = &self.service else { return };
+        if place == Place::Computer {
+            return service.save_local_key(provider, None, |desk, removed, _| {
+                if let Err(problem) = removed {
+                    desk.say(problem, true);
+                }
+            });
+        }
         let body = json!({ "name": provider.id() });
         service.request(Patience::Normal, Method::DELETE, "/api/harness/keys".into(), Some(body), |desk, removed, _| match removed {
             Ok(_) => desk.load_harness(),
@@ -241,11 +431,16 @@ impl Desk {
     }
 
     pub fn prefer(&mut self, key: &'static str, value: Value) {
-        let Some(service) = &self.service else { return };
         let before = std::mem::replace(&mut self.settings[key], value.clone());
+        self.share_git_preferences();
+        if !self.is_signed_in() {
+            return self.keep_settings();
+        }
+        let Some(service) = &self.service else { return };
         service.mutate("userSettings:setPreferences", json!({ key: value }), move |desk, saved, _| {
             if let Err(problem) = saved {
                 desk.settings[key] = before;
+                desk.share_git_preferences();
                 desk.say(problem, true);
             }
         });
@@ -259,7 +454,10 @@ impl Desk {
         self.close_overlay();
         match tab {
             Tab::Github => self.load_github(),
-            Tab::Models => self.load_harness(),
+            Tab::Models | Tab::Sandboxes => {
+                self.load_harness();
+                self.use_computer();
+            }
             Tab::Git => {
                 self.instructions = ["commitInstructions", "branchInstructions"].map(|key| rune::TextEdit::new(self.preference(key, "")));
             }
@@ -270,11 +468,24 @@ impl Desk {
     pub fn close_settings(&mut self, tx: &mut Tx) {
         match std::mem::take(&mut self.before_settings) {
             Route::Thread(id) => self.open_thread(&id, tx),
-            route => self.route = route,
+            route => {
+                self.route = route;
+                tx.focus_when_shown(COMPOSER, false);
+            }
+        }
+    }
+
+    pub fn add_project(&mut self, tx: &mut Tx) {
+        match self.start_place() {
+            Place::Boat => self.add_repository(),
+            Place::Computer => self.choose_folder(tx),
         }
     }
 
     pub fn add_repository(&mut self) {
+        if !self.is_signed_in() {
+            return self.sign_in();
+        }
         self.show(Overlay::AddRepository);
         if self.github.login.is_some() {
             self.load_repositories();
