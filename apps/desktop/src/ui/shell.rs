@@ -7,6 +7,8 @@ use crate::app::{Account, Desk, Overlay, Route};
 
 const BAR: f32 = 48.0;
 const EDGE: f32 = 8.0;
+const TAB_GAP: f32 = 6.0;
+const DRAG_ROOM: f32 = 24.0;
 
 pub fn view(desk: &Desk, cx: &mut Cx<Desk>) -> El {
     desk.look.observe(cx.system_dark());
@@ -46,7 +48,7 @@ pub fn view(desk: &Desk, cx: &mut Cx<Desk>) -> El {
                     .w(inner)
                     .h_full()
                     .pb(EDGE)
-                    .child(tabs(desk, &t, cx.chrome_insets().trailing))
+                    .child(tabs(desk, &t, inner, cx.chrome_insets().trailing))
                     .child(panel(&t).w_full().grow(1.0).min_h(0.0).child(page)),
             )
         }
@@ -58,9 +60,15 @@ fn panel(t: &Theme) -> El {
     el().padding(1.0).radius(10.0).clip_rounded(10.0).fill(t.panel).border(1.0, t.sidebar_border)
 }
 
-fn tabs(desk: &Desk, t: &Theme, trailing: f32) -> El {
+fn tab_width(count: usize, room: f32) -> f32 {
+    ((room + TAB_GAP) / count.max(1) as f32 - TAB_GAP).clamp(72.0, 224.0)
+}
+
+fn tabs(desk: &Desk, t: &Theme, width: f32, trailing: f32) -> El {
     let current = desk.current_id();
     let count = desk.tabs.len();
+    let drafting = matches!(desk.route, Route::New);
+    let each = tab_width(count + usize::from(drafting), width - trailing - 32.0 - 2.0 * TAB_GAP - DRAG_ROOM);
     let tab = |id: &String| {
         let on = current == Some(id.as_str());
         let (open, close, middle) = (id.clone(), id.clone(), id.clone());
@@ -68,9 +76,7 @@ fn tabs(desk: &Desk, t: &Theme, trailing: f32) -> El {
             .key(format!("tab-{id}"))
             .hover_group()
             .h(32.0)
-            .w(224.0)
-            .shrink()
-            .min_w(72.0)
+            .w(each)
             .pl(11.0)
             .pr(11.0)
             .gap(8.0)
@@ -111,24 +117,22 @@ fn tabs(desk: &Desk, t: &Theme, trailing: f32) -> El {
                 .key("tabs")
                 .shrink()
                 .min_w(0.0)
-                .gap(6.0)
+                .gap(TAB_GAP)
                 .center_y()
                 .scroll_x()
                 .scroll_edge_fade(16.0)
                 .children(desk.tabs.iter().map(tab))
-                .children(matches!(desk.route, Route::New).then(|| draft(t))),
+                .children(drafting.then(|| draft(t, each))),
         )
         .child(icon_button(t, &icons::PLUS, 32.0, 16.0, "New thread", t.muted).on_press(Desk::new_thread))
         .child(el().grow(1.0).h_full())
 }
 
-fn draft(t: &Theme) -> El {
+fn draft(t: &Theme, width: f32) -> El {
     row()
         .key("tab-new")
         .h(32.0)
-        .w(224.0)
-        .shrink()
-        .min_w(72.0)
+        .w(width)
         .px(11.0)
         .gap(8.0)
         .center_y()
@@ -227,4 +231,16 @@ fn gate(desk: &Desk, t: &Theme) -> El {
                 .child(body),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_share_the_room_until_they_are_as_narrow_as_they_get() {
+        assert_eq!(tab_width(1, 800.0), 224.0);
+        assert_eq!(tab_width(5, 500.0) * 5.0 + 4.0 * TAB_GAP, 500.0);
+        assert_eq!(tab_width(20, 500.0), 72.0);
+    }
 }

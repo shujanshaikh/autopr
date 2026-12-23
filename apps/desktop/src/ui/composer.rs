@@ -292,15 +292,19 @@ fn queue(t: &Theme, open: &OpenThread) -> Option<El> {
     if open.queue.is_empty() {
         return None;
     }
-    let held = open.queue.iter().any(|item| item.failed) || open.thread.as_ref().is_some_and(|thread| thread.issue().is_some());
-    let warning = held.then(|| {
+    let held = if open.queue.iter().any(|item| item.failed) {
+        Some("A message did not send. Send it again to resume the queue.")
+    } else {
+        open.thread.as_ref().and_then(|thread| thread.issue()).map(|_| "The last run failed. Send a message to resume the queue.")
+    };
+    let warning = held.map(|words| {
         row()
             .gap(6.0)
             .px(12.0)
             .pt(8.0)
             .center_y()
             .child(icon(&icons::CIRCLE_ALERT, 14.0).color(t.warn))
-            .child(text("The last run failed. Send a message to resume the queue.").font(sans(11.5, 400.0)).color(t.warn))
+            .child(text(words).font(sans(11.5, 400.0)).color(t.warn))
     });
     let items = open.queue.iter().map(|item| {
         let (send, edit, drop) = (item.id.clone(), item.id.clone(), item.id.clone());

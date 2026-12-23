@@ -325,6 +325,7 @@ impl Desk {
         self.close_overlay();
         self.keep_draft();
         self.route = Route::New;
+        tx.scroll_into_view("tab-new");
         tx.set_title("Autopr");
         tx.focus_when_shown(COMPOSER, false);
     }
