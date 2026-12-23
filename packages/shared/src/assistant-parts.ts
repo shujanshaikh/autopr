@@ -1,6 +1,8 @@
 import type { UIMessage } from "ai";
 import { Predicate } from "effect";
 
+import { isToolUIPart } from "./ui-message-parts";
+
 type Part = UIMessage["parts"][number];
 
 export const COMPACTION_PART = "data-compaction";
@@ -122,4 +124,40 @@ export function mergePersistedAssistantParts(
   }
 
   return currentParts;
+}
+
+function isCompleteToolPart(part: UIMessage["parts"][number]) {
+  return isToolUIPart(part) && hasFinalToolState(part);
+}
+
+function normalizeStoppedAssistantPart(part: UIMessage["parts"][number]): UIMessage["parts"][number] | null {
+  if (isToolUIPart(part)) {
+    return isCompleteToolPart(part) ? part : null;
+  }
+
+  if ((part.type === "text" || part.type === "reasoning") && "state" in part && part.state === "streaming") {
+    return {
+      ...part,
+      state: "done",
+    };
+  }
+
+  return part;
+}
+
+function trimDanglingStepStarts(parts: UIMessage["parts"]) {
+  const trimmed = [...parts];
+
+  while (trimmed.at(-1)?.type === "step-start") {
+    trimmed.pop();
+  }
+
+  return trimmed;
+}
+
+export function sanitizeStoppedAssistantParts(parts: UIMessage["parts"]): UIMessage["parts"] {
+  return trimDanglingStepStarts(parts.flatMap((part) => {
+    const normalizedPart = normalizeStoppedAssistantPart(part);
+    return normalizedPart ? [normalizedPart] : [];
+  }));
 }

@@ -10,7 +10,7 @@ import { stopAgentRun } from "#/lib/agent-run-stop-server";
 import type { ThreadParams } from "#/lib/agent-turn-start-server";
 import { ApiError, loadThread, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
+import { openSandboxRepo } from "@autopr/runner/repo";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 
 const openThreadRepo = Effect.fn("openThreadRepo")(function* (params: ThreadParams) {

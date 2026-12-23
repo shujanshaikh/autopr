@@ -1,10 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
-import { vi } from "vite-plus/test";
-
-vi.mock("@tanstack/react-start/server-only", () => ({}));
-
 import {
   SandboxError,
   Sandboxes,
@@ -16,7 +12,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitStagedChanges, openSandboxRepo, pushBranchIfNeeded, renameBranch } from "./sandbox-git-server";
+import { commitStagedChanges, openSandboxRepo, pushBranchIfNeeded, renameBranch } from "./repo";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { requestText } from "./harness-prompt";
+import { requestText } from "./turn-prompt";
 
 describe("requestText", () => {
   it("tells the agent how to look at an attached video", () => {

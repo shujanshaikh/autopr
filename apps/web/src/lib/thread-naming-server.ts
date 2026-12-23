@@ -13,11 +13,12 @@ import { Effect } from "effect";
 
 import { ApiError } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { generateThreadNames } from "#/lib/generated-git-metadata";
+import { generateThreadNames } from "@autopr/runner/git-text";
 import { userGitConventions } from "#/lib/git-conventions-server";
+import { generateHarnessText } from "#/lib/harness-text-server";
 import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
-import { openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
+import { openSandboxRepo, renameBranch } from "@autopr/runner/repo";
 import { threadGitLock } from "#/lib/thread-git-mutation-server";
 
 const claimBranchBeforeCheckout = Effect.fnUntraced(function* (project: ProjectRecord, threadId: string, preferredBranch: string) {
@@ -77,7 +78,7 @@ export const nameThread = Effect.fn("nameThread")(function* (project: ProjectRec
 
   const untitled = thread.title === DEFAULT_THREAD_TITLE;
   const conventions = yield* userGitConventions;
-  const generate = generateThreadNames({ projectId: project.projectId, threadId, message, conventions });
+  const generate = generateThreadNames({ write: generateHarnessText, threadId, message, conventions });
   const names = regenerating || untitled ? yield* generate : undefined;
   const title = names?.title ?? thread.title;
   if (regenerating) {

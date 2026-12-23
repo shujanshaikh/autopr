@@ -33,7 +33,7 @@ import { GithubApp } from "#/lib/github-oauth-server";
 import type { MergedPullRequest } from "#/lib/github-webhook";
 import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
+import { openSandboxRepo } from "@autopr/runner/repo";
 import { runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 import { prepareThreadMachine } from "#/lib/thread-machine-server";
 import { WorkOSSession } from "#/lib/workos-session";

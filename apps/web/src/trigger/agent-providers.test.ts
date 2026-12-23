@@ -33,15 +33,15 @@ vi.mock("#/lib/sandbox-github-signin-server", async () => {
   };
 });
 
-vi.mock("#/lib/model-price-server", async (importOriginal) => {
+vi.mock("@autopr/runner/model-prices", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
-    ...await importOriginal<typeof import("#/lib/model-price-server")>(),
+    ...await importOriginal<typeof import("@autopr/runner/model-prices")>(),
     modelListing: () => Effect.succeed({ price: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 }, inputLimit: 1_000_000 }),
   };
 });
 
-vi.mock("#/lib/harness-catalog-server", async () => {
+vi.mock("@autopr/runner/model-catalog", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
   return {

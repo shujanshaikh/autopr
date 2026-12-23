@@ -1,6 +1,7 @@
-import type { TurnMachine } from "@autopr/agent";
 import { isVideo } from "@autopr/shared/prompt-file-part";
 import { DRIVE_INSTRUCTIONS_FILE, DRIVE_SANDBOX_DIR, driveSandboxDir, formatDriveBytes } from "@autopr/shared/drive";
+
+import type { TurnMachine } from "./turn-machine";
 
 export interface WorkspaceContext {
   readonly workDir: string;

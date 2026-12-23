@@ -1,7 +1,3 @@
-import { vi } from "vite-plus/test";
-
-vi.mock("@tanstack/react-start/server-only", () => ({}));
-
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,11 +5,11 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import type { SandboxRepo } from "./sandbox-git-server";
+import type { SandboxRepo } from "./repo";
 import { turnSnapshotCommand } from "@autopr/agent";
 import type { ThreadDiffScope } from "@autopr/shared/thread-diff";
 
-import { readThreadDiff, type ThreadDiffRead } from "./thread-git-status-server";
+import { readThreadDiff, type ThreadDiffRead } from "./git-status";
 
 function localRepo(path: string): SandboxRepo {
   const run = (command: string) => Effect.sync(() => {

@@ -3,7 +3,7 @@ import { Cache, Clock, Context, DateTime, Duration, Effect, Exit, Layer, Option,
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { SignJWT } from "jose";
 
-import { redactGitDiagnostic } from "#/lib/git-diagnostics";
+import { redactGitDiagnostic } from "@autopr/runner/git-diagnostics";
 import {
   GithubConnectionError,
   githubRequest,

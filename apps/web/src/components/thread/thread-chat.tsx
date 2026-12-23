@@ -90,7 +90,7 @@ import {
 } from "#/lib/thread-diff";
 import type { ThreadDiffEntry } from "@autopr/shared/thread-diff";
 import { CHATGPT_LIMIT_MESSAGE, CHATGPT_USAGE_URL } from "#/lib/chatgpt-usage";
-import { displayAgentError } from "#/lib/agent-run-issue";
+import { displayAgentError } from "@autopr/shared/agent-error";
 import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-quote";
 import { useLatestRef } from "#/lib/use-latest-ref";
 import { type EarlierMessages, useStreamingReply } from "#/lib/thread-messages-query";

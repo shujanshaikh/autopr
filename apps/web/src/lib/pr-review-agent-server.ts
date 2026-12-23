@@ -17,7 +17,7 @@ import { GithubApi } from "#/lib/github-api";
 import { GithubApp } from "#/lib/github-oauth-server";
 import { userModel } from "#/lib/agent-model-server";
 import { chatGPTModels } from "#/lib/chatgpt-server";
-import { modelCatalog } from "#/lib/harness-catalog-server";
+import { modelCatalog } from "@autopr/runner/model-catalog";
 import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import {
   buildPullRequestDiff,
@@ -26,7 +26,7 @@ import {
   pullRequestReviewOutcome,
   pullRequestReviewPrompt,
 } from "#/lib/pr-review-agent";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
+import { openSandboxRepo } from "@autopr/runner/repo";
 import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 
 export class ReviewUnavailable extends Schema.TaggedError<ReviewUnavailable>()("ReviewUnavailable", {

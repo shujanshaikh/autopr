@@ -33,10 +33,10 @@ vi.mock("#/lib/agent-model-server", async () => {
   };
 });
 vi.mock("@tanstack/react-start/server-only", () => ({}));
-vi.mock("#/lib/model-price-server", async (importOriginal) => {
+vi.mock("@autopr/runner/model-prices", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
-    ...await importOriginal<typeof import("#/lib/model-price-server")>(),
+    ...await importOriginal<typeof import("@autopr/runner/model-prices")>(),
     modelListing: () => Effect.succeed({ price: { input: 10, output: 50, cache_read: 1 }, inputLimit: undefined }),
   };
 });

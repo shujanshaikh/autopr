@@ -12,7 +12,7 @@ import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
 import { ApiError, loadThread, orApiError, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
-import { openInspectedSandboxRepo, openSandboxRepo, SandboxGitCommandError } from "#/lib/sandbox-git-server";
+import { openInspectedSandboxRepo, openSandboxRepo, SandboxGitCommandError } from "@autopr/runner/repo";
 import { checkoutThreadBranch, renameCheckedOutBranch } from "#/lib/thread-checkout-server";
 import { SETUP_SNAPSHOT_TASK_ID } from "#/lib/trigger-agent-contract";
 import { WorkOSSession } from "#/lib/workos-session";

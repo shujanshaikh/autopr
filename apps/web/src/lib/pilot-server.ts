@@ -13,7 +13,7 @@ import { nanoid } from "nanoid";
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { chatGPTModels } from "#/lib/chatgpt-server";
 import { activeChatGPT, readHarnessKeys } from "#/lib/harness-keys-server";
-import { modelCatalog } from "#/lib/harness-catalog-server";
+import { modelCatalog } from "@autopr/runner/model-catalog";
 import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
 import { crewReportText, crewTranscript, describeCrewThread, formatRoster, formatThreads, reportedTurn, threadDiffText } from "#/lib/pilot-report";

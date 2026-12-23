@@ -1,5 +1,3 @@
-import "@tanstack/react-start/server-only";
-
 import {
   COMMAND_TIMEOUT_EXIT_CODE,
   runSandboxCommand,
@@ -15,7 +13,7 @@ import { parseGitRemoteHeadNames, resolveAvailableThreadFeatureBranch } from "@a
 import { WORKSPACE_ARTIFACTS_DIR } from "@autopr/shared/workspace-artifacts";
 import { Effect, Exit, Redacted, Schema } from "effect";
 
-import { redactGitDiagnostic } from "#/lib/git-diagnostics";
+import { redactGitDiagnostic } from "./git-diagnostics";
 
 export class SandboxGitConflictError extends Schema.TaggedError<SandboxGitConflictError>()("SandboxGitConflictError", {
   message: Schema.String,

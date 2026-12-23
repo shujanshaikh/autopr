@@ -9,7 +9,7 @@ import { Effect, Option, type Redacted } from "effect";
 
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken } from "#/lib/github-oauth-server";
-import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
+import { SandboxGitError, type SandboxRepo } from "@autopr/runner/repo";
 
 const SETUP_SCRIPT = ".autopr/setup.sh";
 const PREPARED_BRANCH = "autopr.threadBranch";

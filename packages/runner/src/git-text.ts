@@ -1,11 +1,8 @@
-import "@tanstack/react-start/server-only";
-
 import { createGeneratedFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import type { GitConventions } from "@autopr/backend/convex/lib/userPreferences";
 import { Effect, Option, Schema, SchemaTransformation } from "effect";
 
-import { branchNamingRules, commitMessageRules, pullRequestRules } from "#/lib/git-conventions";
-import { generateHarnessText } from "#/lib/harness-text-server";
+import { branchNamingRules, commitMessageRules, pullRequestRules } from "./git-conventions";
 
 const MAX_PROMPT_PATCH_CHARS = 40_000;
 
@@ -140,14 +137,16 @@ export function createPullRequestFallback(options: {
   };
 }
 
-interface MetadataContext {
-  projectId: string;
+export type WriteText<E = never, R = never> = (request: { threadId: string; prompt: string }) => Effect.Effect<string, E, R>;
+
+interface MetadataContext<E, R> {
+  write: WriteText<E, R>;
   threadId: string;
   conventions: GitConventions;
 }
 
-export const generateThreadNames = Effect.fn("generateThreadNames")(function* (options: MetadataContext & { message: string }) {
-  const text = yield* generateHarnessText({
+export const generateThreadNames = Effect.fn("generateThreadNames")(function* <E, R>(options: MetadataContext<E, R> & { message: string }) {
+  const text = yield* options.write({
     threadId: options.threadId,
     prompt: [
       "You name coding conversations and the Git branches they work on.",
@@ -166,15 +165,15 @@ export const generateThreadNames = Effect.fn("generateThreadNames")(function* (o
   return { title, branch: createGeneratedFeatureBranch(generated.branch || title, options.conventions.branchNaming) };
 });
 
-type CommitPromptInput = MetadataContext & {
+type CommitPromptInput<E, R> = MetadataContext<E, R> & {
   branch: string;
   status: string;
   diff: string;
   recentSubjects: string;
 };
 
-const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInput) {
-  return yield* generateHarnessText({
+const generateCommitText = Effect.fnUntraced(function* <E, R>(options: CommitPromptInput<E, R>) {
+  return yield* options.write({
     threadId: options.threadId,
     prompt: [
       "You write concise Git metadata for repository changes.",
@@ -193,13 +192,13 @@ const generateCommitText = Effect.fnUntraced(function* (options: CommitPromptInp
   });
 });
 
-export const generateCommitMessage = Effect.fn("generateCommitMessage")(function* (options: CommitPromptInput) {
+export const generateCommitMessage = Effect.fn("generateCommitMessage")(function* <E, R>(options: CommitPromptInput<E, R>) {
   const text = yield* generateCommitText(options);
   const generated = yield* parseGeneratedMetadata(text, Schema.Struct({ subject: Schema.String }));
   return normalizeGeneratedCommitMessage(generated.subject);
 }, Effect.catch(() => Effect.succeed(normalizeGeneratedCommitMessage("Update project changes"))));
 
-export const generatePullRequestContent = Effect.fn("generatePullRequestContent")(function* (options: MetadataContext & {
+export const generatePullRequestContent = Effect.fn("generatePullRequestContent")(function* <E, R>(options: MetadataContext<E, R> & {
   baseBranch: string;
   headBranch: string;
   commitSummary: string;
@@ -210,7 +209,7 @@ export const generatePullRequestContent = Effect.fn("generatePullRequestContent"
 }) {
   const fallback = createPullRequestFallback(options);
   const template = options.template?.trim();
-  const text = yield* generateHarnessText({
+  const text = yield* options.write({
     threadId: options.threadId,
     prompt: [
       "You write source-control pull request content from the actual repository changes.",

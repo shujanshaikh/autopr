@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { displayAgentError } from "./agent-run-issue";
+import { displayAgentError } from "./agent-error";
 
 describe("displayAgentError", () => {
   it("prefers a provider's nested error message", () => {

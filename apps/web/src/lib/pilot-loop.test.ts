@@ -17,7 +17,7 @@ vi.mock("#/lib/agent-turn-start-server", () => ({
 }));
 vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async () => {} }));
 vi.mock("#/lib/thread-git-workflow-server", () => ({ runThreadGitWorkflow: vi.fn() }));
-vi.mock("#/lib/sandbox-git-server", () => ({ openSandboxRepo: vi.fn() }));
+vi.mock("@autopr/runner/repo", () => ({ openSandboxRepo: vi.fn() }));
 
 import { fakeDb, handlerOf } from "@autopr/backend/convex/lib/fakeDb.test-helper";
 import { createTurn } from "@autopr/backend/convex/messages";

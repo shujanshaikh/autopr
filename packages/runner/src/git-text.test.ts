@@ -2,7 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { describe, expect } from "vite-plus/test";
 
-import { parseGeneratedMetadata } from "./generated-git-metadata";
+import { parseGeneratedMetadata } from "./git-text";
 
 describe("generated Git metadata", () => {
   it.effect("parses JSON metadata from plain text replies", () => Effect.gen(function* () {

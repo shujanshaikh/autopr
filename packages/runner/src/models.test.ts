@@ -3,9 +3,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { generateText, streamText } from "ai";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("@tanstack/react-start/server-only", () => ({}));
-
-import { createAnthropicGzipFetch, providerModel } from "./agent-model-server";
+import { createAnthropicGzipFetch, providerModel } from "./models";
 
 interface CapturedRequest {
   readonly input: RequestInfo | URL;

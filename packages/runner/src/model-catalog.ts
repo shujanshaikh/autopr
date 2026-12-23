@@ -1,5 +1,3 @@
-import "@tanstack/react-start/server-only";
-
 import { parseModelCatalog, type ModelCatalog } from "@autopr/backend/convex/lib/agentModels";
 import { Clock, Effect, Schema } from "effect";
 

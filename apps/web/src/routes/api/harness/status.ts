@@ -3,7 +3,7 @@ import { Effect, Option } from "effect";
 
 import { NO_STORE_HEADERS, runRoute } from "#/lib/api-route-server";
 import { chatGPTClient, chatGPTModels, deviceLoginEnabled } from "#/lib/chatgpt-server";
-import { modelCatalog } from "#/lib/harness-catalog-server";
+import { modelCatalog } from "@autopr/runner/model-catalog";
 import { activeChatGPT, harnessKeyHints, readHarnessKeys } from "#/lib/harness-keys-server";
 import { WorkOSSession } from "#/lib/workos-session";
 

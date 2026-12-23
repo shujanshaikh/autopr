@@ -3,9 +3,7 @@ import type { LanguageModelUsage } from "ai";
 import { Effect } from "effect";
 import { afterEach, describe, expect, vi } from "vite-plus/test";
 
-vi.mock("@tanstack/react-start/server-only", () => ({}));
-
-import { modelListing, stepCost } from "./model-price-server";
+import { modelListing, stepCost } from "./model-prices";
 
 const usage = (input: { fresh: number; read?: number; write?: number }, output: number, raw?: LanguageModelUsage["raw"]) => ({
   inputTokens: input.fresh + (input.read ?? 0) + (input.write ?? 0),

@@ -13,7 +13,7 @@ vi.mock("./agent-model-server", async () => {
     },
   };
 });
-vi.mock("./harness-catalog-server", async () => {
+vi.mock("@autopr/runner/model-catalog", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
   return {

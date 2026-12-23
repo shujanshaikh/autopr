@@ -4,8 +4,8 @@ import { Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { Effect } from "effect";
 
 import { ApiError } from "#/lib/api-route-server";
-import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
-import { PRINT_SECTION, resolveMergeBase, runHashed, SECTION } from "#/lib/thread-git-status-server";
+import { SandboxGitError, type SandboxRepo } from "@autopr/runner/repo";
+import { PRINT_SECTION, resolveMergeBase, runHashed, SECTION } from "@autopr/runner/git-status";
 
 const MAX_FILES = 50_000;
 const MAX_IGNORED = 5_000;

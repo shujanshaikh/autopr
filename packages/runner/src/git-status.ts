@@ -1,5 +1,3 @@
-import "@tanstack/react-start/server-only";
-
 import { shellQuote } from "@autopr/agent/sandbox";
 import {
   attachGitNumstat,
@@ -13,7 +11,7 @@ import {
 import { turnSnapshotRefPrefix, type ThreadDiffCommit, type ThreadDiffScope, type ThreadDiffTurn } from "@autopr/shared/thread-diff";
 import { Clock, Effect, Redacted, Schema } from "effect";
 
-import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
+import { SandboxGitError, type SandboxRepo } from "./repo";
 
 const MAX_PERSISTED_CHANGED_FILES = 500;
 const MAX_FILE_DIFF_LENGTH = 2_000_000;

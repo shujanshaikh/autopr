@@ -1,7 +1,4 @@
-import type { RunIssue } from "@autopr/backend/convex/lib/agentRun";
 import { Predicate } from "effect";
-
-export type AgentRunIssue = RunIssue;
 
 export const errorProperty = (error: unknown, key: string) => Predicate.hasProperty(error, key) ? error[key] : undefined;
 
