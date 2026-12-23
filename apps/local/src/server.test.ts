@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -51,6 +52,7 @@ async function model(...steps: Step[]) {
 
 async function open(dataDir?: string) {
   const client = await connect(dataDir);
+  cleanups.push(() => forget(client.dataDir, client.worktreesDir));
   cleanups.push(client.close);
   await client.call("keys:set", { anthropic: "sk-test-key" });
   return client;
@@ -98,6 +100,23 @@ describe("a thread on this computer", () => {
     expect(messages.map(({ role }) => role)).toEqual(["user", "assistant"]);
     expect(messages[1]?.parts.at(-1)?.text).toBe("Done.");
     expect(messages[1]?.metadata?.run?.completedAt).toBeGreaterThan(0);
+  });
+
+  it("keeps its own copy of an attached picture and shows it to the model", async () => {
+    const provider = await model({ text: "A dot." });
+    const client = await open();
+    const made = await thread(client, place(repository()));
+    const picture = join(place(folder()), "a dot.png");
+    writeFileSync(picture, "png");
+    const file = { type: "file", filename: "a dot.png", mediaType: "image/png", url: pathToFileURL(picture).href };
+    await client.http("POST", `${made.path}/agent`, { message: { id: "m1", role: "user", parts: [file, { type: "text", text: "What is this?" }] } });
+    await idle(client, made.threadId);
+    forget(picture);
+    const [message] = await client.wait<(StoredMessage & { readonly parts: readonly { readonly url?: string }[] })[]>("messages:listLatestTurn", { threadId: made.threadId }, () => true);
+    const url = message?.parts[0]?.url ?? "";
+    expect(url).not.toBe(file.url);
+    expect(readFileSync(fileURLToPath(url), "utf8")).toBe("png");
+    expect(JSON.stringify(provider.requests)).toContain(Buffer.from("png").toString("base64"));
   });
 
   it("tells the model when the user says no", async () => {

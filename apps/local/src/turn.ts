@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   buildConversation,
@@ -100,6 +100,14 @@ const prepare = Effect.fn("prepareLocalTurn")(function* (thread: Thread, request
     store.messages(threadId),
     Clock.currentTimeMillis,
   ], { concurrency: "unbounded" });
+  if (files.length > 0) {
+    const kept = new Map(files.map((file, index) => [file, attachments[index]?.path]));
+    const parts = request.user.parts.map((part) => {
+      const path = part.type === "file" ? kept.get(part) : undefined;
+      return path ? { ...part, url: pathToFileURL(path).href } : part;
+    });
+    yield* store.putMessage(threadId, { ...request.user, parts });
+  }
   const spent = yield* Ref.make(listing.price ? 0 : undefined);
   const { price, inputLimit } = listing;
   const model: HarnessModel = {
