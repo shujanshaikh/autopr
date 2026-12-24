@@ -4,7 +4,7 @@ import {
   githubRepositoriesMatch,
   parseGithubPullRequestReference,
 } from "@autopr/backend/convex/lib/githubPullRequest";
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 
 import {
   ApiError,
@@ -64,11 +64,14 @@ const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: str
       return yield* invalid("INVALID_HEAD_SHA", "Enter a valid pull request head SHA.");
     }
     if (view === "checks") {
+      const { pending } = yield* searchParams("pending");
+      const readDetail = github.pullRequestDetail(token, owner, repo, number);
+      const detail = pending === "true" ? readDetail : Fiber.join(yield* Effect.forkChild(readDetail));
       const checks = yield* github.pullRequestChecks(token, owner, repo, headSha.toLowerCase());
       const summary = summarizePullRequestChecks(checks);
       if (summary.pending === 0 && !summary.truncated && summary.total > 0) {
-        yield* github.pullRequestDetail(token, owner, repo, number).pipe(
-          Effect.flatMap((detail) => detail.headSha.toLowerCase() === summary.headSha.toLowerCase()
+        yield* detail.pipe(
+          Effect.flatMap((pull) => pull.headSha.toLowerCase() === summary.headSha.toLowerCase()
             ? ConvexServer.use((convex) => convex.mutation(api.threads.recordPullRequestCiOutcome, { projectId, number, checks: summary }))
             : Effect.void),
           Effect.catch((error) => Effect.logWarning("Could not record the pull request CI outcome", error)),

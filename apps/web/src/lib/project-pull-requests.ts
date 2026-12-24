@@ -77,18 +77,26 @@ export function useProjectPullRequestTimeline(projectId: string, number: number)
   return useQuery(pullRequestTimelineQuery(projectId, number));
 }
 
+const hasPendingChecks = (view?: GithubPullRequestChecksView) => view?.checks.some((check) => check.status === "pending") ?? false;
+
 export function useProjectPullRequestChecks(
   projectId: string,
   number?: number,
   headSha?: string,
   enabled = true,
 ) {
+  const queryClient = useQueryClient();
+  const queryKey = ["project", projectId, "pull", number, "checks", headSha];
   return useQuery({
-    queryKey: ["project", projectId, "pull", number, "checks", headSha],
+    queryKey,
     enabled: enabled && number !== undefined && Boolean(headSha),
     staleTime: 30_000,
-    refetchInterval: (query) => query.state.data?.checks.some((check) => check.status === "pending") ? 30_000 : false,
-    queryFn: () => fetchJson<GithubPullRequestChecksView>(pullRequestUrl(projectId, number!, "checks", headSha!)),
+    refetchInterval: (query) => hasPendingChecks(query.state.data) ? 30_000 : false,
+    queryFn: () => {
+      const url = pullRequestUrl(projectId, number!, "checks", headSha!);
+      const pending = hasPendingChecks(queryClient.getQueryData(queryKey));
+      return fetchJson<GithubPullRequestChecksView>(pending ? `${url}&pending=true` : url);
+    },
   });
 }
 
