@@ -148,3 +148,12 @@ describe("Alibaba Cloud", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Meta", () => {
+  it("asks Meta not to store the conversation and keeps a thread on one cache key", async () => {
+    const { url, headers, body } = await requestOf("meta", "muse-wonder-1.0", "max");
+    expect(url).toBe("https://api.meta.ai/v1/responses");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "muse-wonder-1.0", store: false, prompt_cache_key: "thread-1", reasoning: { effort: "max" } });
+  });
+});

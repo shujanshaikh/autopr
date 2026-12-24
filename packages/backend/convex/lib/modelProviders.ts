@@ -77,6 +77,13 @@ const PROVIDERS = {
     keyPrefixes: ["sk-"],
     modelsDev: { id: "alibaba", defaultModel: "qwen4-max", utilityModel: "qwen3.8-flash" },
   },
+  meta: {
+    label: "Meta",
+    kind: "lab",
+    keyPage: "https://dev.meta.ai",
+    keyPrefixes: ["LLM_"],
+    modelsDev: { id: "meta", defaultModel: "muse-wonder-1.0", utilityModel: "muse-ember-1.1" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
