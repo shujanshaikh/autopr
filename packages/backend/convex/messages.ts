@@ -227,13 +227,14 @@ export const pageEarlierTurns = query({
 export const earlierTurnsCost = query({
   args: {
     threadId: v.string(),
+    since: v.optional(v.number()),
   },
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const latestUser = yield* ownLatestUserMessage(args.threadId);
     if (!latestUser) return modelCostTotals([]);
-    const { createdAt } = yield* requireOwnedThread(args.threadId, latestUser.authorId);
+    const since = args.since ?? (yield* requireOwnedThread(args.threadId, latestUser.authorId)).createdAt;
     const earlier = yield* dbRead((db) => messagesBefore(db, latestUser).collect());
-    return modelCostTotals(earlier.filter((message) => message.createdAt >= createdAt));
+    return modelCostTotals(earlier.filter((message) => message.createdAt >= since));
   })),
 });
 

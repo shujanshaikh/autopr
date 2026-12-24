@@ -5,7 +5,7 @@ import { useQuery } from "convex/react";
 
 export function ThreadCost({ threadId, since }: { threadId: string; since: number }) {
   const latestTurn = useQuery(api.messages.listLatestTurn, { threadId });
-  const earlierTurns = useQuery(api.messages.earlierTurnsCost, latestTurn ? { threadId } : "skip");
+  const earlierTurns = useQuery(api.messages.earlierTurnsCost, latestTurn ? { threadId, since } : "skip");
   const cost = latestTurn && earlierTurns ? threadModelCost(earlierTurns, modelCostTotals(latestTurn.filter((message) => message.createdAt >= since))) : undefined;
   if (!cost) return null;
   return (
