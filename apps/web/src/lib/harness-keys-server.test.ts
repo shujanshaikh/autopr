@@ -60,6 +60,17 @@ describe("harness keys", () => {
     expect(yield* readHarnessKeys("user-1")).toEqual({ openai: "sk-proj-5678" });
   }).pipe(Effect.provide(fakeWorkOSLayer)));
 
+  it.effect("accepts only public web addresses", () => Effect.gen(function* () {
+    const save = (host: string) => Effect.exit(saveHarnessKey("user-1", "neon", "neon-key-0123456789", { host }));
+    for (const host of ["https://branch.example.neon.tech", "https://gateway.example.com/v1/"]) {
+      expect(Exit.isSuccess(yield* save(host))).toBe(true);
+    }
+    for (const host of [
+      "http://gateway.example.com", "https://localhost", "https://127.0.0.1", "https://169.254.169.254/latest", "https://[::1]", "https://2130706433",
+      "https://0x7f.0x0.0x0.0x1", "https://db.internal", "https://printer.local/v1", "https://user@example.com", "https://example.com:8443", "https://example.com/?a=1",
+    ]) expect(Exit.isFailure(yield* save(host)), host).toBe(true);
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
+
   it.effect("refuses a value that is not that provider's key", () => Effect.gen(function* () {
     const wrongPrefix = yield* Effect.exit(saveHarnessKey("user-1", "openai", "key_WnvKOfw0lBZTX6pk"));
     const anthropicAsOpenAI = yield* Effect.exit(saveHarnessKey("user-1", "anthropic", "sk-proj-1234"));

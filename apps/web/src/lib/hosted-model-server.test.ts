@@ -23,11 +23,12 @@ const history: ModelMessage[] = [
 const tools = { read: tool({ description: "Read a file", inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }) }) };
 
 async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort, api?: ModelApi, details?: Record<string, string>) {
-  const sent: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  const sent: { url: string; headers: Headers; redirect: RequestRedirect | undefined; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push({
       url: input instanceof Request ? input.url : String(input),
       headers: new Headers(init?.headers),
+      redirect: init?.redirect,
       body: JSON.parse(String(init?.body)) as Record<string, unknown>,
     });
     return Response.json({ error: { message: "stop here" } }, { status: 400 });
@@ -391,5 +392,16 @@ describe("Cloudflare Workers AI", () => {
     expect(headers.get("cf-aig-gateway-id")).toBe("default");
     expect(body).toMatchObject({ model: "@cf/zai-org/glm-5.3", reasoning_effort: "max" });
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first" });
+  });
+});
+
+describe("Neon AI Gateway", () => {
+  it("calls the saved host without following redirects", async () => {
+    const details = { host: "https://branch.example.neon.tech/" };
+    const claude = await requestOf("neon", "claude-opus-5-5", "high", "chat", details);
+    expect(claude.url).toBe("https://branch.example.neon.tech/v1/chat/completions");
+    const gpt = await requestOf("neon", "gpt-6-1-sol", "high", "responses", details);
+    expect(gpt.url).toBe("https://branch.example.neon.tech/openai/v1/responses");
+    expect([claude.redirect, gpt.redirect]).toEqual(["error", "error"]);
   });
 });
