@@ -44,6 +44,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@autopr/config": "workspace:*",
     "@types/react": "~19.2.0",
     "@effect/vitest": "catalog:",
     "@types/react-dom": "catalog:",
