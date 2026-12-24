@@ -28,6 +28,7 @@ const ProviderKeys = Object.fromEntries(
 const HarnessKeys = Schema.Struct({
   chatgpt: Schema.optionalKey(ChatGPTSession),
   useOpenAIKey: Schema.optionalKey(Schema.Boolean),
+  details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String))),
   ...ProviderKeys,
 });
 export type HarnessKeys = typeof HarnessKeys.Type;
@@ -60,6 +61,7 @@ export const selectOpenAISource = (userId: string, source: "key" | "chatgpt") =>
 
 const MIN_KEY_LENGTH = 16;
 const MAX_KEY_LENGTH = 512;
+const MAX_DETAIL_LENGTH = 2_000;
 
 export const readHarnessKeys = (userId: string) =>
   Effect.map(store.get(userId), Option.getOrElse((): HarnessKeys => ({})));
@@ -78,15 +80,44 @@ export function validHarnessKey(provider: AgentProvider, value: string) {
   return Effect.succeed(key);
 }
 
-export const saveHarnessKey = Effect.fnUntraced(function* (userId: string, provider: AgentProvider, value: string) {
+type Details = Readonly<Record<string, string>>;
+
+const validDetails = Effect.fnUntraced(function* (provider: AgentProvider, given: Details) {
+  const details: Record<string, string> = {};
+  for (const [name, field] of Object.entries(MODEL_PROVIDERS[provider].fields ?? {})) {
+    const value = given[name]?.trim() ?? "";
+    if (!value && field.optional) continue;
+    if (value.length > MAX_DETAIL_LENGTH || !field.pattern.test(value)) {
+      return yield* new ApiError({
+        status: 400,
+        code: "INVALID_HARNESS_KEY",
+        message: `Check the ${field.label}. It should look like ${field.placeholder}.`,
+      });
+    }
+    details[name] = value;
+  }
+  return details;
+});
+
+function withDetails({ details: saved, ...keys }: HarnessKeys, provider: AgentProvider, next: Details): HarnessKeys {
+  const { [provider]: _previous, ...others } = saved ?? {};
+  const details = Object.keys(next).length > 0 ? { ...others, [provider]: next } : others;
+  return Object.keys(details).length > 0 ? { ...keys, details } : keys;
+}
+
+export const saveHarnessKey = Effect.fnUntraced(function* (userId: string, provider: AgentProvider, value: string, given: Details = {}) {
   const key = yield* validHarnessKey(provider, value);
-  yield* store.update(userId, (current) => Effect.succeed({ value: { ...Option.getOrElse(current, () => ({})), [provider]: key } }));
+  const details = yield* validDetails(provider, given);
+  yield* store.update(userId, (current) => Effect.succeed({
+    value: withDetails({ ...Option.getOrElse(current, (): HarnessKeys => ({})), [provider]: key }, provider, details),
+  }));
 });
 
 export const removeHarnessKey = (userId: string, provider: AgentProvider) =>
   store.update(userId, (current) => {
     const { [provider]: _removed, useOpenAIKey, ...rest } = Option.getOrElse(current, (): HarnessKeys => ({}));
-    return Effect.succeed({ value: useOpenAIKey && provider !== "openai" ? { ...rest, useOpenAIKey } : rest });
+    const kept = withDetails(rest, provider, {});
+    return Effect.succeed({ value: useOpenAIKey && provider !== "openai" ? { ...kept, useOpenAIKey } : kept });
   });
 
 export function providersWithKeys(keys: HarnessKeys): AgentProvider[] {

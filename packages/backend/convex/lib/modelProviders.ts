@@ -1,8 +1,11 @@
+export type ProviderField = { label: string; placeholder: string; pattern: RegExp; optional?: true };
+
 export type ModelProvider = {
   label: string;
   kind: "lab" | "gateway" | "host";
   keyPage: string;
   keyPrefixes?: readonly string[];
+  fields?: Readonly<Record<string, ProviderField>>;
   modelsDev?: { id: string; defaultModel?: string; utilityModel?: string; skip?: RegExp };
   defaultApi?: "chat" | "responses";
 };
@@ -170,6 +173,13 @@ const PROVIDERS = {
     kind: "lab",
     keyPage: "https://www.kimi.ai/code/console",
     modelsDev: { id: "kimi-code-plan-global", defaultModel: "k3.1-pro", utilityModel: "kimi-for-coding" },
+  },
+  "amazon-bedrock": {
+    label: "Amazon Bedrock",
+    kind: "host",
+    keyPage: "https://console.aws.amazon.com/bedrock/home#/api-keys",
+    fields: { region: { label: "AWS region", placeholder: "us-east-1", pattern: /^[a-z]{2}(?:-[a-z]+){1,2}-\d$/ } },
+    modelsDev: { id: "amazon-bedrock", defaultModel: "global.anthropic.claude-opus-5-5", utilityModel: "global.anthropic.claude-haiku-5-5", skip: /^(?:openai\.gpt-(?!oss-.*:0$|oss-safeguard)|xai\.|google\.gemma-4)/ },
   },
 } as const satisfies Record<string, ModelProvider>;
 

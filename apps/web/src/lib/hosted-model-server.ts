@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { createAlibaba } from "@ai-sdk/alibaba";
+import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { anthropicModelCapabilities, createAnthropic } from "@ai-sdk/anthropic";
 import { createCerebras } from "@ai-sdk/cerebras";
 import { createDeepSeek } from "@ai-sdk/deepseek";
@@ -26,6 +27,7 @@ export interface HostedSelection {
   readonly reasoningEffort?: ReasoningEffort | undefined;
   readonly cacheKey?: string | undefined;
   readonly api?: ModelApi | undefined;
+  readonly details?: Readonly<Record<string, string>> | undefined;
 }
 
 export function modelFamily(modelId: string): HarnessModel["family"] {
@@ -175,6 +177,14 @@ const openCode = (root: string): HostedModel => (selection, apiKey) => mixedMode
   headers: { "User-Agent": "autopr", "x-opencode-session": selection.cacheKey ?? crypto.randomUUID() },
 });
 
+const CACHE_POINT = { bedrock: { cachePoint: { type: "default" } } } as const;
+
+const bedrockModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createAmazonBedrock({ apiKey, region: selection.details?.region })(selection.model), selection),
+  replayReasoning: false,
+  ...(modelFamily(selection.model) === "claude" ? { instructionOptions: CACHE_POINT, historyOptions: CACHE_POINT } : {}),
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -199,4 +209,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   opencode: openCode("https://opencode.ai/inference"),
   "opencode-go": openCode("https://opencode.ai/inference/go"),
   "kimi-code": compatible("https://api.kimi.ai/coding/v1", { "User-Agent": "autopr" }),
+  "amazon-bedrock": bedrockModel,
 };

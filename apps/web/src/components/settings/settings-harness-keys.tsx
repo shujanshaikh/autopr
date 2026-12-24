@@ -224,13 +224,16 @@ function HarnessKeyRow({ provider, hint }: { provider: AgentProvider; hint?: str
 }
 
 function HarnessKeyForm({ provider, saved }: { provider: AgentProvider; saved?: boolean }) {
-  const { label } = MODEL_PROVIDERS[provider];
+  const { label, fields = {} } = MODEL_PROVIDERS[provider];
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
+  const [details, setDetails] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  async function send(method: "PUT" | "DELETE", body: Record<string, string>) {
+  const incomplete = !value.trim() || Object.entries(fields).some(([name, field]) => !field.optional && !details[name]?.trim());
+
+  async function send(method: "PUT" | "DELETE", body: { name: AgentProvider; key?: string; details?: Record<string, string> }) {
     setBusy(true);
     setError(undefined);
     try {
@@ -242,6 +245,7 @@ function HarnessKeyForm({ provider, saved }: { provider: AgentProvider; saved?: 
       });
       await queryClient.invalidateQueries({ queryKey: HARNESS_STATUS_QUERY_KEY });
       setValue("");
+      setDetails({});
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : "Something went wrong.");
     } finally {
@@ -251,11 +255,26 @@ function HarnessKeyForm({ provider, saved }: { provider: AgentProvider; saved?: 
 
   function save(event: FormEvent) {
     event.preventDefault();
-    if (value.trim()) void send("PUT", { name: provider, key: value });
+    if (!incomplete) void send("PUT", { name: provider, key: value, details });
   }
 
   return (
     <form onSubmit={save} className="space-y-3">
+      {Object.entries(fields).map(([name, field]) => (
+        <label key={name} className="block space-y-1.5 text-[13px] text-muted-foreground">
+          <span>{field.label}{field.optional ? " (optional)" : ""}</span>
+          <Input
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={field.placeholder}
+            value={details[name] ?? ""}
+            onChange={(event) => setDetails((current) => ({ ...current, [name]: event.target.value }))}
+            disabled={busy}
+            className="text-sm text-foreground"
+          />
+        </label>
+      ))}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="password"
@@ -269,7 +288,7 @@ function HarnessKeyForm({ provider, saved }: { provider: AgentProvider; saved?: 
           className="min-w-40 flex-1 text-sm"
         />
         <div className="flex items-center gap-3">
-          <Button type="submit" className="h-9 px-4" disabled={busy || !value.trim()}>{saved ? "Replace" : "Save"}</Button>
+          <Button type="submit" className="h-9 px-4" disabled={busy || incomplete}>{saved ? "Replace" : "Save"}</Button>
           {saved === undefined ? <KeyPageLink provider={provider} /> : null}
           {saved ? (
             <Button type="button" variant="outline" className="h-9 px-4" disabled={busy} onClick={() => void send("DELETE", { name: provider })}>

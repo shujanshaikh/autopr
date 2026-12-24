@@ -14,8 +14,8 @@ const respondWithKeys = (userId: string) =>
 
 const saveKey = Effect.gen(function* () {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
-  const body = yield* decodeBody(Schema.Struct({ name: KeyName, key: Schema.String }), invalid);
-  yield* saveHarnessKey(auth.user.id, body.name, body.key);
+  const body = yield* decodeBody(Schema.Struct({ name: KeyName, key: Schema.String, details: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }), invalid);
+  yield* saveHarnessKey(auth.user.id, body.name, body.key, body.details);
   return yield* respondWithKeys(auth.user.id);
 });
 
