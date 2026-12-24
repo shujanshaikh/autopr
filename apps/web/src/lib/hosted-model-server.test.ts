@@ -199,3 +199,13 @@ describe("Together AI", () => {
     }
   });
 });
+
+describe("MiniMax", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("minimax", "MiniMax-M4", "max");
+    expect(url).toBe("https://api.minimax.io/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "MiniMax-M4", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
