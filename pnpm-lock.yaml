@@ -224,6 +224,9 @@ importers:
       '@ai-sdk/xai':
         specifier: ^5.0.67
         version: 5.0.67(zod@4.6.7)
+      '@ai-sdk/zai':
+        specifier: ^3.0.73
+        version: 3.0.73(zod@4.6.7)
       '@autopr/agent':
         specifier: workspace:*
         version: link:../../packages/agent
@@ -589,6 +592,12 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
+  '@ai-sdk/openai-compatible@3.0.109':
+    resolution: {integrity: sha512-mU9jaxRbq1NYT077a7jiOVl4/OR78X0j45xFFy0lJtCfQTj/ijW6yZxq9L55uSurWBAIAJq19WZjFACiR2Zn0g==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
   '@ai-sdk/openai@4.0.130':
     resolution: {integrity: sha512-F4eB6wRZ0df4lJhlvZGXZRWeSRI/2bSyQj7KiklBEzeXD4uYz7Q+HbveYf2nWuwhlmxX8eX5rXfCldvBqNMH9w==}
     engines: {node: '>=22'}
@@ -633,6 +642,12 @@ packages:
 
   '@ai-sdk/xai@5.0.67':
     resolution: {integrity: sha512-sM/nlPWAieB/HECqEPhEY+VTQS0ATXys7Uy4oA6DQi9HLFMtyLQApQLaeKqQZReRWXZiK18geyL+5ERLY9oo5A==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/zai@3.0.73':
+    resolution: {integrity: sha512-yHnhkH6BpYAbjXNNh+F7zkhcGslOKliBOvUFmslYoMeGjX2oh9khZFkHiRiY9tDLRQMh/S5iJMsBTQC6qaagng==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -8743,6 +8758,12 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
       zod: 4.6.7
 
+  '@ai-sdk/openai-compatible@3.0.109(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
+
   '@ai-sdk/openai@4.0.130(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
@@ -8799,6 +8820,13 @@ snapshots:
 
   '@ai-sdk/xai@5.0.67(zod@4.6.7)':
     dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/zai@3.0.73(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/openai-compatible': 3.0.109(zod@4.6.7)
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
       zod: 4.6.7

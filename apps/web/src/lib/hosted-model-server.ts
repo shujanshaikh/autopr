@@ -5,6 +5,7 @@ import { createGateway } from "@ai-sdk/gateway";
 import { createMistral } from "@ai-sdk/mistral";
 import { createMoonshotAI } from "@ai-sdk/moonshotai";
 import { createXai } from "@ai-sdk/xai";
+import { createZai } from "@ai-sdk/zai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
@@ -83,4 +84,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   mistral: mistralModel,
   deepseek: (selection, apiKey) => hosted(createDeepSeek({ apiKey })(selection.model), selection),
   moonshotai: moonshotModel,
+  zai: (selection, apiKey) => hosted(createZai({ apiKey })(selection.model), selection),
 };

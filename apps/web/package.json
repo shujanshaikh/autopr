@@ -25,6 +25,7 @@
     "@ai-sdk/openai": "^4.0.130",
     "@ai-sdk/react": "^4.0.188",
     "@ai-sdk/xai": "^5.0.67",
+    "@ai-sdk/zai": "^3.0.73",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
     "@autopr/shared": "workspace:*",

@@ -64,6 +64,12 @@ const PROVIDERS = {
     keyPage: "https://platform.kimi.ai/console/api-keys",
     modelsDev: { id: "moonshotai", defaultModel: "kimi-k3.1-pro" },
   },
+  zai: {
+    label: "Z.ai",
+    kind: "lab",
+    keyPage: "https://z.ai/manage-apikey/apikey-list",
+    modelsDev: { id: "zai", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
