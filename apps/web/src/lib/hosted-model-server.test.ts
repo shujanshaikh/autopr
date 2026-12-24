@@ -234,3 +234,13 @@ describe("DeepInfra", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Baseten", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("baseten", "zai-org/GLM-5.4", "max");
+    expect(url).toBe("https://inference.baseten.co/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "zai-org/GLM-5.4", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});

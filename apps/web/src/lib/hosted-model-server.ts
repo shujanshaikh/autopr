@@ -134,4 +134,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   minimax: compatible("https://api.minimax.io/v1"),
   "fireworks-ai": fireworksModel,
   deepinfra: compatible("https://api.deepinfra.com/v1/openai"),
+  baseten: compatible("https://inference.baseten.co/v1"),
 };
