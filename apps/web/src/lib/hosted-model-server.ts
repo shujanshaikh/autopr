@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { createGateway } from "@ai-sdk/gateway";
+import { createXai } from "@ai-sdk/xai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
@@ -55,7 +56,14 @@ const vercelModel: HostedModel = (selection, apiKey) => ({
   providerOptions: { gateway: { caching: "auto", ...(selection.cacheKey ? { sessionId: selection.cacheKey } : {}) } },
 });
 
+const xaiModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createXai({ apiKey })(selection.model), selection),
+  replayReasoning: false,
+  providerOptions: { xai: { store: false, ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}) } },
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
+  xai: xaiModel,
 };
