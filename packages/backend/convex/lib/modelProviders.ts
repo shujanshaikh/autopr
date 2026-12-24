@@ -132,6 +132,12 @@ const PROVIDERS = {
     keyPage: "https://build.nvidia.com",
     modelsDev: { id: "nvidia", defaultModel: "moonshotai/kimi-k3.1-pro", utilityModel: "z-ai/glm-5.3-flash" },
   },
+  huggingface: {
+    label: "Hugging Face",
+    kind: "host",
+    keyPage: "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
+    modelsDev: { id: "huggingface", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
