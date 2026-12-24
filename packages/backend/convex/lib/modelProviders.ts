@@ -126,6 +126,12 @@ const PROVIDERS = {
     keyPage: "https://app.baseten.co/settings/api_keys",
     modelsDev: { id: "baseten", defaultModel: "zai-org/GLM-5.4", utilityModel: "zai-org/GLM-5.3-Flash" },
   },
+  nvidia: {
+    label: "NVIDIA",
+    kind: "host",
+    keyPage: "https://build.nvidia.com",
+    modelsDev: { id: "nvidia", defaultModel: "moonshotai/kimi-k3.1-pro", utilityModel: "z-ai/glm-5.3-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

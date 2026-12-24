@@ -244,3 +244,13 @@ describe("Baseten", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("NVIDIA", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("nvidia", "moonshotai/kimi-k3.1-pro", "max");
+    expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "moonshotai/kimi-k3.1-pro", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
