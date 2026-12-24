@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   SandboxError,
@@ -12,7 +14,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitStagedChanges, openSandboxRepo, pushBranchIfNeeded, renameBranch } from "./repo";
+import { commitStagedChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch } from "./repo";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 
@@ -101,6 +103,134 @@ describe("sandbox commits", () => {
       assert.isBelow(reset, commands.findIndex((command) => command.startsWith("git -c")));
     }).pipe(Effect.provide(sandbox.layer()));
   });
+});
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" });
+
+const localRepo = Effect.acquireRelease(
+  Effect.sync(() => {
+    const path = mkdtempSync(join(tmpdir(), "prepare commit's "));
+    git(path, "init", "-q", "-b", "autopr/fix");
+    return path;
+  }),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+);
+
+const committedRepo = Effect.tap(localRepo, (path) => Effect.sync(() => {
+  writeFileSync(join(path, "app.ts"), "one\n");
+  git(path, "add", ".");
+  git(path, "commit", "-qm", "feat: first");
+}));
+
+const staged = (path: string) => git(path, "diff", "--cached", "--name-only", "-z").split("\0").filter(Boolean);
+
+function prepare(path: string, env: Record<string, string> = {}) {
+  const sandbox = fakeSandbox((command) => {
+    const result = spawnSync("sh", ["-c", command], { cwd: path, encoding: "utf8", env: { ...process.env, ...env } });
+    return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  });
+  return openSandboxRepo({ sandboxId: "sandbox-1", path }).pipe(
+    Effect.flatMap((repo) => prepareCommit(repo, "autopr/fix")),
+    Effect.tap(() => Effect.sync(() => assert.deepStrictEqual(sandbox.commands.map(({ cwd }) => cwd), [path]))),
+    Effect.provide(sandbox.layer()),
+  );
+}
+
+describe("prepareCommit", () => {
+  it.effect("stages everything but the artifacts and reads the change in one sandbox command, whatever the files are called", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    const names = ["-dash.txt", "line\nbreak.txt", "quote's \"two\".txt", "späce ü.txt"];
+    writeFileSync(join(path, "app.ts"), "one\ntwo\n");
+    for (const name of names) writeFileSync(join(path, name), "new\n");
+    mkdirSync(join(path, ".autopr/artifacts"), { recursive: true });
+    writeFileSync(join(path, ".autopr/artifacts/shot.txt"), "shot\n");
+    const status = git(path, "status", "--porcelain").trim();
+
+    const prepared = yield* prepare(path);
+
+    assert.sameMembers(staged(path), ["app.ts", ...names]);
+    assert.deepStrictEqual(prepared, {
+      branch: "autopr/fix",
+      hasChanges: true,
+      status,
+      diff: `${git(path, "diff", "--cached", "--stat").trim()}\n${git(path, "diff", "--cached").trim()}`,
+      recentSubjects: "feat: first",
+      diagnostics: undefined,
+    });
+  }).pipe(Effect.scoped));
+
+  it.effect("keeps what Git prints to stderr out of the values it reads", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    const trace = { GIT_TRACE: "1" };
+    const clean = yield* prepare(path, trace);
+    assert.deepInclude(clean, { branch: "autopr/fix", hasChanges: false, status: "" });
+
+    writeFileSync(join(path, "app.ts"), "two\n");
+    const prepared = yield* prepare(path, trace);
+    assert.deepInclude(prepared, { branch: "autopr/fix", status: "M app.ts", recentSubjects: "feat: first" });
+    assert.notInclude(prepared.diff, "trace:");
+  }).pipe(Effect.scoped));
+
+  it.effect("stages nothing on another branch or a detached HEAD", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    writeFileSync(join(path, "app.ts"), "two\n");
+    git(path, "checkout", "-qb", "other");
+    assert.strictEqual((yield* prepare(path)).branch, "other");
+    git(path, "checkout", "-q", "--detach");
+    assert.strictEqual((yield* prepare(path)).branch, "");
+    assert.deepStrictEqual(staged(path), []);
+  }).pipe(Effect.scoped));
+
+  it.effect("prepares the first commit of a repository without a log", () => Effect.gen(function* () {
+    const path = yield* localRepo;
+    writeFileSync(join(path, "app.ts"), "one\n");
+    const prepared = yield* prepare(path);
+    assert.deepInclude(prepared, { hasChanges: true, status: "?? app.ts", recentSubjects: "" });
+    assert.include(prepared.diff, "+one");
+  }).pipe(Effect.scoped));
+
+  it.effect("reports whitespace errors with only the lines Git flagged", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    writeFileSync(join(path, "app.ts"), "one \n");
+    const failure = yield* Effect.flip(prepare(path));
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Git validation found whitespace or conflict-marker errors.");
+    assert.strictEqual(failure._tag === "SandboxGitCommandError" && failure.diagnostics, "app.ts:1: trailing whitespace.\n+one");
+  }).pipe(Effect.scoped));
+
+  it.effect("fails with only the message of the Git command that failed", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    writeFileSync(join(path, "app.ts"), "two\n");
+    writeFileSync(join(path, ".git/index.lock"), "");
+    const failure = yield* Effect.flip(prepare(path));
+    assert.strictEqual(failure._tag, "SandboxGitError");
+    assert.match(failure.message, /^fatal: Unable to create '.*index\.lock': File exists\./);
+  }).pipe(Effect.scoped));
+
+  it.effect("says nothing about partial output when the script times out", () => Effect.gen(function* () {
+    const sandbox = fakeSandbox(() => ({ exitCode: 124 }));
+    const failure = yield* openWorktree.pipe(
+      Effect.flatMap((repo) => prepareCommit(repo, "autopr/fix")),
+      Effect.flip,
+      Effect.provide(sandbox.layer()),
+    );
+    assert.strictEqual(failure.message, "Sandbox Git command failed.");
+  }));
+
+  it.effect("still validates after a patch that is huge or holds NUL bytes", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    writeFileSync(join(path, ".gitattributes"), "*.bin diff\n");
+    writeFileSync(join(path, "a.bin"), "\0\0\x1e\0check\x000\0\n");
+    writeFileSync(join(path, "big.txt"), "x".repeat(80).concat("\n").repeat(200_000));
+    const prepared = yield* prepare(path);
+    assert.include(prepared.diff, "+\x1echeck0");
+    assert.isAbove(prepared.diff.length, 100_000);
+    assert.isBelow(prepared.diff.length, 250_000);
+
+    writeFileSync(join(path, "z.txt"), "bad \n");
+    assert.strictEqual((yield* Effect.flip(prepare(path)))._tag, "SandboxGitCommandError");
+  }).pipe(Effect.scoped));
 });
 
 describe("branch naming", () => {

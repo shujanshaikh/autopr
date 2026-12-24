@@ -19,7 +19,6 @@ import {
   pullBranch,
   pushBranchIfNeeded,
   readPullRequestContext,
-  validateStagedChanges,
   type SandboxRepo,
 } from "@autopr/runner/repo";
 import { turnSnapshotRefPrefix, type ThreadDiffScope } from "@autopr/shared/thread-diff";
@@ -304,8 +303,11 @@ const makeGit = Effect.fnUntraced(function* (worktreesDir: string) {
     const phases: readonly GitWorkflowPhase[] = phasesForGitWorkflowAction(request.action);
     if (phases.includes("commit") && !isCommitted) {
       yield* note({ currentPhase: "validate" });
-      const prepared = yield* prepareCommit(repo);
-      yield* validateStagedChanges(repo);
+      const branch = yield* currentBranch(repo);
+      if (!branch) return yield* new GitProblem({ message: "Check out a branch before you commit." });
+      const prepared = yield* prepareCommit(repo, branch);
+      if (prepared.branch !== branch) return yield* new GitProblem({ message: "The branch changed while Autopr was preparing the commit. Try again." });
+      if (!prepared.hasChanges) return yield* new GitProblem({ message: "There are no changes to commit." });
       const commitMessage = request.commitMessage?.trim()
         || (yield* generateCommitMessage({ write: models.write, threadId, conventions: accounts.conventions(), ...prepared }));
       yield* note({ currentPhase: "commit", commitMessage });

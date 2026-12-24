@@ -1,18 +1,24 @@
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { it } from "@effect/vitest";
 import type { PatchOperation } from "@autopr/shared/patch";
 import { Effect } from "effect";
-import { describe, expect, vi } from "vite-plus/test";
+import { describe, expect, onTestFinished, vi } from "vite-plus/test";
 
 import { hostProvider, hostSession } from "../test/host";
 import { applyPatchOperation, type PatchResult } from "./patch";
 import { machineTools } from "./tools";
 
-const workspace = Effect.gen(function* () {
+const patchDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "autopr-patch-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const workspace = Effect.gen(function* () {
+  const dir = patchDir();
   writeFileSync(join(dir, "sum.js"), "export function sum(a, b) {\n  return a - b;\n}\n");
   const session = yield* Effect.promise(() => hostSession(dir));
   return { dir, session, apply: (operation: PatchOperation) => applyPatchOperation(session, operation) };
@@ -34,7 +40,7 @@ describe("applyPatchOperation", () => {
   }));
 
   it.live("sends small exact edits to the machine and falls back before writing a partially matched diff", () => Effect.gen(function* () {
-    const dir = mkdtempSync(join(tmpdir(), "autopr-patch-"));
+    const dir = patchDir();
     const file = join(dir, "large.txt");
     const prefix = "unchanged\n".repeat(10000);
     writeFileSync(file, prefix + "first\n  second\nlast\n");

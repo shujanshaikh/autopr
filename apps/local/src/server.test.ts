@@ -224,6 +224,7 @@ describe("a worktree thread", () => {
     await expect(client.http("DELETE", made.path)).rejects.toThrow("uncommitted changes");
     await client.http("POST", made.path, { action: "commit", operationId: "o1" });
     expect(gitIn(workDir, "log", "-1", "--format=%an %s")).toBe("Ada Add a greeting");
+    await expect(client.http("POST", made.path, { action: "commit", operationId: "o2" })).rejects.toThrow("There are no changes to commit.");
     const diff = await client.http<{ files: { file: string }[] }>("GET", `${made.path}?branchDiff=1&scope=branch`);
     expect(diff.files.map(({ file }) => file)).toEqual(["hello.txt"]);
 

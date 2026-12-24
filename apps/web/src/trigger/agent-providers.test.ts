@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { Effect, Layer } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { DEFAULT_CLIENT_ID } from "@opencoredev/loginwithchatgpt-core";
 import type { UIMessageChunk } from "ai";
-import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, onTestFinished, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 vi.mock("@trigger.dev/sdk", () => ({
@@ -170,6 +170,7 @@ const sh = (cwd: string, command: string) => spawnSync("bash", ["-c", command], 
 
 function repository() {
   const root = mkdtempSync(join(tmpdir(), "autopr-turn-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, "widget");
   mkdirSync(join(repo, "src"), { recursive: true });
   writeFileSync(join(repo, "AGENTS.md"), "Run `node --test` before you finish.\n");

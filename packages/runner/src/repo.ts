@@ -160,8 +160,19 @@ export interface SandboxRepo {
     token: Redacted.Redacted<string> | undefined,
     use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SandboxError | SandboxGitError, R>;
-  script(remote: string, local: string, token: Redacted.Redacted<string> | undefined): Effect.Effect<string, GitCommandFailure>;
+  script(remote: string, local: string, token: Redacted.Redacted<string> | undefined, cwd?: string): Effect.Effect<string, GitCommandFailure>;
   redact(output: string): string;
+}
+
+function gitFailure(output: string, redact: (output: string) => string) {
+  if (CONFLICT_OUTPUT.test(output)) {
+    return new SandboxGitConflictError({
+      message: /fast-forward/i.test(output)
+        ? "The pull request branch has diverged. Resolve the merge conflicts or rebase manually before retrying."
+        : "Could not switch branches because the sandbox has uncommitted changes.",
+    });
+  }
+  return new SandboxGitError({ message: redact(output) || "Sandbox Git command failed." });
 }
 
 function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
@@ -183,18 +194,11 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
     if (options.failureMessage) {
       return yield* new SandboxGitCommandError({ message: options.failureMessage, diagnostics: redact(result.output) });
     }
-    if (CONFLICT_OUTPUT.test(result.output)) {
-      return yield* new SandboxGitConflictError({
-        message: /fast-forward/i.test(result.output)
-          ? "The pull request branch has diverged. Resolve the merge conflicts or rebase manually before retrying."
-          : "Could not switch branches because the sandbox has uncommitted changes.",
-      });
-    }
-    return yield* new SandboxGitError({ message: redact(result.output) || "Sandbox Git command failed." });
+    return yield* gitFailure(result.output, redact);
   });
 
-  const script: SandboxRepo["script"] = Effect.fnUntraced(function* (remote, local, token) {
-    const options = { cwd: "/tmp", env: GIT_ENV, timeoutSeconds: SCRIPT_TIMEOUT_SECONDS };
+  const script: SandboxRepo["script"] = Effect.fnUntraced(function* (remote, local, token, cwd = "/tmp") {
+    const options = { cwd, env: GIT_ENV, timeoutSeconds: SCRIPT_TIMEOUT_SECONDS };
     const guarded = (source: string) => `(\nset -e\n${source}\n)`;
     const authenticated = Effect.fnUntraced(function* (secret: string) {
       secrets.push(secret);
@@ -267,24 +271,87 @@ const availableBranchName = Effect.fnUntraced(function* (
   return resolveAvailableThreadFeatureBranch(preferred, [...taken, ...local, ...parseGitRemoteHeadNames(remote.stdout)]);
 });
 
-const stageChanges = (repo: SandboxRepo) => Effect.andThen(
-  repo.git(`add --all -- . ${shellQuote(`:(exclude)${WORKSPACE_ARTIFACTS_DIR}`)}`),
-  repo.git(`reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`),
-);
+const STAGE_ALL = `add --all -- . ${shellQuote(`:(exclude)${WORKSPACE_ARTIFACTS_DIR}`)}`;
+const UNSTAGE_ARTIFACTS = `reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`;
+const stageChanges = (repo: SandboxRepo) => Effect.andThen(repo.git(STAGE_ALL), repo.git(UNSTAGE_ARTIFACTS));
 
 const RECENT_SUBJECTS = "log -n 15 --no-merges --format=%s";
 const subjectsFrom = (result: GitResult) => result.exitCode === 0 ? result.stdout.trim() : "";
 
-export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo) {
-  const status = (yield* repo.git("status --porcelain")).output.trim();
-  if (!status) return yield* new SandboxNoChangesError({ message: "There are no sandbox changes to commit." });
+const MAX_STEP_OUTPUT_BYTES = 200_000;
+const RECORD_STEPS = `
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+step() {
+  name=$1 code=1
+  shift
+  { git "$@" 2> "$dir/err"; echo "$?" > "$dir/code"; } | { head -c ${MAX_STEP_OUTPUT_BYTES}; cat > /dev/null; } | LC_ALL=C tr -d '\\000' > "$dir/out" &&
+    read -r code < "$dir/code"
+  {
+    printf '%s\\0%s\\0' "$name" "$code"
+    cat "$dir/out"
+    printf '\\0'
+    head -c ${MAX_STEP_OUTPUT_BYTES} "$dir/err" | LC_ALL=C tr -d '\\000'
+    printf '\\0'
+  } >> "$dir/steps"
+  return "$code"
+}`;
 
-  yield* stageChanges(repo);
-  const branch = yield* namedBranch(repo);
-  const stat = (yield* repo.git("diff --cached --stat")).output.trim();
-  const patch = (yield* repo.git("diff --cached --no-ext-diff --unified=3")).output.trim();
-  const recentSubjects = subjectsFrom(yield* repo.git(RECENT_SUBJECTS, { allowFailure: true }));
-  return { branch, status, diff: [stat, patch].filter(Boolean).join("\n"), recentSubjects };
+type CommitStep = "branch" | "status" | "stage" | "unstage" | "stat" | "patch" | "subjects" | "check";
+
+const prepareCommitScript = (expectedBranch: string) => {
+  const step = (name: CommitStep, args: string) => `step ${name} ${args}`;
+  return `{
+  ${step("branch", "branch --show-current")} &&
+  [ "$(cat "$dir/out")" = ${shellQuote(expectedBranch)} ] &&
+  ${step("status", "status --porcelain")} &&
+  [ -s "$dir/out" ] &&
+  ${step("stage", STAGE_ALL)} &&
+  ${step("unstage", UNSTAGE_ARTIFACTS)} &&
+  ${step("stat", "diff --cached --stat")} &&
+  ${step("patch", "diff --cached --no-ext-diff --unified=3")} &&
+  { ${step("subjects", RECENT_SUBJECTS)} || true; } &&
+  ${step("check", "diff --cached --check")}
+} || true
+cat "$dir/steps"`;
+};
+
+function parseSteps(stdout: string) {
+  const fields = stdout.split("\0");
+  const steps = new Map<string, GitResult>();
+  for (let index = 0; index + 4 < fields.length; index += 4) {
+    const [name = "", exitCode, stepStdout = "", stderr] = fields.slice(index, index + 4);
+    steps.set(name, {
+      exitCode: Number(exitCode),
+      stdout: stepStdout,
+      output: sandboxCommandOutput({ stdout: stepStdout, stderr }),
+    });
+  }
+  return (name: CommitStep) => steps.get(name);
+}
+
+export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo, expectedBranch: string) {
+  const step = parseSteps(yield* repo.script(RECORD_STEPS, prepareCommitScript(expectedBranch), undefined, repo.path));
+  for (const name of ["branch", "status", "stage", "unstage", "stat", "patch"] as const) {
+    const result = step(name);
+    if (result && result.exitCode !== 0) return yield* gitFailure(result.output, repo.redact);
+  }
+  const text = (name: CommitStep) => step(name)?.stdout.trim() ?? "";
+  const check = step("check");
+  if (text("branch") === expectedBranch && text("status") && !check) return yield* gitFailure("", repo.redact);
+  const diagnostics = repo.redact(check?.output ?? "");
+  if (check && check.exitCode !== 0) {
+    return yield* new SandboxGitCommandError({ message: "Git validation found whitespace or conflict-marker errors.", diagnostics });
+  }
+  const subjects = step("subjects");
+  return {
+    branch: text("branch"),
+    hasChanges: Boolean(text("status")),
+    status: text("status"),
+    diff: [text("stat"), text("patch")].filter(Boolean).join("\n"),
+    recentSubjects: subjects ? subjectsFrom(subjects) : "",
+    diagnostics: diagnostics || undefined,
+  };
 });
 
 export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRepo, options: {
@@ -349,15 +416,6 @@ export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo
     repo.git("status --porcelain"),
   ], { concurrency: "unbounded" });
   return { branch, commitSha, hasChanges: Boolean(status.output.trim()) };
-});
-
-export const validateStagedChanges = Effect.fn("validateStagedChanges")(function* (repo: SandboxRepo) {
-  const result = yield* repo.git("diff --cached --check", { allowFailure: true });
-  const diagnostics = repo.redact(result.output);
-  if (result.exitCode !== 0) {
-    return yield* new SandboxGitCommandError({ message: "Git validation found whitespace or conflict-marker errors.", diagnostics });
-  }
-  return { diagnostics: diagnostics || undefined };
 });
 
 export interface PushTarget {

@@ -7,7 +7,7 @@ import type { MachineToolOutput } from "@autopr/shared/deferred-tool-content";
 import type { Provider } from "@opencoredev/sandbox-sdk/provider";
 import { asSchema } from "ai";
 import { Effect } from "effect";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, onTestFinished } from "vite-plus/test";
 
 import { hostProvider, hostSession } from "../test/host";
 import { OUTPUT_BYTES, OUTPUT_LINES } from "./guest";
@@ -40,6 +40,7 @@ function counted(calls: string[]): Provider {
 
 const machine = Effect.gen(function* () {
   const dir = mkdtempSync(join(tmpdir(), "autopr-tools-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const calls: string[] = [];
   const tools = yield* machineTools(yield* Effect.promise(() => hostSession(dir, counted(calls))));
   const call = (name: string, input: unknown, toolCallId = "call-1") => Effect.promise(async () => {

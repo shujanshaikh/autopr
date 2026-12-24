@@ -1,7 +1,7 @@
 import { countPatchLines, encodeThreadDiffScope, type ThreadDiffEntry, type ThreadDiffScope } from "@autopr/shared/thread-diff";
 import { threadApi } from "@autopr/shared/web-api";
 import type { ThreadGitStatus } from "@autopr/backend/convex/lib/gitStatus";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
@@ -11,6 +11,10 @@ import type { ThreadDiff, ThreadGitFileDiff } from "@autopr/runner/git-status";
 
 export function threadGitStatusQueryKey(projectId: string, threadId: string) {
   return ["thread", projectId, threadId, "git-status"] as const;
+}
+
+export function threadGitMutationKey(projectId: string, threadId: string) {
+  return ["thread", projectId, threadId, "git-mutation"] as const;
 }
 
 export function resolveThreadBranchLabel(options: {
@@ -41,12 +45,16 @@ export function useThreadGitStatus(options: {
   const persistedStatusIsOutdated = invalidatedAt !== undefined
     && invalidatedAt > (persistedStatus?.checkedAt ?? 0);
 
+  const gitMutationPending = useIsMutating({
+    mutationKey: threadGitMutationKey(options.projectId, options.threadId),
+  }) > 0;
+
   return useQuery({
     queryKey: [
       ...threadGitStatusQueryKey(options.projectId, options.threadId),
       invalidatedAt ?? 0,
     ],
-    enabled: options.enabled,
+    enabled: options.enabled && !gitMutationPending,
     queryFn: async () => {
       const body = await fetchJson<{ status?: ThreadGitStatus }>(
         threadApi(options.projectId, options.threadId, "?gitStatus=1"),

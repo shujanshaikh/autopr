@@ -6,7 +6,7 @@
 
 - Deleting a thread machine deletes its feature branch, so deletion requires a clean checkout whose commits are all pushed.
 - Branch-name clash checks compare lowercase names, so refs stay distinct on case-insensitive filesystems (`packages/backend/convex/lib/threadWorktree.ts`).
-- The `GIT_ASKPASS` helper for server Git operations answers only the exact `https://github.com` prompts, so a remote repointed to another host never receives the token (`apps/web/src/lib/sandbox-git-server.ts`).
+- The `GIT_ASKPASS` helper for server Git operations answers only the exact `https://github.com` prompts, so a remote repointed to another host never receives the token (`packages/runner/src/repo.ts`).
 - The Autopr GitHub App needs "Expire user authorization tokens" turned on, so user tokens carry a refresh token and expire.
 - Disconnecting revokes the access token, not the whole grant, so a token issued by a concurrent reconnect survives and reconnecting skips the consent screen (`apps/web/src/lib/github-app-user-server.ts`).
 - Refreshes take turns under a Vault lease, because GitHub invalidates both the old refresh token and the old access token on every refresh.
