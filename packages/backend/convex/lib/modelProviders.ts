@@ -3,7 +3,8 @@ export type ModelProvider = {
   kind: "lab" | "gateway" | "host";
   keyPage: string;
   keyPrefixes?: readonly string[];
-  modelsDev?: { id: string; defaultModel?: string; utilityModel?: string };
+  modelsDev?: { id: string; defaultModel?: string; utilityModel?: string; skip?: RegExp };
+  defaultApi?: "chat" | "responses";
 };
 
 export const PROVIDER_KINDS = { lab: "Model makers", gateway: "Gateways", host: "Inference hosts" } as const satisfies Record<ModelProvider["kind"], string>;
@@ -149,6 +150,13 @@ const PROVIDERS = {
     kind: "gateway",
     keyPage: "https://llmgateway.io/dashboard",
     modelsDev: { id: "llmgateway", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5" },
+  },
+  opencode: {
+    label: "OpenCode Zen",
+    kind: "gateway",
+    keyPage: "https://opencode.ai/console",
+    modelsDev: { id: "opencode", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5", skip: /-free$/ },
+    defaultApi: "chat",
   },
 } as const satisfies Record<string, ModelProvider>;
 

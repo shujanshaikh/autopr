@@ -1,26 +1,31 @@
 import "@tanstack/react-start/server-only";
 
 import { createAlibaba } from "@ai-sdk/alibaba";
+import { anthropicModelCapabilities, createAnthropic } from "@ai-sdk/anthropic";
 import { createCerebras } from "@ai-sdk/cerebras";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
+import { createGoogle } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createMeta } from "@ai-sdk/meta";
 import { createMistral } from "@ai-sdk/mistral";
 import { createMoonshotAI } from "@ai-sdk/moonshotai";
+import { createOpenAI } from "@ai-sdk/openai";
 import { OpenAICompatibleChatLanguageModel } from "@ai-sdk/openai-compatible";
 import { createXai } from "@ai-sdk/xai";
 import { createZai } from "@ai-sdk/zai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
+import { defaultSettingsMiddleware, wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } from "ai";
+import type { ModelApi } from "#/lib/models-dev-server";
 import { z } from "zod";
 
 export interface HostedSelection {
   readonly model: string;
   readonly reasoningEffort?: ReasoningEffort | undefined;
   readonly cacheKey?: string | undefined;
+  readonly api?: ModelApi | undefined;
 }
 
 export function modelFamily(modelId: string): HarnessModel["family"] {
@@ -106,10 +111,12 @@ const ErrorBody = z.union([
   z.object({ detail: z.string() }).transform(({ detail }) => ({ error: { message: detail } })),
 ]);
 
-const compatible = (baseURL: string): HostedModel => (selection, apiKey) => hosted(new OpenAICompatibleChatLanguageModel(selection.model, {
+type Headers = Record<string, string>;
+
+const compatible = (baseURL: string, headers: Headers = {}): HostedModel => (selection, apiKey) => hosted(new OpenAICompatibleChatLanguageModel(selection.model, {
   provider: "hosted.chat",
   url: ({ path }) => `${baseURL}${path}`,
-  headers: () => ({ authorization: `Bearer ${apiKey}` }),
+  headers: () => ({ ...headers, authorization: `Bearer ${apiKey}` }),
   includeUsage: true,
   errorStructure: { errorSchema: ErrorBody, errorToMessage: ({ error }: z.infer<typeof ErrorBody>) => error.message },
 }), selection);
@@ -117,6 +124,56 @@ const compatible = (baseURL: string): HostedModel => (selection, apiKey) => host
 const fireworks = compatible("https://api.fireworks.ai/inference/v1");
 const fireworksUS = compatible("https://us.api.fireworks.ai/inference/v1");
 const fireworksModel: HostedModel = (selection, apiKey) => (/-us(?:-|$)/.test(selection.model) ? fireworksUS : fireworks)(selection, apiKey);
+
+const MAX_OUTPUT_TOKENS = 32_000;
+const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } } as const;
+
+interface MixedApis {
+  readonly chat: string;
+  readonly responses: string;
+  readonly anthropic?: string;
+  readonly google?: string;
+  readonly headers?: Headers;
+}
+
+function mixedModel(selection: HostedSelection, apiKey: string, { headers, ...urls }: MixedApis): HarnessModel {
+  const { model, cacheKey, reasoningEffort, api = "chat" } = selection;
+  const baseURL = urls[api];
+  if (api === "chat" || !baseURL) return compatible(urls.chat, headers)(selection, apiKey);
+  const settings = { apiKey, baseURL, ...(headers ? { headers } : {}) };
+  if (api === "anthropic") {
+    const claude = createAnthropic(settings)(model);
+    return {
+      ...hosted(anthropicModelCapabilities(model) ? claude : wrapLanguageModel({
+        model: claude,
+        middleware: defaultSettingsMiddleware({ settings: { maxOutputTokens: MAX_OUTPUT_TOKENS } }),
+      }), selection),
+      replayReasoning: false,
+      instructionOptions: CACHED,
+      historyOptions: CACHED,
+    };
+  }
+  if (api === "google") {
+    return { ...hosted(createGoogle(settings)(model), selection), providerOptions: { google: { thinkingConfig: { includeThoughts: true } } } };
+  }
+  return {
+    ...hosted(createOpenAI(settings).responses(model), selection),
+    replayReasoning: false,
+    providerOptions: { openai: {
+      store: false,
+      ...(cacheKey ? { promptCacheKey: cacheKey } : {}),
+      ...(reasoningEffort && !model.startsWith("gpt-") ? { forceReasoning: true, systemMessageMode: "system" } : {}),
+    } },
+  };
+}
+
+const openCode = (root: string): HostedModel => (selection, apiKey) => mixedModel(selection, apiKey, {
+  chat: `${root}/openai/v1`,
+  responses: `${root}/openai/v1`,
+  anthropic: `${root}/anthropic/v1`,
+  google: `${root}/google/v1beta`,
+  headers: { "User-Agent": "autopr", "x-opencode-session": selection.cacheKey ?? crypto.randomUUID() },
+});
 
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
@@ -139,4 +196,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   huggingface: compatible("https://router.huggingface.co/v1"),
   "ollama-cloud": compatible("https://ollama.com/v1"),
   llmgateway: compatible("https://api.llmgateway.io/v1"),
+  opencode: openCode("https://opencode.ai/inference"),
 };

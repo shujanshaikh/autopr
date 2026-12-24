@@ -16,6 +16,7 @@ import { CHATGPT_RESOURCE, chatGPTModels, chatGPTSession, codexConfig, handleCha
 import type { WorkOSClient } from "#/lib/workos-client";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { HOSTED_MODELS } from "#/lib/hosted-model-server";
+import { modelApi, type ModelApi } from "#/lib/models-dev-server";
 import { activeChatGPT, providersWithKeys, readHarnessKeys, requireHarnessKey, updateChatGPT, type ChatGPTSession } from "#/lib/harness-keys-server";
 
 export interface ModelSelection {
@@ -24,6 +25,7 @@ export interface ModelSelection {
   readonly reasoningEffort?: ReasoningEffort | undefined;
   readonly chatGPTSessionId?: string | undefined;
   readonly cacheKey?: string | undefined;
+  readonly api?: ModelApi | undefined;
 }
 
 type ModelUse = "agent" | "utility";
@@ -218,7 +220,7 @@ export const userModel = Effect.fn("userModel")(function* (userId: string, selec
     return yield* planModel(userId, session, selection);
   }
   const key = yield* requireHarnessKey(yield* readHarnessKeys(userId), selection.provider);
-  return providerModel(selection, key);
+  return providerModel({ ...selection, api: yield* modelApi(selection.provider, selection.model) }, key);
 });
 
 type UtilityModel = HarnessModel & { stream?: boolean };
@@ -237,5 +239,7 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
   const catalog = yield* modelCatalog([provider]);
   const model = catalogModel(catalog, provider, catalog[provider]?.utilityModel);
   const key = keys[provider];
-  return model && key ? Option.some<UtilityModel>(providerModel({ provider, model: model.id }, key, "utility")) : Option.none<UtilityModel>();
+  if (!model || !key) return Option.none<UtilityModel>();
+  const api = yield* modelApi(provider, model.id);
+  return Option.some<UtilityModel>(providerModel({ provider, model: model.id, api }, key, "utility"));
 });
