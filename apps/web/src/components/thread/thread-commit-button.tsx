@@ -47,6 +47,7 @@ import {
   type ThreadGitAction,
 } from "@autopr/backend/convex/lib/threadGitActions";
 import {
+  threadGitMutationKey,
   threadGitStatusQueryKey,
   useThreadGitStatus,
 } from "#/lib/thread-git-status-query";
@@ -498,6 +499,7 @@ export function ThreadCommitButton({
   const [dialogAction, setDialogAction] = useState<CommitDialogAction | null>(null);
   const [commitMessageDraft, setCommitMessageDraft] = useState("");
   const [activeOperationId, setActiveOperationId] = useState<string>();
+  const [awaitingStatusFor, setAwaitingStatusFor] = useState<string>();
   const queryClient = useQueryClient();
   const gitStatusQuery = useThreadGitStatus({
     projectId,
@@ -512,7 +514,7 @@ export function ThreadCommitButton({
   const activeOperation = selectActiveOperation(latestOperation, activeOperationId);
 
   const mutation = useMutation<GitActionResponse, Error, GitActionVariables>({
-    mutationKey: ["thread", projectId, threadId, "git-mutation"],
+    mutationKey: threadGitMutationKey(projectId, threadId),
     mutationFn: async ({ action, commitMessage, operationId }) => {
       return fetchJson<GitActionResponse>(
         threadApi(projectId, threadId),
@@ -528,14 +530,19 @@ export function ThreadCommitButton({
       setCommitMessageDraft("");
     },
     onSettled: async () => {
-      await queryClient.refetchQueries({ queryKey: statusQueryKey, type: "active" });
+      setAwaitingStatusFor(threadId);
+      await queryClient.cancelQueries({ queryKey: statusQueryKey });
+      await queryClient.invalidateQueries({ queryKey: statusQueryKey });
     },
   });
 
-  const busy = mutation.isPending || activeOperation?.status === "running";
+  const awaitingStatus = awaitingStatusFor === threadId;
+  if (awaitingStatus && !mutation.isPending && !gitStatusQuery.isFetching) setAwaitingStatusFor(undefined);
+  const working = mutation.isPending || awaitingStatus;
+  const busy = working || activeOperation?.status === "running";
   const activeAction = busy ? mutation.variables?.action ?? dialogAction : dialogAction;
-  const result = mutation.data;
-  const error = mutation.error?.message;
+  const result = working ? undefined : mutation.data;
+  const error = working ? undefined : mutation.error?.message;
 
   const runAction = (action: ThreadGitAction) => {
     const availability = resolution.actions[action];
@@ -585,7 +592,7 @@ export function ThreadCommitButton({
   };
 
   const primaryModel = primaryButtonModel(resolution, status, disabled, busy);
-  const busyAction = mutation.isPending ? mutation.variables?.action : activeOperation?.requestedAction;
+  const busyAction = working ? mutation.variables?.action : activeOperation?.requestedAction;
   const progressAction = activeOperation?.requestedAction ?? activeAction;
   const hasAction = busy || threadGitActions.some((action) => resolution.actions[action].enabled);
   const progressVisible = progressOpen && hasOperationActivity(activeOperation, busy, result, error);
@@ -623,7 +630,7 @@ export function ThreadCommitButton({
           progressAction={progressAction}
           result={result}
           error={error}
-          retrying={mutation.isPending}
+          retrying={working}
           onRetry={retryOperation}
           onDismiss={() => setProgressOpen(false)}
         />
