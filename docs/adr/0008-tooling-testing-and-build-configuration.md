@@ -9,3 +9,4 @@
 - Under `VITEST`, `apps/web/vite.config.ts` loads only `viteReact()`, because Nitro inlines React's CJS entry and leaves a server handle open.
 - The web dev watcher ignores `.trigger/**`, because Trigger.dev rewrites `active-runs.json` and the reloads sever live streams.
 - Prose comments are banned by the `autopr/no-comments` lint. Decisions go to `docs/adr/`, and workarounds become issues.
+- `pnpm check` and `pnpm test` run through Turborepo, which skips work whose inputs passed before, in this worktree or any other. The installed lockfile is an input, so a stale `node_modules` never records a pass for the new one. CI keeps no cache and always runs everything.
