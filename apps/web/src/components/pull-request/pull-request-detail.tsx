@@ -41,6 +41,7 @@ import type {
 import {
   prefetchProjectPullRequestFiles,
   useMergePullRequest,
+  usePrefetchProjectPullRequestTimeline,
   useProjectPullRequest,
   useProjectPullRequestTimeline,
 } from "#/lib/project-pull-requests";
@@ -422,6 +423,7 @@ export function PullRequestDetail({
   const [tab, setTab] = useState<DetailTab>("overview");
   const queryClient = useQueryClient();
   const query = useProjectPullRequest(projectId, number);
+  usePrefetchProjectPullRequestTimeline(projectId, number);
   const merge = useMergePullRequest(projectId, number);
   const fetches = useIsFetching({ queryKey: ["project", projectId, "pull", number], predicate: (query) => query.getObserversCount() > 0 });
   const detail = query.data?.pullRequest;

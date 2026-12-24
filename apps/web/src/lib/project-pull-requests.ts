@@ -1,5 +1,5 @@
 import { projectApi } from "@autopr/shared/web-api";
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useMutation, usePrefetchQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
   GithubMergeMethod,
@@ -59,12 +59,22 @@ export function useProjectPullRequestFiles(projectId: string, number: number, he
   return useQuery(pullRequestFilesQuery(projectId, number, headSha));
 }
 
-export function useProjectPullRequestTimeline(projectId: string, number?: number) {
-  return useQuery({
+function pullRequestTimelineQuery(projectId: string, number: number) {
+  return queryOptions({
     queryKey: ["project", projectId, "pull", number, "timeline"],
-    enabled: number !== undefined,
-    queryFn: () => fetchJson<{ timeline: GithubPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number!, "timeline")),
+    queryFn: () => fetchJson<{ timeline: GithubPullRequestTimelineItem[] }>(pullRequestUrl(projectId, number, "timeline")),
   });
+}
+
+export function usePrefetchProjectPullRequestTimeline(projectId: string, number: number) {
+  const queryCache = useQueryClient().getQueryCache();
+  const query = pullRequestTimelineQuery(projectId, number);
+  const isShown = () => queryCache.find({ queryKey: query.queryKey, type: "active" }) !== undefined;
+  usePrefetchQuery({ ...query, retry: (failures) => failures < 3 && isShown() });
+}
+
+export function useProjectPullRequestTimeline(projectId: string, number: number) {
+  return useQuery(pullRequestTimelineQuery(projectId, number));
 }
 
 export function useProjectPullRequestChecks(
