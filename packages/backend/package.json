@@ -21,6 +21,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@autopr/config": "workspace:*",
     "@effect/vitest": "catalog:",
     "@types/node": "^24.3.0",
     "typescript": "catalog:",

@@ -1,3 +1,4 @@
+import { testProjects } from "@autopr/config/test-projects";
 import { defineConfig } from "vite-plus";
 import { devtools } from "@tanstack/devtools-vite";
 import type { PluginOption } from "vite-plus";
@@ -21,7 +22,10 @@ const config = defineConfig({
     },
   },
   worker: { format: "es" },
-  test: { server: { deps: { inline: ["@effect/vitest"] } } },
+  test: {
+    projects: testProjects(import.meta.dirname, "src"),
+    server: { deps: { inline: ["@effect/vitest"] } },
+  },
   plugins:
     process.env.VITEST === "true"
       ? [react()]

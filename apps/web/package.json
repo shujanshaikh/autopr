@@ -59,6 +59,7 @@
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
+    "@autopr/config": "workspace:*",
     "@babel/core": "^7.29.7",
     "@effect/vitest": "catalog:",
     "@rolldown/plugin-babel": "^0.2.4",
