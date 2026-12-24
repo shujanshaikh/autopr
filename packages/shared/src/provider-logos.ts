@@ -102,4 +102,8 @@ export const PROVIDER_LOGOS = {
     viewBox: "0 0 24 24",
     paths: [{ d: "M15.6 17.4H8.4v-7.2h7.2z", opacity: .4 }, { d: "M15.6 6.6H8.4v10.8h7.2zM19.2 21H4.8V3h14.4z" }],
   },
+  "opencode-go": {
+    viewBox: "0 0 24 24",
+    paths: [{ d: "M15.6 17.4H8.4v-7.2h7.2z", opacity: .4 }, { d: "M15.6 6.6H8.4v10.8h7.2zM19.2 21H4.8V3h14.4z" }],
+  },
 } as const satisfies Record<string, ProviderLogoShape>;

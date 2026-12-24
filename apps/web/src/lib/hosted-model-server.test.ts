@@ -315,3 +315,13 @@ describe("OpenCode Zen", () => {
     expect((await requestOf("opencode", "qwen3.8-flash", undefined, "anthropic")).body).toMatchObject({ max_tokens: 32_000 });
   });
 });
+
+describe("OpenCode Go", () => {
+  it("uses the plan's own address and names the app and session", async () => {
+    const { url, headers } = await requestOf("opencode-go", "glm-5.4", "max", "chat");
+    expect(url).toBe("https://opencode.ai/inference/go/openai/v1/chat/completions");
+    expect(headers.get("user-agent")).toContain("autopr");
+    expect(headers.get("x-opencode-session")).toBe("thread-1");
+    expect((await requestOf("opencode-go", "qwen4-max", "high", "anthropic")).url).toBe("https://opencode.ai/inference/go/anthropic/v1/messages");
+  });
+});
