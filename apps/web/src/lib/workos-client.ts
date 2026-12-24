@@ -16,6 +16,10 @@ export class WorkOSError extends Schema.TaggedError<WorkOSError>()("WorkOSError"
       cause,
     });
   }
+
+  get isRefusal() {
+    return this.status !== undefined && this.status >= 400 && this.status < 500 && this.status !== 429;
+  }
 }
 
 const notConfigured = (message: string) => new WorkOSError({ message });

@@ -19,7 +19,7 @@ vi.mock("@trigger.dev/sdk", () => ({
 vi.mock("#/lib/thread-machine-server", () => ({
   prepareThreadMachine: () => fakes.machine,
 }));
-vi.mock("#/lib/harness-catalog-server", async () => {
+vi.mock("@autopr/runner/model-catalog", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
   const catalog = parseModelCatalog({

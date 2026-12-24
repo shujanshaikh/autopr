@@ -14,7 +14,7 @@ import {
   threadSandbox,
 } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { openInspectedSandboxRepo } from "#/lib/sandbox-git-server";
+import { openInspectedSandboxRepo } from "@autopr/runner/repo";
 import { readThreadDirectory, readThreadFile, readThreadFiles } from "#/lib/thread-files-server";
 
 type ThreadParams = { projectId: string; threadId: string };

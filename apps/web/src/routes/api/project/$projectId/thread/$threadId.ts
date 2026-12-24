@@ -29,9 +29,9 @@ import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
 import { loadPullRequestChecksSummary } from "#/lib/pull-request-ci-server";
-import { openInspectedSandboxRepo } from "#/lib/sandbox-git-server";
+import { openInspectedSandboxRepo } from "@autopr/runner/repo";
 import { ThreadGitMutationConflictError } from "#/lib/thread-git-mutation-server";
-import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "#/lib/thread-git-status-server";
+import { emptyThreadGitStatus, readThreadDiff, readThreadGitFileDiff, readThreadGitStatus } from "@autopr/runner/git-status";
 import { gitConflictResponse, pullThreadBranch, runThreadGitWorkflow } from "#/lib/thread-git-workflow-server";
 import { nameThread } from "#/lib/thread-naming-server";
 

@@ -10,7 +10,7 @@ import { Sandboxes } from "@autopr/agent/sandbox";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 
-import type { SandboxRepo } from "./sandbox-git-server";
+import type { SandboxRepo } from "@autopr/runner/repo";
 import { readThreadDirectory, readThreadFile, readThreadFiles } from "./thread-files-server";
 
 function localRepo(path: string): SandboxRepo {

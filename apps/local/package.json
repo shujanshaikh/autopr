@@ -1,0 +1,28 @@
+{
+  "name": "@autopr/local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "compile": "node scripts/compile.mjs",
+    "check-types": "tsc --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@autopr/agent": "workspace:*",
+    "@autopr/backend": "workspace:*",
+    "@autopr/runner": "workspace:*",
+    "@autopr/shared": "workspace:*",
+    "@opencoredev/sandbox-sdk": "1.4.0",
+    "ai": "^7.0.183",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@autopr/config": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "^20",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

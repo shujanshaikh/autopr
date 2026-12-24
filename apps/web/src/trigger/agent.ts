@@ -7,9 +7,12 @@ import {
   pilotInstructions,
   prepareTurnMachine,
   replayChunks,
+  requestText,
   resumableParts,
   startAgentLoop,
   subagentInstructions,
+  turnContext,
+  workspacePreamble,
   type HarnessModel,
   type LoopUsage,
 } from "@autopr/agent";
@@ -18,6 +21,8 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_RUN_RECOVERIES } from "@autopr/backend/convex/lib/agentRun";
 import type { RunOutcome } from "@autopr/backend/convex/lib/autopilot";
 import { MAX_CREW_THREADS } from "@autopr/backend/convex/lib/pilot";
+import { displayAgentError } from "@autopr/shared/agent-error";
+import { sanitizeStoppedAssistantParts } from "@autopr/shared/assistant-parts";
 import { getAssistantRunCost, getAssistantRunUsage } from "@autopr/shared/assistant-message-metadata";
 import { threadArtifactsDir } from "@autopr/shared/workspace-artifacts";
 import { idempotencyKeys, runs, task, tasks } from "@trigger.dev/sdk";
@@ -27,15 +32,13 @@ import { Cause, Clock, Duration, Effect, Exit, Fiber, Predicate, Ref, Schedule, 
 
 import { makeAgentTurnDrive } from "#/lib/agent-drive";
 import { userModel } from "#/lib/agent-model-server";
-import { displayAgentError } from "#/lib/agent-run-issue";
 import { agentRunIssueFromError } from "#/lib/agent-run-issue-server";
 import { turnTools } from "#/lib/agent-tools-server";
 import { type AutopilotRunFinished, releaseAutopilotPublishAs } from "#/lib/autopilot-server";
 import { triggerAutopilotAfterRun } from "#/lib/autopilot-trigger";
-import { sanitizeStoppedAssistantParts, toUIMessage } from "#/lib/chat-messages";
+import { toUIMessage } from "#/lib/chat-messages";
 import { turnRunMetrics } from "#/lib/harness-metrics";
-import { requestText, turnContext, workspacePreamble } from "#/lib/harness-prompt";
-import { modelListing, stepCost } from "#/lib/model-price-server";
+import { modelListing, stepCost } from "@autopr/runner/model-prices";
 import { pilotBaseNote } from "#/lib/pilot-server";
 import { triggerPilotWake } from "#/lib/pilot-trigger";
 import { triggerSubagentWake } from "#/lib/subagent-trigger";

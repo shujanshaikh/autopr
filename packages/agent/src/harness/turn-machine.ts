@@ -23,7 +23,7 @@ export const prepareTurnMachine = Effect.fn("prepareTurnMachine")(function* <E>(
     Effect.orElseSucceed(loadProjectInstructions(session), () => []),
     mount ? Effect.orElseSucceed(loadDriveInstructions(session, mount), () => []) : Effect.succeed([]),
     Effect.orElseSucceed(discoverSkills(session, mount?.root, mount?.pilotRole !== undefined), () => []),
-    runWorkspaceSetup(session).pipe(Effect.tap(() => turn === "resumed" ? Effect.void : Effect.ignore(snapshotTurn(session, turn), { log: "Warn" }))),
+    (session.local ? Effect.succeed({ status: "none" as const }) : runWorkspaceSetup(session)).pipe(Effect.tap(() => turn === "resumed" ? Effect.void : Effect.ignore(snapshotTurn(session, turn), { log: "Warn" }))),
   ], { concurrency: "unbounded" });
   return { drive: Option.getOrUndefined(mounted), projectInstructions, driveInstructions, skills, workspaceSetup };
 });

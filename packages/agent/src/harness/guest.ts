@@ -1,7 +1,9 @@
+import fs from "node:fs";
 import { posix } from "node:path";
 
 import { Effect, Option, Schema } from "effect";
 
+import { localPath } from "../local/path";
 import type { SandboxSession } from "../sandbox/handle";
 import { SANDBOX_HOME } from "../sandbox/repo-path";
 import { sdkCall } from "../sandbox/sdk-attach";
@@ -24,9 +26,37 @@ process.on("uncaughtException", (error) => fail(String(error.message)));
 const decodeFailure = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ failure: Schema.String })));
 
 export function machinePath(session: SandboxSession, path = ".") {
+  if (session.local) return localPath(session.local.host, session.workDir, path);
   if (path === "~" || path.startsWith("~/")) return posix.join(SANDBOX_HOME, path.slice(1));
   return posix.resolve(session.workDir, path);
 }
+
+class ScriptEnded extends Error {}
+
+const runScriptHere = (script: string, payload: object) => Effect.try({
+  try: () => {
+    let result = { header: "{}", body: "" };
+    let failure: string | undefined;
+    const say = (header: object, body = "") => {
+      result = { header: JSON.stringify(header), body };
+    };
+    const exit = () => {
+      throw new ScriptEnded();
+    };
+    const fail = (reason: string) => {
+      failure = reason;
+      exit();
+    };
+    try {
+      new Function("fs", "input", "say", "fail", "process", script)(fs, payload, say, fail, { exit });
+    } catch (error) {
+      if (!(error instanceof ScriptEnded)) throw error;
+    }
+    if (failure !== undefined) throw new Error(failure);
+    return result;
+  },
+  catch: (error) => new ToolFailed({ message: error instanceof Error ? error.message : String(error) }),
+});
 
 export const runGuestScript = Effect.fnUntraced(function* (
   session: SandboxSession,
@@ -34,6 +64,7 @@ export const runGuestScript = Effect.fnUntraced(function* (
   payload: object,
   onMissingRuntime?: { header: string; body: string },
 ) {
+  if (session.local) return yield* runScriptHere(script, payload);
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
   const inline = encoded.length <= INLINE_PAYLOAD_CHARS;
   const result = yield* sdkCall(session.sandbox.id, (signal) => session.sdk.run(

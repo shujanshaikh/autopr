@@ -1,7 +1,7 @@
 import { threadApi } from "@autopr/shared/web-api";
 import { fetchJson } from "#/lib/fetch-json";
 import { encodeThreadDiffScope, type ThreadDiffScope } from "@autopr/shared/thread-diff";
-import type { ThreadDiff, ThreadDiffRead, ThreadGitFileDiff } from "#/lib/thread-git-status-server";
+import type { ThreadDiff, ThreadDiffRead, ThreadGitFileDiff } from "@autopr/runner/git-status";
 
 export async function fetchThreadGitFileDiff(options: {
   projectId: string;

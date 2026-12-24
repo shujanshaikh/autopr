@@ -30,7 +30,7 @@
         "$TURBO_DEFAULT$",
         "node_modules/.pnpm/lock.yaml",
         "{apps,packages}/**",
-        "!{apps,packages}/**/{node_modules,.output,.vercel,.trigger,.expo,.tanstack,.turbo,dist,build,coverage}/**",
+        "!{apps,packages}/**/{node_modules,.output,.vercel,.trigger,.expo,.tanstack,.turbo,target,dist,build,coverage}/**",
         "!**/*.md"
       ]
     },

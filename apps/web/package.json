@@ -21,6 +21,7 @@
     "@ai-sdk/react": "^4.0.188",
     "@autopr/agent": "workspace:*",
     "@autopr/backend": "workspace:*",
+    "@autopr/runner": "workspace:*",
     "@autopr/shared": "workspace:*",
     "@autopr/ui": "workspace:*",
     "@convex-dev/r2": "^0.10.1",

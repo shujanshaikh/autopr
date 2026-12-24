@@ -160,16 +160,16 @@ export function parseGitStatusPorcelainV2(output: string): ParsedGitStatus {
 
     const ordinary = /^1 ([^ ]+) (?:[^ ]+ ){6}(.*)$/.exec(record);
     if (ordinary) {
-      changedFiles.push({ path: ordinary[2], ...fileStatuses(ordinary[1]) });
+      changedFiles.push({ path: ordinary[2]!, ...fileStatuses(ordinary[1]!) });
       continue;
     }
 
     const renamed = /^2 ([^ ]+) (?:[^ ]+ ){7}(.*)$/.exec(record);
     if (renamed) {
       changedFiles.push({
-        path: renamed[2],
+        path: renamed[2]!,
         originalPath: records[index + 1] || undefined,
-        ...fileStatuses(renamed[1]),
+        ...fileStatuses(renamed[1]!),
       });
       index += 1;
       continue;
@@ -177,7 +177,7 @@ export function parseGitStatusPorcelainV2(output: string): ParsedGitStatus {
 
     const unmerged = /^u ([^ ]+) (?:[^ ]+ ){8}(.*)$/.exec(record);
     if (unmerged) {
-      changedFiles.push({ path: unmerged[2], ...fileStatuses(unmerged[1]) });
+      changedFiles.push({ path: unmerged[2]!, ...fileStatuses(unmerged[1]!) });
     }
   }
 
@@ -199,7 +199,7 @@ export function parseGitNumstat(output: string) {
     if (!line) continue;
     const match = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
     if (!match || match[1] === "-" || match[2] === "-") continue;
-    stats.set(match[3], { additions: Number(match[1]), deletions: Number(match[2]) });
+    stats.set(match[3]!, { additions: Number(match[1]), deletions: Number(match[2]) });
   }
 
   return stats;

@@ -25,7 +25,7 @@ import { ConvexServer } from "#/lib/convex-server";
 import {
   generateCommitMessage,
   generatePullRequestContent,
-} from "#/lib/generated-git-metadata";
+} from "@autopr/runner/git-text";
 import { userGitConventions } from "#/lib/git-conventions-server";
 import {
   executeResumableGitWorkflow,
@@ -45,13 +45,14 @@ import {
   readPullRequestContext,
   SandboxGitCommandError,
   SandboxNoChangesError,
-} from "#/lib/sandbox-git-server";
+} from "@autopr/runner/repo";
+import { generateHarnessText } from "#/lib/harness-text-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
 
 const SCREENSHOT_UPLOAD_TIMEOUT = Duration.seconds(30);
 
-type MetadataServices = Effect.Services<ReturnType<typeof generatePullRequestContent>>;
+type MetadataServices = Effect.Services<ReturnType<typeof generateHarnessText>>;
 
 export type GitWorkflowRequest = {
   operationId: string;
@@ -261,7 +262,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
     const baseBranch = workspace.baseBranch;
     const fallbackTitle = thread.title && thread.title !== DEFAULT_THREAD_TITLE ? thread.title : "Update project changes";
     const phases = phasesForGitWorkflowAction(input.action);
-    const metadataContext = { projectId, threadId };
+    const metadataContext = { write: generateHarnessText, threadId };
     const github = yield* GithubApi;
 
     const handlers: GitWorkflowPhaseHandlers<unknown, HttpServerRequest.HttpServerRequest | MetadataServices> = {
@@ -310,8 +311,7 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         if (inspected.hasChanges) {
           const result = yield* commitStagedChanges(repo, {
             commitMessage,
-            authorName: access.author.name,
-            authorEmail: access.author.email,
+            author: access.author,
           });
           commitSha = result.commitSha;
           diagnostics = result.diagnostics;

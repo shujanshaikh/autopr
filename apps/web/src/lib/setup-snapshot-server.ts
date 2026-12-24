@@ -16,7 +16,7 @@ import { Clock, Effect, Option } from "effect";
 import { asServer } from "#/lib/autopilot-server";
 import { ConvexServer } from "#/lib/convex-server";
 import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
-import { openSandboxRepo } from "#/lib/sandbox-git-server";
+import { openSandboxRepo } from "@autopr/runner/repo";
 import { setupScriptHash } from "#/lib/thread-checkout-server";
 
 export interface SetupSnapshotRequest {

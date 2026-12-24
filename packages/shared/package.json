@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agent-error": "./src/agent-error.ts",
     "./agent-contract": "./src/agent-contract.ts",
     "./assistant-pieces": "./src/assistant-pieces.ts",
     "./assistant-message-metadata": "./src/assistant-message-metadata.ts",

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { fetchJson } from "#/lib/fetch-json";
 import { stringHash } from "#/lib/thread-diff";
 import { fetchThreadDiff } from "#/lib/thread-git-diff";
-import type { ThreadDiff, ThreadGitFileDiff } from "#/lib/thread-git-status-server";
+import type { ThreadDiff, ThreadGitFileDiff } from "@autopr/runner/git-status";
 
 export function threadGitStatusQueryKey(projectId: string, threadId: string) {
   return ["thread", projectId, threadId, "git-status"] as const;

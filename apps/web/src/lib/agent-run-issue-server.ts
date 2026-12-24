@@ -1,6 +1,7 @@
 import { Clock, Effect, Predicate } from "effect";
 
-import { displayAgentError, errorProperty, type AgentRunIssue } from "#/lib/agent-run-issue";
+import type { RunIssue as AgentRunIssue } from "@autopr/backend/convex/lib/agentRun";
+import { displayAgentError, errorProperty } from "@autopr/shared/agent-error";
 
 export const agentRunIssueFromError = Effect.fnUntraced(function* (error: unknown, runId: string, attempt: number) {
   const stepName = errorProperty(error, "stepName");

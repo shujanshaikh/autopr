@@ -4,8 +4,10 @@ export type { HarnessModel, LoopUsage, ProviderOptions, ReasoningLevel } from ".
 export { startAgentLoop, type AgentTurn, type LoopEnd, type LoopError } from "./harness/loop";
 export { ModelError } from "./harness/model-error";
 export { runHelper } from "./harness/helper";
-export { harnessSystemPrompt } from "./harness/system-prompt";
+export { guardTools, type ToolGuard, type ToolRequest, type ToolVerdict } from "./harness/guard";
+export { harnessSystemPrompt, type LocalComputer } from "./harness/system-prompt";
 export { machineTools } from "./harness/tools";
+export { requestText, turnContext, workspacePreamble, type TurnContext, type WorkspaceContext } from "./harness/turn-prompt";
 export { prepareTurnMachine, type TurnMachine } from "./harness/turn-machine";
 export { turnSnapshotCommand } from "./turn-snapshot";
 export { pilotInstructions } from "./pilot-prompt";

@@ -11,7 +11,7 @@ import { HttpServerRequest } from "effect/http";
 
 import { withSessionBoat } from "#/lib/boat-credentials";
 import { ConvexServer } from "#/lib/convex-server";
-import { redactGitDiagnostic } from "#/lib/git-diagnostics";
+import { redactGitDiagnostic } from "@autopr/runner/git-diagnostics";
 import { GithubConnectionError } from "#/lib/github-api";
 import { type ServerServices, ServerRuntime } from "#/lib/server-runtime";
 import { WORKOS_ACCESS_TOKEN_HEADER } from "#/lib/workos-access-token";
