@@ -177,8 +177,10 @@ export const overview = query({
   handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const projects = yield* dbRead((db) => db.query("projects").withIndex("by_author", (q) => q.eq("authorId", authorId)).collect());
-    const pilots = (yield* dbRead((db) => db.query("threads").withIndex("by_author", (q) => q.eq("authorId", authorId)).collect()))
-      .filter((thread) => thread.pilot);
+    const pilots = yield* dbRead((db) => db
+      .query("threads")
+      .withIndex("by_author_pilot", (q) => q.eq("authorId", authorId).gte("pilot.face", ""))
+      .collect());
     return {
       usedBytes: yield* driveUsage(authorId),
       quotaBytes: DRIVE_QUOTA_BYTES,
@@ -193,7 +195,7 @@ export const overview = query({
             description: "Your threads in this project.",
           })),
         ...pilots
-          .sort((left, right) => left.title.localeCompare(right.title))
+          .sort((left, right) => left.title.localeCompare(right.title) || left._creationTime - right._creationTime)
           .map((pilot) => ({
             drive: pilotDrive(pilot.threadId),
             label: `Pilot ${pilot.title}`,

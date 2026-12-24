@@ -11,12 +11,13 @@ vi.mock("./lib/r2", async (importOriginal) => {
   };
 });
 
-import { agentCommit, commitInternal, planAgentChangesInternal, files, history, purgeExpiredVersionsInternal, remove, restore } from "./drive";
+import { agentCommit, commitInternal, planAgentChangesInternal, files, history, overview, purgeExpiredVersionsInternal, remove, restore } from "./drive";
 import { DRIVE_HISTORY_MS, DRIVE_QUOTA_BYTES, normalizeDrivePath } from "./lib/drive";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 
 const commit = handlerOf(commitInternal);
 const listFiles = handlerOf(files);
+const readOverview = handlerOf(overview);
 const listHistory = handlerOf(history);
 const removeFile = handlerOf(remove);
 const restoreVersion = handlerOf(restore);
@@ -178,6 +179,56 @@ describe("Drive commits", () => {
   it("rejects another user's project drive", async () => {
     const { ctx } = context({ projects: [{ projectId: "p2", authorId: "someone-else", repoFullName: "other/app" }] });
     await expect(listFiles(ctx as never, { drive: "project:p2" })).rejects.toThrow();
+  });
+});
+
+describe("Drive overview", () => {
+  it("lists the user's Pilots by name, then age, without reading ordinary threads", async () => {
+    const pilot = (threadId: string, title: string, face: string, authorId = "owner") =>
+      ({ threadId, projectId: "p1", authorId, title, pilot: { face, automaticTurns: 0 } });
+    const { ctx, rows } = context({
+      threads: [
+        { threadId: "ordinary", projectId: "p1", authorId: "owner", title: "Fix login" },
+        { threadId: "crew", projectId: "p1", authorId: "owner", title: "Crew work", pilotThreadId: "web" },
+        pilot("web", "Web", "aviator"),
+        pilot("newer", "Mobile", "builder"),
+        pilot("older", "Mobile", "scholar"),
+        pilot("theirs", "Private", "aviator", "someone-else"),
+      ],
+    });
+    await ctx.db.patch(rows("threads").find((row) => row.threadId === "newer")!._id, { _creationTime: 1_000 });
+    const threadsRead: unknown[] = [];
+    const db = {
+      ...ctx.db,
+      query: (table: string) => {
+        const query = ctx.db.query(table);
+        return {
+          ...query,
+          withIndex: (...args: Parameters<typeof query.withIndex>) => {
+            const range = query.withIndex(...args);
+            return {
+              ...range,
+              collect: async () => {
+                const found = await range.collect();
+                if (table === "threads") threadsRead.push(...found.map((row) => row.threadId));
+                return found;
+              },
+            };
+          },
+        };
+      },
+    };
+
+    const { drives } = await readOverview({ ...ctx, db } as never, {}) as { drives: Array<{ drive: string; label: string }> };
+
+    expect(threadsRead.sort()).toEqual(["newer", "older", "web"]);
+    expect(drives.map(({ drive, label }) => ({ drive, label }))).toEqual([
+      { drive: "personal", label: "Personal" },
+      { drive: "project:p1", label: "acme/app" },
+      { drive: "pilot:older", label: "Pilot Mobile" },
+      { drive: "pilot:newer", label: "Pilot Mobile" },
+      { drive: "pilot:web", label: "Pilot Web" },
+    ]);
   });
 });
 
