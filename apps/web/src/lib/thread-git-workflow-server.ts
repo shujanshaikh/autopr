@@ -45,7 +45,6 @@ import {
   readPullRequestContext,
   SandboxGitCommandError,
   SandboxNoChangesError,
-  validateStagedChanges,
 } from "#/lib/sandbox-git-server";
 import { ThreadGitMutationConflictError, threadGitLock } from "#/lib/thread-git-mutation-server";
 import { Unauthorized, WorkOSSession } from "#/lib/workos-session";
@@ -279,16 +278,17 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         return { branch: inspected.branch, baseBranch, summary: `Using branch ${inspected.branch}` };
       }),
       validate: Effect.fnUntraced(function* (checkpoint) {
-        const inspected = yield* inspectRepo(repo);
-        if (inspected.branch !== (checkpoint.branch ?? expectedBranch)) {
+        const branch = checkpoint.branch ?? expectedBranch;
+        const prepared = phases.includes("commit") ? yield* prepareCommit(repo, branch) : undefined;
+        const inspected = prepared ?? (yield* inspectRepo(repo));
+        if (inspected.branch !== branch) {
           return yield* new GitWorkflowPhaseError({ code: "BRANCH_CHANGED", message: "The thread branch changed during the operation." });
         }
         let diagnostics: string | undefined;
         let commitMessage = checkpoint.commitMessage ?? operation.commitMessage;
-        if (phases.includes("commit")) {
-          if (!inspected.hasChanges) return yield* new SandboxNoChangesError({ message: "There are no workspace changes to commit." });
-          const prepared = yield* prepareCommit(repo);
-          diagnostics = (yield* validateStagedChanges(repo)).diagnostics;
+        if (prepared) {
+          if (!prepared.hasChanges) return yield* new SandboxNoChangesError({ message: "There are no workspace changes to commit." });
+          diagnostics = prepared.diagnostics;
           commitMessage ??= yield* generateCommitMessage({ ...metadataContext, ...prepared, conventions: yield* userGitConventions });
         } else if (inspected.hasChanges) {
           return yield* new GitWorkflowPhaseError({

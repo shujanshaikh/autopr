@@ -2,6 +2,11 @@ import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
 
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -115,7 +120,7 @@ const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ 
     Layer.mock(GithubAccount)({}),
   );
 
-const runCommit = runThreadGitWorkflow({
+const commitThread = (thread: Doc<"threads">) => runThreadGitWorkflow({
   request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
   project,
   thread,
@@ -128,6 +133,35 @@ const runCommit = runThreadGitWorkflow({
     Layer.succeed(BoatApi, {} as BoatApi["Service"]),
   )),
 );
+
+const runCommit = commitThread(thread);
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" });
+
+const worktree = Effect.acquireRelease(
+  Effect.sync(() => {
+    const path = mkdtempSync(join(tmpdir(), "git-workflow-"));
+    git(path, "init", "-q", "-b", "autopr/fix-widget");
+    writeFileSync(join(path, "widget.ts"), "one\n");
+    git(path, "add", ".");
+    git(path, "commit", "-qm", "base");
+    return path;
+  }),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+);
+
+const localSandbox = Layer.mock(Sandboxes)({
+  connect: () => Effect.succeed({
+    sandbox: { id: "sandbox-1" } as SandboxHandle,
+    sdk: {
+      run: async (command: string, options: { cwd: string }) => {
+        const result = spawnSync("sh", ["-c", command], { cwd: options.cwd, encoding: "utf8" });
+        return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+      },
+    } as unknown as SdkSandboxHandle,
+  }),
+});
 
 describe("runThreadGitWorkflow", () => {
   it.effect("releases a lease acquired while the request is being interrupted", () => Effect.gen(function* () {
@@ -193,4 +227,57 @@ describe("runThreadGitWorkflow", () => {
       assert.deepStrictEqual(convex.calls.slice(1, 4).map(({ args }) => args.attempt), [2, 2, 2]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
   });
+
+  const commitWorktree = Effect.fnUntraced(function* (path: string, beforeValidate: () => void) {
+    const failures: unknown[] = [];
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: true, operation: { ...operation, commitMessage: "fix: widget" } }),
+      "threads:startGitOperationPhase": ({ phase }) => {
+        if (phase === "validate") beforeValidate();
+        return null;
+      },
+      "threads:completeGitOperationPhase": () => null,
+      "threads:markChangesCommitted": () => null,
+      "threads:completeGitOperation": () => null,
+      "threads:failGitOperation": ({ failure }) => {
+        failures.push(failure);
+        return null;
+      },
+      "threads:releaseGitOperationLease": () => null,
+      "threads:getGitOperation": () => operation,
+    });
+    const response = yield* commitThread({ ...thread, worktreePath: path }).pipe(
+      Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), localSandbox)),
+    );
+    return { status: response.status, failures };
+  });
+
+  it.effect("commits the validated changes", () => Effect.gen(function* () {
+    const path = yield* worktree;
+    const result = yield* commitWorktree(path, () => writeFileSync(join(path, "widget.ts"), "two\n"));
+    assert.deepStrictEqual(result, { status: 200, failures: [] });
+    assert.strictEqual(git(path, "log", "--format=%s"), "fix: widget\nbase\n");
+    assert.strictEqual(git(path, "status", "--porcelain"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("refuses in the validate phase with a code and message for each problem", () => Effect.gen(function* () {
+    const path = yield* worktree;
+    expect(yield* commitWorktree(path, () => {})).toMatchObject({
+      status: 409,
+      failures: [{ phase: "validate", code: "NO_CHANGES", message: "There are no workspace changes to commit." }],
+    });
+    expect(yield* commitWorktree(path, () => writeFileSync(join(path, "widget.ts"), "two \n"))).toMatchObject({
+      status: 500,
+      failures: [{
+        phase: "validate",
+        code: "GIT_COMMAND_FAILED",
+        message: "Git validation found whitespace or conflict-marker errors.",
+        diagnostics: "widget.ts:1: trailing whitespace.\n+two",
+      }],
+    });
+    expect(yield* commitWorktree(path, () => git(path, "checkout", "-qb", "other"))).toMatchObject({
+      status: 500,
+      failures: [{ phase: "validate", code: "BRANCH_CHANGED", message: "The thread branch changed during the operation." }],
+    });
+  }).pipe(Effect.scoped));
 });
