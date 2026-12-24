@@ -76,3 +76,14 @@ describe("OpenRouter", () => {
     expect(harness).toMatchObject({ family: "claude", replayReasoning: false });
   });
 });
+
+describe("Vercel AI Gateway", () => {
+  it("names the model and effort, caches prompts, and returns an open model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("vercel", "zai/glm-5.4", "max");
+    expect(url).toBe("https://ai-gateway.vercel.sh/v4/ai/language-model");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(headers.get("ai-language-model-id")).toBe("zai/glm-5.4");
+    expect(body).toMatchObject({ reasoning: "max", providerOptions: { gateway: { caching: "auto", sessionId: "thread-1" } } });
+    expect(JSON.stringify(body.prompt)).toContain("Read it first");
+  });
+});
