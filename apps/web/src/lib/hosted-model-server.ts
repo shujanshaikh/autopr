@@ -137,4 +137,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   baseten: compatible("https://inference.baseten.co/v1"),
   nvidia: compatible("https://integrate.api.nvidia.com/v1"),
   huggingface: compatible("https://router.huggingface.co/v1"),
+  "ollama-cloud": compatible("https://ollama.com/v1"),
 };

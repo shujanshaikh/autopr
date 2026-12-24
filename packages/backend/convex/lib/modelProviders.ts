@@ -138,6 +138,12 @@ const PROVIDERS = {
     keyPage: "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
     modelsDev: { id: "huggingface", defaultModel: "moonshotai/Kimi-K3.1-Pro", utilityModel: "zai-org/GLM-5.3-Flash" },
   },
+  "ollama-cloud": {
+    label: "Ollama Cloud",
+    kind: "host",
+    keyPage: "https://ollama.com/settings/keys",
+    modelsDev: { id: "ollama-cloud", defaultModel: "glm-5.4", utilityModel: "glm-5.3-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

@@ -264,3 +264,13 @@ describe("Hugging Face", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Ollama Cloud", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("ollama-cloud", "glm-5.4", "max");
+    expect(url).toBe("https://ollama.com/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "glm-5.4", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
