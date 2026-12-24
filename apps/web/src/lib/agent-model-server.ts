@@ -39,7 +39,6 @@ function anthropicOptions(model: string, requested: ReasoningEffort | undefined)
   const known = anthropicModelCapabilities(id)?.endpoints.messages.capabilities;
   const adaptive = known ? known.reasoning.adaptive : true;
   return {
-    cacheControl: { type: "ephemeral" },
     ...(adaptive
       ? {
           thinking: {
@@ -105,14 +104,15 @@ function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse
   const model = createAnthropic({ apiKey, ...(compress ? { fetch: createAnthropicGzipFetch() } : {}) })(selection.model);
   const effort = selection.reasoningEffort;
   if (use === "utility") {
-    return { model, ...(effort ? { reasoning: effort } : {}), providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } };
+    return { model, ...(effort ? { reasoning: effort } : {}) };
   }
   const options = anthropicOptions(selection.model, effort);
   return {
     model,
     family: "claude",
     ...(effort && !options.effort ? { reasoning: effort } : {}),
-    providerOptions: { anthropic: forProvider(options) },
+    providerOptions: { anthropic: forProvider({ cacheControl: { type: "ephemeral" }, ...options }) },
+    summaryOptions: { anthropic: forProvider(options) },
     instructionOptions: { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } },
     historyOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
   };
