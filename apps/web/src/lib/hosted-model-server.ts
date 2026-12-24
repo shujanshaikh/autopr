@@ -136,20 +136,28 @@ interface MixedApis {
   readonly anthropic?: string;
   readonly google?: string;
   readonly headers?: Headers;
+  readonly bearer?: boolean;
 }
 
-function mixedModel(selection: HostedSelection, apiKey: string, { headers, ...urls }: MixedApis): HarnessModel {
+function mixedModel(selection: HostedSelection, apiKey: string, { headers, bearer, ...urls }: MixedApis): HarnessModel {
   const { model, cacheKey, reasoningEffort, api = "chat" } = selection;
   const baseURL = urls[api];
   if (api === "chat" || !baseURL) return compatible(urls.chat, headers)(selection, apiKey);
   const settings = { apiKey, baseURL, ...(headers ? { headers } : {}) };
   if (api === "anthropic") {
-    const claude = createAnthropic(settings)(model);
+    const { apiKey: authToken, ...shared } = settings;
+    const claude = createAnthropic(bearer ? { ...shared, authToken } : settings)(model);
+    const listed = anthropicModelCapabilities(model.slice(model.lastIndexOf("/") + 1).replaceAll(".", "-"));
+    const adaptive = modelFamily(model) === "claude" && listed?.endpoints.messages.capabilities.reasoning.adaptive !== false;
     return {
       ...hosted(anthropicModelCapabilities(model) ? claude : wrapLanguageModel({
         model: claude,
         middleware: defaultSettingsMiddleware({ settings: { maxOutputTokens: MAX_OUTPUT_TOKENS } }),
       }), selection),
+      ...(adaptive && reasoningEffort && reasoningEffort !== "none" ? {
+        reasoning: undefined,
+        providerOptions: { anthropic: { thinking: { type: "adaptive", display: "summarized" }, effort: reasoningEffort } },
+      } : {}),
       replayReasoning: false,
       instructionOptions: CACHED,
       historyOptions: CACHED,
@@ -191,6 +199,17 @@ const azureModel: HostedModel = (selection, apiKey) => {
   return mixedModel(selection, apiKey, { chat: openai, responses: openai, anthropic: `https://${resource}.services.ai.azure.com/anthropic/v1` });
 };
 
+const cloudflareModel: HostedModel = (selection, apiKey) => {
+  const base = `https://api.cloudflare.com/client/v4/accounts/${selection.details?.account}/ai/v1`;
+  return mixedModel(selection, apiKey, {
+    chat: base,
+    responses: base,
+    anthropic: base,
+    bearer: true,
+    headers: { "cf-aig-gateway-id": selection.details?.gateway ?? "default" },
+  });
+};
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -217,4 +236,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   "kimi-code": compatible("https://api.kimi.ai/coding/v1", { "User-Agent": "autopr" }),
   "amazon-bedrock": bedrockModel,
   azure: azureModel,
+  "cloudflare-ai-gateway": cloudflareModel,
 };
