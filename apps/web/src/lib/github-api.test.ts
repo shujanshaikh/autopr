@@ -449,6 +449,40 @@ describe("repository and branch listings", () => {
   });
 });
 
+describe("openPullRequests", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const openPullRequests = () => github((api, token) => api.openPullRequests(token, "acme", "widget"));
+
+  it("reads open pull requests, the other totals and the latest number in one request", async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => response({ data: { repository: {
+      open: { totalCount: 130, nodes: [{
+        databaseId: 70, number: 7, title: "Retry", state: "OPEN", isDraft: true, url: "https://github.com/acme/widget/pull/7",
+        updatedAt: "2026-01-02T00:00:00Z", mergedAt: null, headRefName: "retry", baseRefName: "main", author: null,
+      }] },
+      merged: { totalCount: 265 },
+      closed: { totalCount: 2 },
+      latest: { nodes: [{ number: 9 }] },
+    } } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(openPullRequests()).resolves.toEqual({
+      pulls: [{
+        id: 70, number: 7, title: "Retry", state: "open", htmlUrl: "https://github.com/acme/widget/pull/7", user: "unknown",
+        updatedAt: "2026-01-02T00:00:00Z", draft: true, headRef: "retry", baseRef: "main",
+      }],
+      totals: { open: 130, merged: 265, closed: 2 },
+      latestNumber: 9,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails when GitHub hides the repository", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ data: { repository: null }, errors: [{ message: "Could not resolve to a Repository" }] })));
+    await expect(openPullRequests()).rejects.toMatchObject({ status: 404, message: "Could not resolve to a Repository" });
+  });
+});
+
 describe("repositories via GraphQL", () => {
   afterEach(() => vi.unstubAllGlobals());
 

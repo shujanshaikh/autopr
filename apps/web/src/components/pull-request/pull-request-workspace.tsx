@@ -9,22 +9,19 @@ import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-reque
 import { GitHubLogo } from "#/components/icons/github-logo";
 import { MobileSidebarTrigger } from "#/components/mobile-sidebar-trigger";
 import type { GithubPullRequestListItem } from "#/lib/github-api";
-import { useProjectPullRequests } from "#/lib/project-pull-requests";
+import { useProjectOpenPullRequests, useProjectPullRequests } from "#/lib/project-pull-requests";
+import { isOpenFilter, pullRequestList, type PullRequestFilter, type PullRequestList } from "#/lib/pull-request-list";
 import { pullRequestState } from "#/lib/pull-request-review";
 import { PullRequestDetail } from "./pull-request-detail";
 import { PullRequestStatus } from "./pull-request-status";
 
-type Filter = "open" | "draft" | "merged" | "closed" | "all";
-
-const FILTERS: Array<{ value: Filter; label: string }> = [
+const FILTERS: Array<{ value: PullRequestFilter; label: string }> = [
   { value: "open", label: "Open" },
   { value: "draft", label: "Draft" },
   { value: "merged", label: "Merged" },
   { value: "closed", label: "Closed" },
   { value: "all", label: "All" },
 ];
-
-const EMPTY_PULLS: GithubPullRequestListItem[] = [];
 
 const ICON_BUTTON = "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] md:size-7 md:rounded-md text-muted-foreground transition-colors hover:bg-[color:var(--project-panel-soft)] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--cohere-form-focus)] disabled:opacity-50";
 
@@ -60,9 +57,9 @@ function PullRow({ pull, selected, onSelect }: { pull: GithubPullRequestListItem
   );
 }
 
-function ListGhost() {
+function ListGhost({ className }: { className?: string }) {
   return (
-    <div className="space-y-1 p-2">
+    <div className={className}>
       {Array.from({ length: 9 }).map((_, index) => (
         <div key={index} className="flex h-11 items-center gap-3 px-3">
           <Skeleton className="animate-none size-3.5 rounded-xs" />
@@ -85,8 +82,21 @@ function EmptyList({ filtered }: { filtered: boolean }) {
   );
 }
 
+function ListError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <div className="m-4 text-xs" role="alert"><p className="font-medium text-destructive">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{error.message}</p><button type="button" onClick={onRetry} className="mt-2 text-foreground underline underline-offset-4">Retry</button></div>
+  );
+}
+
+const COUNT_FORMAT = new Intl.NumberFormat("en", { notation: "compact" });
+
+function PullCount({ count, paged, partial }: { count: number; paged: boolean; partial: boolean }) {
+  return <span className={cn("tabular-nums text-muted-foreground/80", paged && "min-w-[4ch] text-left")}>{COUNT_FORMAT.format(count)}{paged && partial ? "+" : null}</span>;
+}
+
 function PullList({
-  pulls,
+  list,
+  error,
   repoFullName,
   selectedNumber,
   filter,
@@ -96,32 +106,37 @@ function PullList({
   onQuery,
   onCloseSearch,
   onSelect,
+  onRetry,
 }: {
-  pulls: GithubPullRequestListItem[];
+  list: PullRequestList;
+  error: Error | null;
   repoFullName?: string;
   selectedNumber?: number;
-  filter: Filter;
+  filter: PullRequestFilter;
   query: string;
   searchOpen: boolean;
-  onFilter: (filter: Filter) => void;
+  onFilter: (filter: PullRequestFilter) => void;
   onQuery: (query: string) => void;
   onCloseSearch: () => void;
   onSelect: (pull: GithubPullRequestListItem) => void;
+  onRetry: () => void;
 }) {
   const [groupOpen, setGroupOpen] = useState(true);
-  const counts = useMemo(() => {
-    const tally: Record<Filter, number> = { all: pulls.length, open: 0, draft: 0, closed: 0, merged: 0 };
-    for (const pull of pulls) tally[pullRequestState(pull)] += 1;
-    return tally;
-  }, [pulls]);
+  const { counts, countsPartial, openPaged } = list;
   const visible = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    return pulls.filter((pull) => {
-      if (filter !== "all" && pullRequestState(pull) !== filter) return false;
+    return list.rows(filter).filter((pull) => {
       if (!normalizedQuery) return true;
       return [pull.title, pull.user, pull.headRef, pull.baseRef, String(pull.number)].some((value) => value.toLowerCase().includes(normalizedQuery));
     });
-  }, [filter, pulls, query]);
+  }, [filter, list, query]);
+
+  const loading = visible.length === 0 && !list.settled(filter);
+  const rows = () => {
+    if (loading) return error ? <ListError error={error} onRetry={onRetry} /> : <ListGhost />;
+    if (visible.length === 0) return <EmptyList filtered={counts.all > 0} />;
+    return visible.map((pull) => <PullRow key={pull.id} pull={pull} selected={pull.number === selectedNumber} onSelect={() => onSelect(pull)} />);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -154,7 +169,7 @@ function PullList({
               )}
             >
               {item.label}
-              <span className="tabular-nums text-muted-foreground/80">{counts[item.value]}</span>
+              <PullCount count={counts[item.value]} paged={openPaged && isOpenFilter(item.value)} partial={countsPartial} />
             </button>
           ))}
         </div>
@@ -168,13 +183,9 @@ function PullList({
         >
           <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", !groupOpen && "-rotate-90")} aria-hidden="true" />
           <span className="truncate">{repoFullName ?? "Repository"}</span>
-          <span className="tabular-nums text-muted-foreground">{visible.length}</span>
+          <span className="tabular-nums text-muted-foreground">{loading ? null : visible.length}</span>
         </button>
-        {groupOpen ? (
-          visible.length > 0
-            ? visible.map((pull) => <PullRow key={pull.id} pull={pull} selected={pull.number === selectedNumber} onSelect={() => onSelect(pull)} />)
-            : <EmptyList filtered={pulls.length > 0} />
-        ) : null}
+        {groupOpen ? rows() : null}
       </div>
     </div>
   );
@@ -191,12 +202,8 @@ function ListState({
   onRetry: () => void;
   children: ReactNode;
 }) {
-  if (isPending) return <div className="min-h-0 flex-1 overflow-hidden"><ListGhost /></div>;
-  if (error) {
-    return (
-      <div className="m-4 text-xs" role="alert"><p className="font-medium text-destructive">Could not load pull requests</p><p className="mt-1 text-muted-foreground">{error.message}</p><button type="button" onClick={onRetry} className="mt-2 text-foreground underline underline-offset-4">Retry</button></div>
-    );
-  }
+  if (isPending) return <div className="min-h-0 flex-1 overflow-hidden"><ListGhost className="space-y-1 p-2" /></div>;
+  if (error) return <ListError error={error} onRetry={onRetry} />;
   return children;
 }
 
@@ -355,19 +362,23 @@ export function PullRequestWorkspace({
   variant?: "page" | "panel";
 }) {
   const queryClient = useQueryClient();
-  const [filter, setFilter] = useState<Filter>("open");
+  const [filter, setFilter] = useState<PullRequestFilter>("open");
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const { selectedNumber, selectPullRequest } = usePullRequestSelection(initialPullRequestNumber, currentPullRequestNumber, onSelectPullRequest);
   const [openReference, setOpenReference] = useState<string>();
   const panelShowingDetail = variant === "panel" && selectedNumber !== undefined;
-  const listQuery = useProjectPullRequests(projectId, !panelShowingDetail);
-  const pulls = listQuery.data?.pulls ?? EMPTY_PULLS;
+  const openQuery = useProjectOpenPullRequests(projectId, !panelShowingDetail);
+  const allQuery = useProjectPullRequests(projectId, !panelShowingDetail);
+  const openData = openQuery.error ? undefined : openQuery.data;
+  const allData = allQuery.error ? undefined : allQuery.data;
+  const project = (openData ?? allData)?.project;
+  const pulls = useMemo(() => pullRequestList(openData, allData?.pulls), [openData, allData]);
   const detailFetches = useIsFetching({
     queryKey: ["project", projectId, "pull", selectedNumber],
     predicate: (query) => query.getObserversCount() > 0,
   });
-  const refreshing = listQuery.isFetching || detailFetches > 0;
+  const refreshing = openQuery.isFetching || allQuery.isFetching || detailFetches > 0;
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["project", projectId, "pulls"] });
     if (selectedNumber !== undefined) {
@@ -379,10 +390,15 @@ export function PullRequestWorkspace({
     setSearchOpen(false);
   };
   const list = (
-    <ListState isPending={listQuery.isPending} error={listQuery.error} onRetry={refresh}>
+    <ListState
+      isPending={!project && (openQuery.isPending || allQuery.isPending)}
+      error={project ? null : allQuery.error}
+      onRetry={refresh}
+    >
       <PullList
-        pulls={pulls}
-        repoFullName={listQuery.data?.project.repoFullName}
+        list={pulls}
+        error={allQuery.error}
+        repoFullName={project?.repoFullName}
         selectedNumber={selectedNumber}
         filter={filter}
         query={search}
@@ -391,6 +407,7 @@ export function PullRequestWorkspace({
         onQuery={setSearch}
         onCloseSearch={closeSearch}
         onSelect={(pull) => selectPullRequest(pull.number)}
+        onRetry={refresh}
       />
     </ListState>
   );
@@ -400,7 +417,7 @@ export function PullRequestWorkspace({
       page={variant === "page"}
       refreshing={refreshing}
       searchOpen={searchOpen}
-      githubUrl={listQuery.data?.project.githubUrl}
+      githubUrl={project?.githubUrl}
       onToggleSearch={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
       onRefresh={refresh}
       onOpenReference={() => setOpenReference("")}
@@ -425,11 +442,11 @@ export function PullRequestWorkspace({
         <PageLayout
           projectId={projectId}
           selectedNumber={selectedNumber}
-          hasPulls={pulls.length > 0}
+          hasPulls={pulls.latestNumber !== undefined}
           listHeader={listHeader}
           list={list}
           onSelectPullRequest={selectPullRequest}
-          onOpenMostRecent={() => selectPullRequest(pulls[0]?.number)}
+          onOpenMostRecent={() => selectPullRequest(pulls.latestNumber)}
           onOpenInAutoPR={(number) => setOpenReference(String(number))}
         />
       )}

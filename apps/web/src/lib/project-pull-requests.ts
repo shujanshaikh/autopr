@@ -3,6 +3,7 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 
 import type {
   GithubMergeMethod,
+  GithubOpenPullRequests,
   GithubPullRequestListItem,
   GithubPullRequestChecksView,
   GithubPullRequestDetail,
@@ -23,10 +24,19 @@ export type ProjectPullRequestsResponse = {
 
 export function useProjectPullRequests(projectId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ["project", projectId, "pulls"],
+    queryKey: ["project", projectId, "pulls", "all"],
     enabled,
     staleTime: 30_000,
     queryFn: () => fetchJson<ProjectPullRequestsResponse>(projectApi(projectId, "/pulls")),
+  });
+}
+
+export function useProjectOpenPullRequests(projectId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["project", projectId, "pulls", "open"],
+    enabled,
+    staleTime: 30_000,
+    queryFn: () => fetchJson<ProjectPullRequestsResponse & GithubOpenPullRequests>(projectApi(projectId, "/pulls?state=open")),
   });
 }
 
