@@ -17,6 +17,23 @@
     "check-types": {
       "dependsOn": ["^check-types"]
     },
+    "test": {
+      "dependsOn": ["^test"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.node-version",
+        "$TURBO_ROOT$/node_modules/.pnpm/lock.yaml"
+      ]
+    },
+    "//#check:repo": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "node_modules/.pnpm/lock.yaml",
+        "{apps,packages}/**",
+        "!{apps,packages}/**/{node_modules,.output,.vercel,.trigger,.expo,.tanstack,.turbo,dist,build,coverage}/**",
+        "!**/*.md"
+      ]
+    },
     "dev": {
       "cache": false,
       "persistent": true
