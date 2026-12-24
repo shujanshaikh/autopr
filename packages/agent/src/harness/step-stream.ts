@@ -1,13 +1,24 @@
 import type { UIMessageChunk } from "ai";
 
+import { replayedOptions } from "./conversation";
+import type { ProviderOptions } from "./model";
+
 type OpenCall = { readonly toolName: string; readonly dynamic?: boolean | undefined; input?: unknown; complete: boolean };
+
+function withReplayedMetadata(chunk: UIMessageChunk): UIMessageChunk {
+  if (!("providerMetadata" in chunk) || chunk.type.startsWith("reasoning")) return chunk;
+  const { providerMetadata, ...rest } = chunk;
+  const { providerOptions } = replayedOptions(providerMetadata as ProviderOptions | undefined);
+  return (providerOptions ? { ...rest, providerMetadata: providerOptions } : rest) as UIMessageChunk;
+}
 
 export class StepStream {
   private started = false;
   private readonly blocks = new Map<string, Extract<UIMessageChunk, { type: "text-end" | "reasoning-end" }>>();
   private readonly calls = new Map<string, OpenCall>();
 
-  write(chunk: UIMessageChunk): UIMessageChunk[] {
+  write(received: UIMessageChunk): UIMessageChunk[] {
+    const chunk = withReplayedMetadata(received);
     let next = chunk;
     switch (chunk.type) {
       case "start-step":

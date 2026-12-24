@@ -170,7 +170,7 @@ describe("startAgentLoop", () => {
       type: "text",
       text: "Done.",
       state: "done",
-      providerMetadata: { openai: { itemId: "msg_1", phase: "final_answer" } },
+      providerMetadata: { openai: { phase: "final_answer" } },
     });
   }));
 

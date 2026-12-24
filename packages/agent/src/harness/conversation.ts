@@ -63,7 +63,7 @@ export function toolResultOutput(toolName: string, output: unknown): ToolOutput 
   return { type: "json", value: (output ?? null) as JSONValue };
 }
 
-function replayedOptions(metadata: ProviderOptions | undefined) {
+export function replayedOptions(metadata: ProviderOptions | undefined) {
   const phase = metadata?.openai?.phase;
   const thoughtSignature = metadata?.google?.thoughtSignature;
   const providerOptions: ProviderOptions = {
@@ -86,10 +86,14 @@ function toolResult(part: ToolPart, toolName: string): ToolOutput | undefined {
     : { type: "error-text", value: part.errorText };
 }
 
-export function stepMessages(parts: readonly Part[]): ModelMessage[] {
+export function stepMessages(parts: readonly Part[], replayReasoning = false): ModelMessage[] {
   const said: AssistantContent = [];
   const results: ToolContent = [];
   for (const part of parts) {
+    if (part.type === "reasoning") {
+      if (replayReasoning && part.text.trim()) said.push({ type: "reasoning", text: part.text });
+      continue;
+    }
     if (part.type === "text") {
       if (part.text.trim()) said.push({ type: "text", text: part.text, ...replayedOptions(part.providerMetadata as ProviderOptions | undefined) });
       continue;
@@ -103,7 +107,7 @@ export function stepMessages(parts: readonly Part[]): ModelMessage[] {
     said.push({ type: "tool-call", toolCallId, toolName, input, ...replayedOptions(part.callProviderMetadata as ProviderOptions | undefined) });
     results.push({ type: "tool-result", toolCallId, toolName, output });
   }
-  if (said.length === 0) return [];
+  if (said.every((part) => part.type === "reasoning")) return [];
   return [{ role: "assistant", content: said }, ...(results.length > 0 ? [{ role: "tool" as const, content: results }] : [])];
 }
 
@@ -152,13 +156,14 @@ export function buildConversation(options: {
   readonly request: TurnRequest;
   readonly partial: readonly Part[];
   readonly historyOptions?: ProviderOptions | undefined;
+  readonly replayReasoning?: boolean | undefined;
 }): Conversation {
   let entries: Entry[] = [];
   let compaction: Compaction | undefined;
   const replay = (parts: readonly Part[]) => {
     let step: Part[] = [];
     const close = () => {
-      const messages = stepMessages(step);
+      const messages = stepMessages(step, options.replayReasoning);
       if (messages.length > 0) entries.push({ kind: "step", messages });
       step = [];
     };

@@ -1,0 +1,49 @@
+import "@tanstack/react-start/server-only";
+
+import type { HarnessModel } from "@autopr/agent";
+import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+
+export interface HostedSelection {
+  readonly model: string;
+  readonly reasoningEffort?: ReasoningEffort | undefined;
+  readonly cacheKey?: string | undefined;
+}
+
+export function modelFamily(modelId: string): HarnessModel["family"] {
+  if (/claude/i.test(modelId)) return "claude";
+  if (/(?:^|[/.])gpt-(?!oss)/i.test(modelId)) return "gpt";
+  return /gemini/i.test(modelId) ? "gemini" : undefined;
+}
+
+type Prompt = Parameters<NonNullable<LanguageModelMiddleware["transformParams"]>>[0]["params"]["prompt"];
+
+const withOpenRouterReasoning = (prompt: Prompt): Prompt => prompt.map((message) => message.role === "assistant" ? {
+  ...message,
+  content: message.content.map((part) => part.type === "reasoning" && !part.providerOptions?.openrouter
+    ? { ...part, providerOptions: { openrouter: { reasoning_details: [{ type: "reasoning.text", text: part.text, format: "unknown" }] } } }
+    : part),
+} : message);
+
+type HostedModel = (selection: HostedSelection, apiKey: string) => HarnessModel;
+
+const openRouterModel: HostedModel = ({ model, reasoningEffort }, apiKey) => {
+  const family = modelFamily(model);
+  return {
+    model: wrapLanguageModel({
+      model: createOpenRouter({ apiKey, compatibility: "strict" })(model),
+      middleware: { specificationVersion: "v4", transformParams: async ({ params }) => ({ ...params, prompt: withOpenRouterReasoning(params.prompt) }) },
+    }),
+    family,
+    replayReasoning: !family,
+    providerOptions: { openrouter: {
+      ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+      ...(family === "claude" ? { cache_control: { type: "ephemeral" } } : {}),
+    } },
+  };
+};
+
+export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
+  openrouter: openRouterModel,
+};

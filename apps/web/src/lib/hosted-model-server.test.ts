@@ -1,0 +1,78 @@
+import { jsonSchema, streamText, tool, type ModelMessage } from "ai";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+vi.mock("@tanstack/react-start/server-only", () => ({}));
+
+import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
+
+import { providerModel } from "./agent-model-server";
+import { modelFamily } from "./hosted-model-server";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const history: ModelMessage[] = [
+  { role: "user", content: "Fix it" },
+  { role: "assistant", content: [
+    { type: "reasoning", text: "Read it first" },
+    { type: "tool-call", toolCallId: "call-1", toolName: "read", input: { path: "a.ts" } },
+  ] },
+  { role: "tool", content: [{ type: "tool-result", toolCallId: "call-1", toolName: "read", output: { type: "text", value: "const a = 1" } }] },
+];
+
+const tools = { read: tool({ description: "Read a file", inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }) }) };
+
+async function requestOf(provider: AgentProvider, model: string, reasoningEffort?: ReasoningEffort) {
+  const sent: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({
+      url: input instanceof Request ? input.url : String(input),
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+    });
+    return Response.json({ error: { message: "stop here" } }, { status: 400 });
+  });
+  const harness = providerModel({ provider, model, reasoningEffort, cacheKey: "thread-1" }, "test-key");
+  await streamText({
+    model: harness.model,
+    messages: history,
+    tools,
+    maxRetries: 0,
+    onError: () => undefined,
+    ...(harness.reasoning ? { reasoning: harness.reasoning } : {}),
+    ...(harness.providerOptions ? { providerOptions: harness.providerOptions } : {}),
+  }).consumeStream();
+  expect(sent).toHaveLength(1);
+  return { ...sent[0]!, harness };
+}
+
+const assistantOf = (body: Record<string, unknown>) =>
+  (body.messages as Record<string, unknown>[]).find((message) => message.role === "assistant");
+
+describe("modelFamily", () => {
+  it("names the family behind any provider's model ID", () => {
+    expect(["anthropic/claude-opus-5.5", "us.anthropic.claude-sonnet-5", "openai/gpt-6.1-sol", "gpt-6-luna", "google/gemini-4-neon", "openai/gpt-oss-120b", "z-ai/glm-5.4"].map(modelFamily))
+      .toEqual(["claude", "claude", "gpt", "gpt", "gemini", undefined, undefined]);
+  });
+});
+
+describe("OpenRouter", () => {
+  it("sends the chosen effort, asks for token usage, and returns an open model's reasoning", async () => {
+    const { url, headers, body, harness } = await requestOf("openrouter", "z-ai/glm-5.4", "max");
+    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "z-ai/glm-5.4", reasoning: { effort: "max" }, stream_options: { include_usage: true } });
+    expect(body).not.toHaveProperty("cache_control");
+    expect(assistantOf(body)).toMatchObject({
+      reasoning_details: [{ type: "reasoning.text", text: "Read it first", format: "unknown" }],
+      tool_calls: [{ id: "call-1" }],
+    });
+    expect(harness).toMatchObject({ family: undefined, replayReasoning: true });
+  });
+
+  it("turns on prompt caching for Claude and replays none of its reasoning", async () => {
+    const { body, harness } = await requestOf("openrouter", "anthropic/claude-opus-5.5");
+    expect(body).toMatchObject({ cache_control: { type: "ephemeral" } });
+    expect(body).not.toHaveProperty("reasoning");
+    expect(harness).toMatchObject({ family: "claude", replayReasoning: false });
+  });
+});

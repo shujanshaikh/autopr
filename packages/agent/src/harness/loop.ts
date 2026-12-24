@@ -102,7 +102,7 @@ const meterReply = (loop: Loop, usage: LanguageModelUsage) =>
   );
 
 const keepPartialReply = Effect.fnUntraced(function* (loop: Loop, from: number, text: string) {
-  const messages = stepMessages(loop.recorder.parts.slice(from));
+  const messages = stepMessages(loop.recorder.parts.slice(from), loop.options.model.replayReasoning);
   if (messages.length > 0) yield* remember(loop, [{ kind: "step", messages }, note(text)]);
   return messages.length > 0;
 });
