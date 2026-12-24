@@ -138,6 +138,15 @@ it.each([{ open: 2 }, { open: 130 }])("moves a pull request merged between the t
   expect(rows()).toEqual(["Change 2"]);
 });
 
+it("adds a pull request opened between the two requests", async () => {
+  const finishAll = openPage(Response.json(openList([pull(1, "open")], { merged: 0, closed: 0 }, 1)));
+  await screen.findByText("Change 1");
+  finishAll([pull(2, "open"), pull(1, "open")]);
+  await screen.findByText("Change 2");
+  expect(rows()).toEqual(["Change 2", "Change 1"]);
+  expect(chips()[0]).toBe("Open2");
+});
+
 it("still loads the list when the open request fails", async () => {
   const finishAll = openPage(Response.json({ error: "Unavailable" }, { status: 502 }));
   finishAll([pull(2, "open"), pull(1, "merged")]);

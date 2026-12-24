@@ -19,9 +19,8 @@ function newestVersions(pulls: readonly GithubPullRequestListItem[]) {
 export function pullRequestList(open: GithubOpenPullRequests | undefined, all: readonly GithubPullRequestListItem[] | undefined) {
   const openPulls = open?.pulls ?? [];
   const openComplete = open !== undefined && openPulls.length >= open.totals.open;
-  const openNumbers = new Set(openPulls.map((pull) => pull.number));
   const rows = newestVersions([...openPulls, ...(all ?? [])]);
-  const openRows = rows.filter((pull) => pull.state === "open" && (!openComplete || openNumbers.has(pull.number)));
+  const openRows = rows.filter((pull) => pull.state === "open");
   const allRows = all ? rows : [];
   const count = (pulls: readonly GithubPullRequestListItem[], state: PullRequestFilter) =>
     pulls.filter((pull) => pullRequestState(pull) === state).length;
