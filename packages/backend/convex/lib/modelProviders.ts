@@ -108,6 +108,12 @@ const PROVIDERS = {
     keyPage: "https://platform.minimax.io/user-center/basic-information/interface-key",
     modelsDev: { id: "minimax", defaultModel: "MiniMax-M4", utilityModel: "MiniMax-M3.1-Flash" },
   },
+  "fireworks-ai": {
+    label: "Fireworks AI",
+    kind: "host",
+    keyPage: "https://app.fireworks.ai/settings/users/api-keys",
+    modelsDev: { id: "fireworks-ai", defaultModel: "accounts/fireworks/models/kimi-k3p1-pro", utilityModel: "accounts/fireworks/models/glm-5p3-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
