@@ -1,4 +1,4 @@
-import { jsonSchema, streamText, tool, type ModelMessage } from "ai";
+import { generateText, jsonSchema, streamText, tool, type ModelMessage } from "ai";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
@@ -179,5 +179,23 @@ describe("Cerebras", () => {
     expect(headers.get("authorization")).toBe("Bearer test-key");
     expect(body).toMatchObject({ model: "gpt-oss-120b", reasoning_effort: "high", prompt_cache_key: "thread-1" });
     expect(assistantOf(body)).toMatchObject({ reasoning: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
+
+describe("Together AI", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("togetherai", "moonshotai/Kimi-K3.1-Pro", "max");
+    expect(url).toBe("https://api.together.ai/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "moonshotai/Kimi-K3.1-Pro", reasoning_effort: "max", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+
+  it("shows the host's own error text whichever shape it arrives in", async () => {
+    const { model } = providerModel({ provider: "togetherai", model: "moonshotai/Kimi-K3.1-Pro" }, "test-key");
+    for (const body of [{ error: { message: "Bad key" } }, { error: "Bad key" }, { message: "Bad key" }, { detail: "Bad key" }]) {
+      vi.stubGlobal("fetch", async () => Response.json(body, { status: 401 }));
+      await expect(generateText({ model, prompt: "hi", maxRetries: 0 })).rejects.toThrow("Bad key");
+    }
   });
 });
