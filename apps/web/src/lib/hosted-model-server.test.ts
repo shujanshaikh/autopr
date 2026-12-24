@@ -382,3 +382,14 @@ describe("Cloudflare AI Gateway", () => {
     expect(body).toMatchObject({ model: "anthropic/claude-opus-5.5", max_tokens: 32_000, thinking: { type: "adaptive" }, output_config: { effort: "high" } });
   });
 });
+
+describe("Cloudflare Workers AI", () => {
+  it("calls the saved account through its default gateway", async () => {
+    const account = "0123456789abcdef0123456789abcdef";
+    const { url, headers, body } = await requestOf("cloudflare-workers-ai", "@cf/zai-org/glm-5.3", "max", undefined, { account });
+    expect(url).toBe(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`);
+    expect(headers.get("cf-aig-gateway-id")).toBe("default");
+    expect(body).toMatchObject({ model: "@cf/zai-org/glm-5.3", reasoning_effort: "max" });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first" });
+  });
+});

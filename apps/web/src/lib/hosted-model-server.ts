@@ -237,4 +237,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   "amazon-bedrock": bedrockModel,
   azure: azureModel,
   "cloudflare-ai-gateway": cloudflareModel,
+  "cloudflare-workers-ai": cloudflareModel,
 };
