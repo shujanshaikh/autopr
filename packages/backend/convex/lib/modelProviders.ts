@@ -3,7 +3,7 @@ export type ProviderField = { label: string; placeholder: string; pattern: RegEx
 export type ModelProvider = {
   label: string;
   kind: "lab" | "gateway" | "host";
-  keyPage: string;
+  keyPage?: string;
   keyPrefixes?: readonly string[];
   fields?: Readonly<Record<string, ProviderField>>;
   modelsDev?: { id: string; defaultModel?: string; utilityModel?: string; skip?: RegExp };
@@ -213,6 +213,11 @@ const PROVIDERS = {
     fields: { host: { label: "Base URL", placeholder: "https://your-branch-host", pattern: PUBLIC_ADDRESS } },
     modelsDev: { id: "neon", defaultModel: "claude-opus-5-5", utilityModel: "claude-haiku-5-5" },
     defaultApi: "chat",
+  },
+  custom: {
+    label: "Custom endpoint",
+    kind: "gateway",
+    fields: { address: { label: "Base URL", placeholder: "https://api.example.com/v1", pattern: PUBLIC_ADDRESS }, models: { label: "Model IDs, separated by commas", placeholder: "my-model, my-other-model", pattern: /^[^\s,]+(?:\s*,\s*[^\s,]+)*$/ } },
   },
 } as const satisfies Record<string, ModelProvider>;
 

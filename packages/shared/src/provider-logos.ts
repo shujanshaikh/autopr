@@ -131,4 +131,8 @@ export const PROVIDER_LOGOS = {
     evenOdd: true,
     paths: [{ d: "M57.1 7v50.6l-19.5-17v17H7V7zm-44 44.4h18.3V27.1L51 44.4V13.1H13z" }],
   },
+  custom: {
+    viewBox: "0 0 24 24",
+    paths: [{ d: "M8.7 5.3 2 12l6.7 6.7 1.4-1.4L4.8 12l5.3-5.3zm6.6 0-1.4 1.4 5.3 5.3-5.3 5.3 1.4 1.4L22 12z" }],
+  },
 } as const satisfies Record<string, ProviderLogoShape>;

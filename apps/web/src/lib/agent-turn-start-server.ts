@@ -19,7 +19,7 @@ import { chatGPTModels } from "#/lib/chatgpt-server";
 import { agentGitConventionsNote } from "#/lib/git-conventions";
 import { userGitConventions } from "#/lib/git-conventions-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
-import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys, type HarnessKeys } from "#/lib/harness-keys-server";
 import { crewTranscript, formatRoster } from "#/lib/pilot-report";
 import { type ConvexCallError, ConvexServer } from "#/lib/convex-server";
 import { loadThreadPullRequestCiContext } from "#/lib/pull-request-ci-server";
@@ -177,7 +177,7 @@ export const startThreadAgentTurn = Effect.fn("startThreadAgentTurn")(function* 
     });
   }
   const plan = provider === "openai" ? activeChatGPT(keys) : undefined;
-  const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {}, auth.user.id, plan?.id);
+  const model = yield* turnModel(provider, requestedModel.provider === provider ? requestedModel : {}, auth.user.id, plan?.id, keys.details);
 
   const parentThreadId = thread.parentThreadId;
   const machineThreadId = machineOwnerId(thread);
@@ -259,12 +259,13 @@ const turnModel = Effect.fn("turnModel")(function* (
   requested: { readonly model?: string | undefined; readonly reasoningEffort?: string | undefined },
   userId: string,
   chatGPTSessionId: string | undefined,
+  details: HarnessKeys["details"],
 ) {
   const catalog = chatGPTSessionId
     ? { openai: yield* chatGPTModels(userId, chatGPTSessionId).pipe(
         Effect.catchTag("ChatGPTError", ({ message }) => Effect.fail(new ApiError({ status: 409, code: "CHATGPT_UNAVAILABLE", message }))),
       ) }
-    : Option.getOrUndefined(yield* Effect.option(modelCatalog([provider])));
+    : Option.getOrUndefined(yield* Effect.option(modelCatalog([provider], details)));
   const entry = catalogModel(catalog, provider, requested.model) ?? catalogModel(catalog, provider, undefined);
   const modelId = catalog ? entry?.id : requested.model;
   if (!modelId) {

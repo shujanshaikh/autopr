@@ -11,7 +11,7 @@ import { WorkOSSession } from "#/lib/workos-session";
 const harnessStatus = Effect.gen(function* () {
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   const keys = yield* readHarnessKeys(auth.user.id);
-  const catalog = yield* Effect.option(modelCatalog(providersWithKeys(keys)).pipe(
+  const catalog = yield* Effect.option(modelCatalog(providersWithKeys(keys), keys.details).pipe(
     Effect.tapError((error) => Effect.logWarning("Could not load the model catalog", error)),
   ));
   const base = Option.getOrNull(catalog);

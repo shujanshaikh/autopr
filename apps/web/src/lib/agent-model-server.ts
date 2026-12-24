@@ -239,7 +239,7 @@ export const utilityModel = Effect.fn("utilityModel")(function* (userId: string,
     const model = yield* planModel(userId, plan, { provider, model: defaultModel });
     return Option.some<UtilityModel>({ ...model, stream: true });
   }
-  const catalog = yield* modelCatalog([provider]);
+  const catalog = yield* modelCatalog([provider], keys.details);
   const model = catalogModel(catalog, provider, catalog[provider]?.utilityModel);
   const key = keys[provider];
   if (!model || !key) return Option.none<UtilityModel>();
