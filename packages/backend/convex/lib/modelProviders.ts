@@ -46,6 +46,12 @@ const PROVIDERS = {
     keyPage: "https://console.x.ai/team/default/api-keys",
     modelsDev: { id: "xai", defaultModel: "grok-4.7" },
   },
+  mistral: {
+    label: "Mistral",
+    kind: "lab",
+    keyPage: "https://console.mistral.ai/api-keys",
+    modelsDev: { id: "mistral", defaultModel: "mistral-large-4", utilityModel: "mistral-small-latest" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;

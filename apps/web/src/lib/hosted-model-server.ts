@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { createGateway } from "@ai-sdk/gateway";
+import { createMistral } from "@ai-sdk/mistral";
 import { createXai } from "@ai-sdk/xai";
 import type { HarnessModel } from "@autopr/agent";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
@@ -62,8 +63,15 @@ const xaiModel: HostedModel = (selection, apiKey) => ({
   providerOptions: { xai: { store: false, ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}) } },
 });
 
+const mistralModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createMistral({ apiKey })(selection.model), selection),
+  replayReasoning: selection.reasoningEffort !== undefined && selection.reasoningEffort !== "none",
+  ...(selection.cacheKey ? { providerOptions: { mistral: { promptCacheKey: selection.cacheKey } } } : {}),
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
   xai: xaiModel,
+  mistral: mistralModel,
 };
