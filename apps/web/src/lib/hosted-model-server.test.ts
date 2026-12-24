@@ -118,3 +118,13 @@ describe("DeepSeek", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("Moonshot AI", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("moonshotai", "kimi-k3.1-pro", "max");
+    expect(url).toBe("https://api.moonshot.ai/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "kimi-k3.1-pro", reasoning_effort: "max", prompt_cache_key: "thread-1", stream_options: { include_usage: true } });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});
