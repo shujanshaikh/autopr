@@ -274,3 +274,13 @@ describe("Ollama Cloud", () => {
     expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
   });
 });
+
+describe("LLM Gateway", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("llmgateway", "glm-5.3", "max");
+    expect(url).toBe("https://api.llmgateway.io/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "glm-5.3", reasoning_effort: "max" });
+    expect(assistantOf(body)).toMatchObject({ reasoning_content: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+});

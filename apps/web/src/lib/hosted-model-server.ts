@@ -138,4 +138,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   nvidia: compatible("https://integrate.api.nvidia.com/v1"),
   huggingface: compatible("https://router.huggingface.co/v1"),
   "ollama-cloud": compatible("https://ollama.com/v1"),
+  llmgateway: compatible("https://api.llmgateway.io/v1"),
 };
