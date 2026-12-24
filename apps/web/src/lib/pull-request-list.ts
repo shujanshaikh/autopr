@@ -7,17 +7,22 @@ export type PullRequestList = ReturnType<typeof pullRequestList>;
 
 export const isOpenFilter = (filter: PullRequestFilter) => filter === "open" || filter === "draft";
 
-function union(first: readonly GithubPullRequestListItem[], second: readonly GithubPullRequestListItem[]) {
-  const numbers = new Set(first.map((pull) => pull.number));
-  return [...first, ...second.filter((pull) => !numbers.has(pull.number))]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+function newestVersions(pulls: readonly GithubPullRequestListItem[]) {
+  const byNumber = new Map<number, GithubPullRequestListItem>();
+  for (const pull of pulls) {
+    const known = byNumber.get(pull.number);
+    if (!known || pull.updatedAt > known.updatedAt) byNumber.set(pull.number, pull);
+  }
+  return [...byNumber.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function pullRequestList(open: GithubOpenPullRequests | undefined, all: readonly GithubPullRequestListItem[] | undefined) {
   const openPulls = open?.pulls ?? [];
   const openComplete = open !== undefined && openPulls.length >= open.totals.open;
-  const openRows = openComplete ? openPulls : union(openPulls, all?.filter((pull) => pull.state === "open") ?? []);
-  const allRows = all ? union(all, openPulls) : [];
+  const openNumbers = new Set(openPulls.map((pull) => pull.number));
+  const rows = newestVersions([...openPulls, ...(all ?? [])]);
+  const openRows = rows.filter((pull) => pull.state === "open" && (!openComplete || openNumbers.has(pull.number)));
+  const allRows = all ? rows : [];
   const count = (pulls: readonly GithubPullRequestListItem[], state: PullRequestFilter) =>
     pulls.filter((pull) => pullRequestState(pull) === state).length;
   const counts: Record<PullRequestFilter, number> = {

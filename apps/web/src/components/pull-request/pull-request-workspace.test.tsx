@@ -129,6 +129,15 @@ it("keeps old open pull requests that the full list no longer reaches", async ()
   expect(chips()).toEqual(["Open102+", "Draft0+", "Merged900", "Closed0", "All1K"]);
 });
 
+it.each([{ open: 2 }, { open: 130 }])("moves a pull request merged between the two requests out of Open ($open open)", async ({ open }) => {
+  const finishAll = openPage(Response.json(openList([pull(2, "open"), pull(1, "open")], { open, merged: 0, closed: 0 }, 2)));
+  await screen.findByText("Change 2");
+  finishAll([{ ...pull(2, "merged"), updatedAt: "2026-01-02T00:00:00.000Z" }, pull(1, "open")]);
+  await waitFor(() => expect(rows()).toEqual(["Change 1"]));
+  fireEvent.click(filters().getByRole("button", { name: /^Merged/ }));
+  expect(rows()).toEqual(["Change 2"]);
+});
+
 it("still loads the list when the open request fails", async () => {
   const finishAll = openPage(Response.json({ error: "Unavailable" }, { status: 502 }));
   finishAll([pull(2, "open"), pull(1, "merged")]);
