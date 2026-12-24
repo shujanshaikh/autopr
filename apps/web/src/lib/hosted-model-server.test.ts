@@ -345,3 +345,16 @@ describe("Amazon Bedrock", () => {
     expect(harness).toMatchObject({ family: "claude", historyOptions: { bedrock: { cachePoint: { type: "default" } } } });
   });
 });
+
+describe("Microsoft Azure", () => {
+  it("calls the saved resource, with each model on the API that serves it", async () => {
+    const resource = { resource: "my-resource" };
+    const gpt = await requestOf("azure", "gpt-6.2-sol", "max", "responses", resource);
+    expect(gpt.url).toBe("https://my-resource.openai.azure.com/openai/v1/responses");
+    expect(gpt.headers.get("authorization")).toBe("Bearer test-key");
+    expect((await requestOf("azure", "grok-4.7", "high", "chat", resource)).url).toBe("https://my-resource.openai.azure.com/openai/v1/chat/completions");
+    const claude = await requestOf("azure", "claude-opus-5-5", "high", "anthropic", resource);
+    expect(claude.url).toBe("https://my-resource.services.ai.azure.com/anthropic/v1/messages");
+    expect(claude.headers.get("x-api-key")).toBe("test-key");
+  });
+});
