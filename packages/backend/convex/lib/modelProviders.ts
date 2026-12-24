@@ -52,6 +52,12 @@ const PROVIDERS = {
     keyPage: "https://console.mistral.ai/api-keys",
     modelsDev: { id: "mistral", defaultModel: "mistral-large-4", utilityModel: "mistral-small-latest" },
   },
+  deepseek: {
+    label: "DeepSeek",
+    kind: "lab",
+    keyPage: "https://platform.deepseek.com/api_keys",
+    modelsDev: { id: "deepseek", defaultModel: "deepseek-v4-pro", utilityModel: "deepseek-flash" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
