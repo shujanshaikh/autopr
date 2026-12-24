@@ -39,3 +39,20 @@ describe("revision-scoped pull request queries", () => {
     client.clear();
   });
 });
+
+it("tells the server when the last answer still had pending checks", async () => {
+  const sent: (string | null)[] = [];
+  const statuses = ["pending", "success", "success"];
+  vi.stubGlobal("fetch", async (url: string) => {
+    sent.push(new URL(url, "https://autopr.test").searchParams.get("pending"));
+    return Response.json({ checks: [{ id: "check:1", name: "test", status: statuses[sent.length - 1] }] });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result } = renderHook(() => useProjectPullRequestChecks("project", 42, "a".repeat(40)), { wrapper });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  await result.current.refetch();
+  await result.current.refetch();
+  expect(sent).toEqual([null, "true", null]);
+  client.clear();
+});
