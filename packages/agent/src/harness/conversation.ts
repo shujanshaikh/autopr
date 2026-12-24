@@ -63,9 +63,14 @@ export function toolResultOutput(toolName: string, output: unknown): ToolOutput 
   return { type: "json", value: (output ?? null) as JSONValue };
 }
 
-function replyOptions(metadata: ProviderOptions | undefined) {
+function replayedOptions(metadata: ProviderOptions | undefined) {
   const phase = metadata?.openai?.phase;
-  return phase === undefined ? {} : { providerOptions: { openai: { phase } } };
+  const thoughtSignature = metadata?.google?.thoughtSignature;
+  const providerOptions: ProviderOptions = {
+    ...(phase === undefined ? {} : { openai: { phase } }),
+    ...(thoughtSignature === undefined ? {} : { google: { thoughtSignature } }),
+  };
+  return Object.keys(providerOptions).length > 0 ? { providerOptions } : {};
 }
 
 function callInput(part: ToolPart): Record<string, unknown> {
@@ -86,7 +91,7 @@ export function stepMessages(parts: readonly Part[]): ModelMessage[] {
   const results: ToolContent = [];
   for (const part of parts) {
     if (part.type === "text") {
-      if (part.text.trim()) said.push({ type: "text", text: part.text, ...replyOptions(part.providerMetadata as ProviderOptions | undefined) });
+      if (part.text.trim()) said.push({ type: "text", text: part.text, ...replayedOptions(part.providerMetadata as ProviderOptions | undefined) });
       continue;
     }
     if (!isToolUIPart(part) || !hasFinalToolState(part)) continue;
@@ -95,7 +100,7 @@ export function stepMessages(parts: readonly Part[]): ModelMessage[] {
     const input = callInput(part);
     const output = toolResult(part, toolName);
     if (!output || (toolName === PATCH_TOOL && !Predicate.isObject(input.operation))) continue;
-    said.push({ type: "tool-call", toolCallId, toolName, input });
+    said.push({ type: "tool-call", toolCallId, toolName, input, ...replayedOptions(part.callProviderMetadata as ProviderOptions | undefined) });
     results.push({ type: "tool-result", toolCallId, toolName, output });
   }
   if (said.length === 0) return [];

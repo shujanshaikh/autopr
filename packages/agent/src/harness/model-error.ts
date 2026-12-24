@@ -6,8 +6,10 @@ export const MAX_RETRY_DELAY = Duration.minutes(1);
 const MAX_CAUSE_DEPTH = 5;
 
 const THROTTLED = /rate.?limit|too many (?:requests|tokens)|throttl/i;
-const OVERFLOW = /prompt is too long|request_too_large|context_length_exceeded|model_context_window_exceeded|maximum context length|exceeds? the (?:model's )?(?:maximum )?context (?:window|length|limit)|exceed context limit|input is too long/i;
+const OVERFLOW = /prompt is too long|request_too_large|context_length_exceeded|model_context_window_exceeded|maximum context length|exceeds? the (?:model's )?(?:maximum )?context (?:window|length|limit)|exceed context limit|input is too long|input token count.{0,40}exceeds the maximum number of tokens/i;
 const EXHAUSTED = /insufficient_quota|exceeded your current quota|credit balance/i;
+const PER_MINUTE_QUOTA = /PerMinute/;
+const PER_DAY_QUOTA = /PerDay/;
 const BILLING = /billing|payment|spend(?:ing)? limit|usage limit/i;
 const UNAVAILABLE = /overloaded|service.?unavailable|server.?error|internal.?error|bad gateway|temporar|timed? ?out|timeout|network|socket|connection|connect error|fetch failed|terminated|econn|epipe|enotfound|eai_again|und_err|upstream|stream (?:ended|closed)|ended without|no output generated|premature close|try again/i;
 const UNAVAILABLE_STATUS: ReadonlySet<number> = new Set([408, 409, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529]);
@@ -44,13 +46,14 @@ function errorText(error: unknown, depth = 0): string {
   return [...own, ...nested].filter(Boolean).join("\n");
 }
 
-function retryAfter(error: unknown, now: number) {
+function retryAfter(error: unknown, text: string, now: number) {
   const headers = APICallError.isInstance(error) ? error.responseHeaders : undefined;
   const after = headers?.["retry-after"];
   const millis = [
     Number(headers?.["retry-after-ms"]),
     Number(after) * 1_000,
     Date.parse(after ?? "") - now,
+    Number(/"retryDelay":\s*"([\d.]+)s"/.exec(text)?.[1]) * 1_000,
   ].find((delay) => delay > 0);
   return millis === undefined ? undefined : Duration.millis(millis);
 }
@@ -60,13 +63,14 @@ export function modelError(cause: unknown, now = 0): ModelError {
   const text = errorText(cause);
   const message = cause instanceof Error ? cause.message : text || String(cause);
   const status = APICallError.isInstance(cause) ? cause.statusCode : undefined;
-  const throttled = THROTTLED.test(text);
-  if (EXHAUSTED.test(text) || (BILLING.test(text) && !throttled)) return new ModelError({ reason: new ModelRejected({ message, cause }) });
+  const refillsSoon = PER_MINUTE_QUOTA.test(text) && !PER_DAY_QUOTA.test(text);
+  const throttled = refillsSoon || THROTTLED.test(text);
+  if ((EXHAUSTED.test(text) && !refillsSoon) || (BILLING.test(text) && !throttled)) return new ModelError({ reason: new ModelRejected({ message, cause }) });
   if (status === 413 || (OVERFLOW.test(text) && !throttled)) return new ModelError({ reason: new ContextOverflow({ message, cause }) });
   const unavailable = status === undefined ? throttled || UNAVAILABLE.test(text) : UNAVAILABLE_STATUS.has(status);
   return new ModelError({
     reason: unavailable
-      ? new ModelUnavailable({ message, cause, retryAfter: retryAfter(cause, now) })
+      ? new ModelUnavailable({ message, cause, retryAfter: retryAfter(cause, text, now) })
       : new ModelRejected({ message, cause }),
   });
 }

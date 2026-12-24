@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { gzipSync } from "node:zlib";
 
 import { anthropicModelCapabilities, createAnthropic, type AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
+import { createGoogle, type GoogleLanguageModelOptions } from "@ai-sdk/google";
 import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
@@ -138,8 +139,18 @@ function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
   };
 }
 
+function googleModel(selection: ModelSelection, apiKey: string, use: ModelUse): HarnessModel {
+  const model = createGoogle({ apiKey })(selection.model);
+  const reasoning = selection.reasoningEffort ? { reasoning: selection.reasoningEffort } : {};
+  if (use === "utility") return { model, ...reasoning };
+  const options: GoogleLanguageModelOptions = { thinkingConfig: { includeThoughts: true } };
+  return { model, family: "gemini", ...reasoning, providerOptions: { google: forProvider(options) } };
+}
+
+const PROVIDER_MODELS = { anthropic: anthropicModel, openai: openaiModel, google: googleModel } satisfies Record<AgentProvider, unknown>;
+
 export function providerModel(selection: ModelSelection, apiKey: string, use: ModelUse = "agent"): HarnessModel {
-  return selection.provider === "anthropic" ? anthropicModel(selection, apiKey, use) : openaiModel(selection, apiKey, use);
+  return PROVIDER_MODELS[selection.provider](selection, apiKey, use);
 }
 
 const planModel = Effect.fnUntraced(function* (userId: string, session: ChatGPTSession, selection: ModelSelection) {

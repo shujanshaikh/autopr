@@ -7,8 +7,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { ArrowUpRight } from "@autopr/ui/components/icons";
 import { useState, type FormEvent } from "react";
 
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 import { ChatGPTLogin, CodexLimits } from "#/components/settings/chatgpt-device";
 import { CHATGPT_USAGE_URL, CODEX_USAGE_URL } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
@@ -17,6 +16,7 @@ import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessKeyHints, type 
 const KEY_PAGES: Record<AgentProvider, string> = {
   anthropic: "https://platform.claude.com/settings/keys",
   openai: "https://platform.openai.com/api-keys",
+  google: "https://aistudio.google.com/api-keys",
 };
 
 export function SettingsHarnessKeys() {
@@ -164,12 +164,11 @@ function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; k
     if (value.trim()) void send("PUT", { name: provider, key: value });
   }
 
-  const Logo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
   return (
     <form onSubmit={save} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-base font-medium tracking-tight text-foreground">
-          <Logo className="size-5" /> {label}
+          <ProviderLogo provider={provider} className="size-5" /> {label}
         </h2>
         <div className="text-[13px] text-muted-foreground">
           {saved ? `API key ending in ${saved.hint}` : loading ? "Checking for a saved key…" : (

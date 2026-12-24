@@ -1,6 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 
-import { generateText, streamText } from "ai";
+import { generateText, jsonSchema, streamText, tool } from "ai";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
@@ -365,5 +365,50 @@ describe("providerModel request compression", () => {
     const plain = providerModel({ provider: "anthropic", model: "claude-sonnet-5" }, "sk-ant-plain");
     expect(await streamText({ model: plain.model, prompt: largePrompt }).text).toBe("streamed-ok");
     expect(typeof captured[3]?.init?.body).toBe("string");
+  });
+});
+
+describe("providerModel for Google", () => {
+  it("asks Gemini for its thoughts at the chosen level and returns thought signatures with the calls they came on", async () => {
+    let sent: CapturedRequest | undefined;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent = { input, init };
+      const reply = {
+        candidates: [{ index: 0, finishReason: "STOP", content: { role: "model", parts: [
+          { text: "Checking.", thought: true },
+          { functionCall: { name: "bash", args: { command: "pwd" } }, thoughtSignature: "sig_new" },
+        ] } }],
+        usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 60, candidatesTokenCount: 5, thoughtsTokenCount: 20 },
+      };
+      return new Response(`data: ${JSON.stringify(reply)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    });
+    const { model, family, reasoning, providerOptions } = providerModel({ provider: "google", model: "gemini-4-neon", reasoningEffort: "xhigh" }, "AQ.test");
+    expect(family).toBe("gemini");
+    const call = (toolCallId: string, signature?: string) => ({
+      type: "tool-call" as const, toolCallId, toolName: "bash", input: { command: "ls" },
+      ...(signature ? { providerOptions: { google: { thoughtSignature: signature } } } : {}),
+    });
+    const output = (toolCallId: string) => ({ type: "tool-result" as const, toolCallId, toolName: "bash", output: { type: "text" as const, value: "ok" } });
+    const result = streamText({
+      model, reasoning, providerOptions,
+      tools: { bash: tool({ inputSchema: jsonSchema<{ command: string }>({ type: "object", properties: { command: { type: "string" } }, required: ["command"] }) }) },
+      messages: [
+        { role: "user", content: "Look around" },
+        { role: "assistant", content: [call("c1", "sig_old")] },
+        { role: "tool", content: [output("c1")] },
+        { role: "assistant", content: [call("c2")] },
+        { role: "tool", content: [output("c2")] },
+      ],
+    });
+
+    expect(await result.toolCalls).toMatchObject([{ toolName: "bash", input: { command: "pwd" }, providerMetadata: { google: { thoughtSignature: "sig_new" } } }]);
+    expect(await result.reasoningText).toBe("Checking.");
+    expect(await result.usage).toMatchObject({ inputTokens: 100, outputTokens: 25, inputTokenDetails: { noCacheTokens: 40, cacheReadTokens: 60 } });
+    expect(String(sent?.input)).toContain("/models/gemini-4-neon:streamGenerateContent");
+    expect(new Headers(sent?.init?.headers).get("x-goog-api-key")).toBe("AQ.test");
+    const body = JSON.parse(String(sent?.init?.body)) as { generationConfig: unknown; contents: { parts: { thoughtSignature?: string }[] }[] };
+    expect(body.generationConfig).toMatchObject({ thinkingConfig: { includeThoughts: true, thinkingLevel: "xhigh" } });
+    expect(body.contents.flatMap(({ parts }) => parts.flatMap(({ thoughtSignature }) => thoughtSignature ?? [])))
+      .toEqual(["sig_old", "skip_thought_signature_validator"]);
   });
 });

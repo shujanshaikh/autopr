@@ -32,6 +32,17 @@ describe("harness keys", () => {
     expect(yield* readHarnessKeys("user-2")).toEqual({ openai: "sk-proj-zzzz9999" });
   }).pipe(Effect.provide(fakeWorkOSLayer)));
 
+  it.effect("accepts both kinds of Google key and nothing else as one", () => Effect.gen(function* () {
+    yield* saveHarnessKey("user-1", "google", "AIzaSyTest1234");
+    yield* saveHarnessKey("user-1", "google", "AQ.Ab8Test5678");
+    const keys = yield* readHarnessKeys("user-1");
+    expect(providersWithKeys(keys)).toEqual(["google"]);
+    expect(harnessKeyHints(keys)).toEqual({ google: { hint: "5678" } });
+    expect(yield* Effect.flip(saveHarnessKey("user-1", "google", "sk-proj-1234"))).toMatchObject({
+      message: "That does not look like an API key from Google. It should start with AQ. or AIza.",
+    });
+  }).pipe(Effect.provide(fakeWorkOSLayer)));
+
   it.effect("refuses a value that is not that provider's key", () => Effect.gen(function* () {
     const wrongPrefix = yield* Effect.exit(saveHarnessKey("user-1", "openai", "key_WnvKOfw0lBZTX6pk"));
     const anthropicAsOpenAI = yield* Effect.exit(saveHarnessKey("user-1", "anthropic", "sk-proj-1234"));

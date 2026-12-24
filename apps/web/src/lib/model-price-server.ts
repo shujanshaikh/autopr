@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import type { LanguageModelUsage } from "ai";
 import { Clock, Effect, Option, Schema } from "effect";
 
@@ -57,8 +57,8 @@ const loadPrices = Effect.gen(function* () {
   const prices = yield* Effect.tryPromise(async (signal) => {
     const response = await fetch(PRICES_URL, { signal, headers: { accept: "application/json" } });
     if (!response.ok) throw new Error(`The model price list answered ${response.status}.`);
-    const { anthropic, openai } = await response.json() as Prices;
-    return { anthropic, openai } as Prices;
+    const listed = await response.json() as Prices;
+    return Object.fromEntries(AGENT_PROVIDERS.map((provider) => [provider, listed[provider]])) as Prices;
   }).pipe(Effect.timeout("10 seconds"));
   cached = { prices, fetchedAt: now };
   return prices;

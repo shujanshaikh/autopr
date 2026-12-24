@@ -73,6 +73,20 @@ describe("buildConversation", () => {
     expect(sent[2]).toMatchObject({ content: [{ output: { type: "json", value: { status: "completed" } } }] });
   });
 
+  it("gives Gemini back the thought signatures of its replies and calls", () => {
+    const signed = (thoughtSignature: string) => ({ google: { thoughtSignature } });
+    const sent = messages([said("a1", "assistant",
+      { ...text("Looking."), providerMetadata: signed("sig_text") } as Part,
+      { ...bash("c1", "ls"), callProviderMetadata: { google: { thoughtSignature: "sig_call", other: 1 } } } as Part,
+      bash("c2", "pwd"),
+    )]);
+    expect(sent[1]!.content).toEqual([
+      { type: "text", text: "Looking.", providerOptions: signed("sig_text") },
+      { type: "tool-call", toolCallId: "c1", toolName: "bash", input: { command: "ls" }, providerOptions: signed("sig_call") },
+      { type: "tool-call", toolCallId: "c2", toolName: "bash", input: { command: "pwd" } },
+    ]);
+  });
+
   it("starts from the last summary and the steps it kept, across turns", () => {
     const history = [
       said("u1", "user", text("Fix the bug")),

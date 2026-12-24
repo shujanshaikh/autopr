@@ -89,7 +89,7 @@ const SETTINGS_TABS = [
     label: "Models",
     group: "Agents",
     description: "Choose how the agent accesses models.",
-    keywords: "claude gpt chatgpt plan subscription anthropic openai api key model provider",
+    keywords: "claude gpt chatgpt gemini plan subscription anthropic openai google api key model provider",
     icon: Sparkle,
   },
   {

@@ -9,6 +9,7 @@ describe("harnessSystemPrompt", () => {
     expect(claude).toContain("Do not stop while you still owe work the user asked for");
     expect(claude).not.toContain("Persist until");
     expect(gpt).toContain("Persist until you have completed the task");
+    expect(harnessSystemPrompt({ toolNames: ["bash"], family: "gemini" })).toContain("Do not give up while there is another reasonable way");
   });
 
   it("explains only the tools the model was given", () => {

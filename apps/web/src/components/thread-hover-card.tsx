@@ -11,9 +11,8 @@ import { Folder } from "@autopr/ui/components/icons";
 import { useRef } from "react";
 
 import { UserAvatar } from "#/components/auth/user-avatar";
-import { AnthropicLogo } from "#/components/icons/anthropic-logo";
 import { BoatLogo } from "#/components/icons/boat-logo";
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 import { PullRequestStatus } from "#/components/pull-request/pull-request-status";
 import { useHarnessStatus } from "#/lib/model-providers";
 import { useProjectPullRequest } from "#/lib/project-pull-requests";
@@ -75,7 +74,6 @@ function ThreadSummary({
   const { data: status } = useHarnessStatus(true);
   const provider = storedAgentProvider(thread.agentProvider);
   const modelId = details?.agentModel;
-  const ModelLogo = provider === "anthropic" ? AnthropicLogo : OpenAILogo;
 
   return (
     <>
@@ -100,7 +98,7 @@ function ThreadSummary({
         </span>
         {provider && modelId ? (
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <ModelLogo className="size-3.5 shrink-0" />
+            <ProviderLogo provider={provider} className="size-3.5 shrink-0" />
             <span className="truncate">{catalogModel(status?.catalog ?? undefined, provider, modelId)?.label ?? modelId}</span>
           </span>
         ) : null}

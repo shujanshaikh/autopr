@@ -18,10 +18,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth/AuthProvider";
-import { AnthropicIcon } from "../components/AnthropicIcon";
 import { BoatIcon } from "../components/BoatIcon";
 import { GitHubIcon } from "../components/GitHubIcon";
-import { OpenAIIcon } from "../components/OpenAIIcon";
+import { ProviderIcon } from "../components/ProviderIcon";
 import { SheetSectionTitle } from "../components/SheetList";
 import { ErrorNotice, StatusPill } from "../components/ui";
 import { mobileConfig } from "../config";
@@ -193,7 +192,7 @@ function HarnessRow({ provider, hint, loading, separated }: {
       ]}
     >
       <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
-        {provider === "anthropic" ? <AnthropicIcon size={19} /> : <OpenAIIcon size={19} />}
+        <ProviderIcon provider={provider} size={19} />
       </View>
       <View style={styles.rowCopy}>
         <Text style={[styles.rowTitle, { color: theme.ink }]}>{PROVIDER_LABELS[provider]}</Text>
