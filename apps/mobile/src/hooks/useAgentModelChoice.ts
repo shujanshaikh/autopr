@@ -7,7 +7,7 @@ import { resolveAgentDefaults } from "../lib/agentDefaults";
 import { useWebQuery } from "./useWebQuery";
 
 export const MODEL_ISSUE_COPY = {
-  "missing-key": "Add an Anthropic, OpenAI or Google API key in Settings → Models on the web",
+  "missing-key": "Add a model provider's API key in Settings → Models on the web",
   unavailable: "Could not load your agent keys or the model list",
 } as const;
 

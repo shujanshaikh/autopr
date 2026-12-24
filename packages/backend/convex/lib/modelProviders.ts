@@ -1,0 +1,36 @@
+export type ModelProvider = {
+  label: string;
+  kind: "lab" | "gateway" | "host";
+  keyPage: string;
+  keyPrefixes?: readonly string[];
+  modelsDev?: { id: string; defaultModel?: string; utilityModel?: string };
+};
+
+export const PROVIDER_KINDS = { lab: "Model makers", gateway: "Gateways", host: "Inference hosts" } as const satisfies Record<ModelProvider["kind"], string>;
+
+const PROVIDERS = {
+  anthropic: {
+    label: "Anthropic",
+    kind: "lab",
+    keyPage: "https://platform.claude.com/settings/keys",
+    keyPrefixes: ["sk-ant-"],
+  },
+  openai: {
+    label: "OpenAI",
+    kind: "lab",
+    keyPage: "https://platform.openai.com/api-keys",
+    keyPrefixes: ["sk-"],
+  },
+  google: {
+    label: "Google",
+    kind: "lab",
+    keyPage: "https://aistudio.google.com/api-keys",
+    keyPrefixes: ["AQ.", "AIza"],
+  },
+} as const satisfies Record<string, ModelProvider>;
+
+export type AgentProvider = keyof typeof PROVIDERS;
+
+export const MODEL_PROVIDERS: Readonly<Record<AgentProvider, ModelProvider>> = PROVIDERS;
+
+export const AGENT_PROVIDERS = Object.keys(PROVIDERS) as AgentProvider[];

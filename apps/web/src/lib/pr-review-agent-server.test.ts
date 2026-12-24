@@ -17,7 +17,7 @@ vi.mock("./harness-catalog-server", async () => {
   const { Effect } = await import("effect");
   const { parseModelCatalog } = await import("@autopr/backend/convex/lib/agentModels");
   return {
-    modelCatalog: Effect.succeed(parseModelCatalog({
+    modelCatalog: () => Effect.succeed(parseModelCatalog({
       "claude-code": { default: "sonnet", models: [{ id: "sonnet", sdkId: "claude-sonnet-5", label: "Sonnet", credentialIds: ["anthropic-api-key"] }] },
     })),
   };

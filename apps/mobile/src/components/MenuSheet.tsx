@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from "lucide-react-native";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { FlatList, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useAppTheme } from "../hooks/useAppTheme";
 import { GlassSurface } from "./GlassSurface";
@@ -21,6 +21,7 @@ const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
 const MAX_MENU_HEIGHT = 480;
 const MIN_DOWNWARD_SPACE = 280;
+const SEARCH_ABOVE = 20;
 
 function useKeyboardHeight() {
   const [height, setHeight] = useState(0);
@@ -113,6 +114,7 @@ export function MenuSheet({
   const keyboardHeight = useKeyboardHeight();
   const overlayRef = useRef<View>(null);
   const [overlay, setOverlay] = useState<Frame | null>(null);
+  const [search, setSearch] = useState("");
 
   const measureOverlay = useCallback(() => {
     overlayRef.current?.measureInWindow((x, y, width, height) => {
@@ -130,8 +132,16 @@ export function MenuSheet({
     [select],
   );
 
-  if (!visible) return null;
+  if (!visible) {
+    if (search) setSearch("");
+    return null;
+  }
 
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length === 0 ? options : options.filter((option) => {
+    const label = option.label.toLowerCase();
+    return words.every((word) => label.includes(word));
+  });
   const placement = anchor && overlay ? menuPlacement(anchor, overlay, keyboardHeight) : null;
 
   return (
@@ -158,10 +168,22 @@ export function MenuSheet({
               <ChevronDown color={theme.muted} size={16} strokeWidth={2.4} />
             </Pressable>
             <View style={[styles.divider, { backgroundColor: theme.line }]} />
+            {options.length > SEARCH_ABOVE ? (
+              <TextInput
+                accessibilityLabel={`Search ${title.toLowerCase()}`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={setSearch}
+                placeholder="Search"
+                placeholderTextColor={theme.muted}
+                style={[styles.search, { color: theme.ink, backgroundColor: theme.surfaceSoft }]}
+                value={search}
+              />
+            ) : null}
             <FlatList
               bounces={false}
               contentContainerStyle={styles.list}
-              data={options}
+              data={found}
               keyboardShouldPersistTaps="always"
               keyExtractor={(option) => option.id}
               renderItem={renderOption}
@@ -195,6 +217,16 @@ const styles = StyleSheet.create({
   },
   title: { flexShrink: 1, fontFamily: "DMSans_700Bold", fontSize: 16, letterSpacing: -0.3 },
   divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 14, marginBottom: 3 },
+  search: {
+    height: 36,
+    marginHorizontal: 10,
+    marginVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 0,
+    borderRadius: 9,
+    fontFamily: "DMSans_400Regular",
+    fontSize: 15,
+  },
   list: { paddingVertical: 2 },
   row: {
     minHeight: 42,

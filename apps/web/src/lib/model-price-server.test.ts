@@ -38,13 +38,13 @@ describe("modelListing", () => {
 
   it.effect("has no price when the list cannot be read, then reads a listed model's price and input limit", () => Effect.gen(function* () {
     vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
-    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({});
+    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({ readsImages: true });
 
-    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus, limit: { context: 1_000_000, output: 128_000 } }, "claude-split": { limit: { context: 400_000, input: 272_000 } } } }, google: { models: { "gemini-4-neon": { cost: neon, limit: { context: 1_048_576, output: 65_536 } } } } }));
-    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({ price: opus, inputLimit: 1_000_000 });
-    expect(yield* modelListing("anthropic", "claude-split")).toEqual({ inputLimit: 272_000 });
-    expect(yield* modelListing("anthropic", "claude-unlisted")).toEqual({});
-    expect(yield* modelListing("openai", "gpt-6.2-sol")).toEqual({});
-    expect(yield* modelListing("google", "gemini-4-neon")).toEqual({ price: neon, inputLimit: 1_048_576 });
+    vi.stubGlobal("fetch", async () => Response.json({ anthropic: { models: { "claude-opus-5-5": { cost: opus, limit: { context: 1_000_000, output: 128_000 } }, "claude-split": { limit: { context: 400_000, input: 272_000 }, modalities: { input: ["text"], output: ["text"] } } } }, google: { models: { "gemini-4-neon": { cost: neon, limit: { context: 1_048_576, output: 65_536 } } } } }));
+    expect(yield* modelListing("anthropic", "claude-opus-5-5")).toEqual({ price: opus, inputLimit: 1_000_000, readsImages: true });
+    expect(yield* modelListing("anthropic", "claude-split")).toEqual({ inputLimit: 272_000, readsImages: false });
+    expect(yield* modelListing("anthropic", "claude-unlisted")).toEqual({ readsImages: true });
+    expect(yield* modelListing("openai", "gpt-6.2-sol")).toEqual({ readsImages: true });
+    expect(yield* modelListing("google", "gemini-4-neon")).toEqual({ price: neon, inputLimit: 1_048_576, readsImages: true });
   }));
 });

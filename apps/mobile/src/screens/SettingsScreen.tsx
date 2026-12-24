@@ -7,6 +7,7 @@ import type { FunctionReturnType } from "convex/server";
 import {
   ChevronRight,
   FolderGit2,
+  KeyRound,
   LogOut,
   MoonStar,
   Smartphone,
@@ -112,6 +113,10 @@ function ProfileCard() {
 function ConnectionsSection() {
   const theme = useAppTheme();
   const harness = useHarnessStatus();
+  const connected = AGENT_PROVIDERS.flatMap((provider) => {
+    const hint = harness.data?.keys[provider]?.hint;
+    return hint ? [{ provider, hint }] : [];
+  });
   const boat = useQuery(api.boatAccounts.status, {});
 
   const openWebFlow = async (returnTo: string) => {
@@ -123,14 +128,20 @@ function ConnectionsSection() {
   return (
     <>
       <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.line }]}>
-        {AGENT_PROVIDERS.map((provider, index) => (
-          <HarnessRow
-            hint={harness.data?.keys[provider]?.hint}
-            key={provider}
-            loading={harness.isPending}
-            provider={provider}
-            separated={index > 0}
-          />
+        {connected.length === 0 ? (
+          <View style={styles.row}>
+            <View style={[styles.rowIcon, { backgroundColor: theme.surfaceSoft }]}>
+              <KeyRound color={theme.ink} size={18} />
+            </View>
+            <View style={styles.rowCopy}>
+              <Text style={[styles.rowTitle, { color: theme.ink }]}>Model providers</Text>
+              <Text style={[styles.rowBody, { color: theme.muted }]}>
+                {harness.isPending ? "Checking keys…" : "No key yet. Add one in Settings → Models on the web"}
+              </Text>
+            </View>
+          </View>
+        ) : connected.map(({ provider, hint }, index) => (
+          <HarnessRow hint={hint} key={provider} provider={provider} separated={index > 0} />
         ))}
         <Pressable
           onPress={() => void openWebFlow("/api/github/authorize")}
@@ -176,14 +187,12 @@ function ConnectionsSection() {
   );
 }
 
-function HarnessRow({ provider, hint, loading, separated }: {
+function HarnessRow({ provider, hint, separated }: {
   provider: AgentProvider;
-  hint: string | undefined;
-  loading: boolean;
+  hint: string;
   separated: boolean;
 }) {
   const theme = useAppTheme();
-  const body = hint ? `Key ending in ${hint}` : loading ? "Checking key…" : "No key — add one in Settings → Models on the web";
   return (
     <View
       style={[
@@ -196,9 +205,9 @@ function HarnessRow({ provider, hint, loading, separated }: {
       </View>
       <View style={styles.rowCopy}>
         <Text style={[styles.rowTitle, { color: theme.ink }]}>{PROVIDER_LABELS[provider]}</Text>
-        <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>{body}</Text>
+        <Text numberOfLines={1} style={[styles.rowBody, { color: theme.muted }]}>Key ending in {hint}</Text>
       </View>
-      {loading ? null : <StatusPill label={hint ? "Ready" : "No key"} tone={hint ? "success" : "warning"} />}
+      <StatusPill label="Ready" tone="success" />
     </View>
   );
 }

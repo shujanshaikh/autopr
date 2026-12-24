@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Copy } from "@autopr/ui/components/icons";
 import { useEffect, useState } from "react";
 
-import { OpenAILogo } from "#/components/icons/openai-logo";
+import { ProviderLogo } from "#/components/icons/provider-logo";
 import { formatPlanReset, PlanMeter, usePlanWindows } from "#/components/plan-limits";
 import type { DeviceChallenge } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
@@ -83,7 +83,7 @@ export function ChatGPTLogin({ device, disabled, hint }: { device: boolean; disa
           setStep("consent");
         }}>
         <Button data-oai-siwc-button="" type="submit" disabled={disabled} className="h-9 bg-white px-4 text-black hover:bg-white/90">
-          <OpenAILogo className="size-4" /> Continue with ChatGPT
+          <ProviderLogo provider="openai" className="size-4" /> Continue with ChatGPT
         </Button>
         <p className="text-[13px] text-muted-foreground">{hint}</p>
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}

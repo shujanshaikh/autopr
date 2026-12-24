@@ -57,6 +57,21 @@ afterEach(() => {
 });
 
 describe("AgentModelPicker", () => {
+  it("shortens a long list and finds the rest by searching", async () => {
+    const many = getAgentModelOptions({
+      openai: { defaultModel: "lab/model-0", models: Array.from({ length: 300 }, (_, index) => ({ id: `lab/model-${index}`, label: `Model ${index}`, reasoningEfforts: [] })) },
+    });
+    render(<AgentModelPicker models={many} value="openai:lab/model-200" onValueChange={() => {}} />);
+    openPicker();
+    expect(await screen.findAllByRole("option")).toHaveLength(13);
+    expect(screen.getByRole("option", { name: "Model 200" })).toBeTruthy();
+    expect(screen.getByText("Search to find 287 more")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("Search models"), { target: { value: "model 299" } });
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Model 299"]);
+    expect(screen.queryByText(/Search to find/)).toBeNull();
+  });
+
   it("stays open after choosing a model so its reasoning can be set", async () => {
     render(<Harness />);
     openPicker();

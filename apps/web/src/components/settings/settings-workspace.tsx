@@ -1,4 +1,5 @@
 import { api } from "@autopr/backend/convex/_generated/api";
+import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@autopr/ui/components/dialog";
 import {
   DropdownMenu,
@@ -89,7 +90,7 @@ const SETTINGS_TABS = [
     label: "Models",
     group: "Agents",
     description: "Choose how the agent accesses models.",
-    keywords: "claude gpt chatgpt gemini plan subscription anthropic openai google api key model provider",
+    keywords: `claude gpt chatgpt gemini plan subscription api key model provider ${Object.values(PROVIDER_LABELS).join(" ").toLowerCase()}`,
     icon: Sparkle,
   },
   {

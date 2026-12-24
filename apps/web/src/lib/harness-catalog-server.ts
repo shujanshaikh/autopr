@@ -1,7 +1,11 @@
 import "@tanstack/react-start/server-only";
 
 import { parseModelCatalog, type ModelCatalog } from "@autopr/backend/convex/lib/agentModels";
-import { Clock, Effect, Schema } from "effect";
+import { MODEL_PROVIDERS } from "@autopr/backend/convex/lib/modelProviders";
+import type { AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
+import { Clock, Effect, Result, Schema } from "effect";
+
+import { modelsDevCatalog } from "#/lib/models-dev-server";
 
 const PROVIDER_MODELS_URL = "https://boat.dev/api/provider-models";
 const CATALOG_TTL_MS = 10 * 60_000;
@@ -16,7 +20,7 @@ export class ModelCatalogUnavailable extends Schema.TaggedError<ModelCatalogUnav
 
 let cached: { catalog: ModelCatalog; fetchedAt: number } | undefined;
 
-export const modelCatalog = Effect.gen(function* () {
+const curatedCatalog = Effect.gen(function* () {
   const now = yield* Clock.currentTimeMillis;
   if (cached && now - cached.fetchedAt < CATALOG_TTL_MS) return cached.catalog;
   const catalog = yield* Effect.tryPromise({
@@ -29,4 +33,17 @@ export const modelCatalog = Effect.gen(function* () {
   }).pipe(Effect.timeout("10 seconds"), Effect.catchTag("TimeoutError", (cause) => Effect.fail(new ModelCatalogUnavailable({ cause }))));
   cached = { catalog, fetchedAt: now };
   return catalog;
+});
+
+export const modelCatalog = Effect.fn("modelCatalog")(function* (providers: readonly AgentProvider[]) {
+  const listed = providers.filter((provider) => MODEL_PROVIDERS[provider].modelsDev);
+  const sources: Effect.Effect<ModelCatalog, Effect.Error<typeof curatedCatalog> | Effect.Error<ReturnType<typeof modelsDevCatalog>>>[] = [
+    ...(listed.length < providers.length ? [curatedCatalog] : []),
+    ...(listed.length > 0 ? [modelsDevCatalog(listed)] : []),
+  ];
+  const loaded = yield* Effect.all(sources.map((source) => Effect.result(source)), { concurrency: "unbounded" });
+  const failures = loaded.filter(Result.isFailure).map(({ failure }) => failure);
+  if (failures[0] && failures.length === loaded.length) return yield* failures[0];
+  for (const failure of failures) yield* Effect.logWarning("Some models are missing from the list", failure);
+  return Object.assign(parseModelCatalog(undefined), ...loaded.filter(Result.isSuccess).map(({ success }) => success)) as ModelCatalog;
 });

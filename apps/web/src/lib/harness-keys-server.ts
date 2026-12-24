@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
+import { MODEL_PROVIDERS } from "@autopr/backend/convex/lib/modelProviders";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Effect, Option, Schema } from "effect";
 
@@ -20,12 +21,14 @@ const ChatGPTSession = Schema.Struct({
 });
 export type ChatGPTSession = typeof ChatGPTSession.Type;
 
+const ProviderKeys = Object.fromEntries(
+  AGENT_PROVIDERS.map((provider) => [provider, Schema.optionalKey(Schema.String)]),
+) as Record<AgentProvider, Schema.optionalKey<typeof Schema.String>>;
+
 const HarnessKeys = Schema.Struct({
   chatgpt: Schema.optionalKey(ChatGPTSession),
   useOpenAIKey: Schema.optionalKey(Schema.Boolean),
-  anthropic: Schema.optionalKey(Schema.String),
-  openai: Schema.optionalKey(Schema.String),
-  google: Schema.optionalKey(Schema.String),
+  ...ProviderKeys,
 });
 export type HarnessKeys = typeof HarnessKeys.Type;
 
@@ -55,7 +58,7 @@ export const selectOpenAISource = (userId: string, source: "key" | "chatgpt") =>
       : { ...rest, chatgpt: { ...keys.chatgpt, limitReached: false } } });
   });
 
-const KEY_PREFIXES: Record<AgentProvider, readonly string[]> = { anthropic: ["sk-ant-"], openai: ["sk-"], google: ["AQ.", "AIza"] };
+const MIN_KEY_LENGTH = 16;
 const MAX_KEY_LENGTH = 512;
 
 export const readHarnessKeys = (userId: string) =>
@@ -63,11 +66,13 @@ export const readHarnessKeys = (userId: string) =>
 
 export function validHarnessKey(provider: AgentProvider, value: string) {
   const key = value.trim();
-  if (!KEY_PREFIXES[provider].some((prefix) => key.startsWith(prefix)) || key.length > MAX_KEY_LENGTH || /\s/.test(key)) {
+  const { label, keyPrefixes } = MODEL_PROVIDERS[provider];
+  const known = keyPrefixes?.some((prefix) => key.startsWith(prefix)) ?? key.length >= MIN_KEY_LENGTH;
+  if (!known || key.length > MAX_KEY_LENGTH || !/^[\x21-\x7e]+$/.test(key)) {
     return Effect.fail(new ApiError({
       status: 400,
       code: "INVALID_HARNESS_KEY",
-      message: `That does not look like an API key from ${PROVIDER_LABELS[provider]}. It should start with ${KEY_PREFIXES[provider].join(" or ")}.`,
+      message: `That does not look like an API key from ${label}.${keyPrefixes ? ` It should start with ${keyPrefixes.join(" or ")}.` : ""}`,
     }));
   }
   return Effect.succeed(key);

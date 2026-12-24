@@ -3,7 +3,6 @@ import "@tanstack/react-start/server-only";
 import { CrewError, type CrewPort } from "@autopr/agent";
 import { api } from "@autopr/backend/convex/_generated/api";
 import { MAX_PILOT_WAKE_RETRIES, type PilotWake } from "@autopr/backend/convex/lib/pilot";
-import { AGENT_PROVIDERS } from "@autopr/backend/convex/lib/projectSettings";
 import { pilotMessageMetadata } from "@autopr/shared/pilot";
 import { ConvexError } from "convex/values";
 import { Cause, Clock, Effect, Predicate, Schedule } from "effect";
@@ -12,7 +11,7 @@ import { nanoid } from "nanoid";
 
 import { startThreadAgentTurn } from "#/lib/agent-turn-start-server";
 import { chatGPTModels } from "#/lib/chatgpt-server";
-import { activeChatGPT, readHarnessKeys } from "#/lib/harness-keys-server";
+import { activeChatGPT, providersWithKeys, readHarnessKeys } from "#/lib/harness-keys-server";
 import { modelCatalog } from "#/lib/harness-catalog-server";
 import { ApiError } from "#/lib/api-route-server";
 import { asOwner } from "#/lib/autopilot-server";
@@ -45,12 +44,16 @@ export function failureMessage(error: unknown, fallback: string): string {
 }
 
 export const resolveModelChoice = Effect.fnUntraced(function* (userId: string, model: string | undefined) {
-  const modelId = model?.trim();
-  if (!modelId) return undefined;
-  const chatgpt = activeChatGPT(yield* readHarnessKeys(userId));
-  const catalog = yield* modelCatalog;
-  const agentProvider = AGENT_PROVIDERS.find((provider) => catalog[provider].models.some((candidate) => candidate.id === modelId));
-  if (chatgpt && (!agentProvider || agentProvider === "openai")) {
+  const requested = model?.trim();
+  if (!requested) return undefined;
+  const keys = yield* readHarnessKeys(userId);
+  const chatgpt = activeChatGPT(keys);
+  const providers = providersWithKeys(keys);
+  const named = providers.find((provider) => requested.startsWith(`${provider}:`));
+  const modelId = named ? requested.slice(named.length + 1) : requested;
+  const catalog = yield* modelCatalog(providers);
+  const agentProvider = (named ? [named] : providers).find((provider) => catalog[provider]?.models.some((candidate) => candidate.id === modelId));
+  if (chatgpt && (named ?? agentProvider ?? "openai") === "openai") {
     const plan = yield* chatGPTModels(userId, chatgpt.id);
     return plan.models.some((candidate) => candidate.id === modelId) ? { agentProvider: "openai" as const, agentModel: modelId } : null;
   }

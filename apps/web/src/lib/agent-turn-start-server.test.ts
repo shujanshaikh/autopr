@@ -31,7 +31,7 @@ vi.mock("#/lib/harness-catalog-server", async () => {
       ],
     },
   });
-  return { modelCatalog: Effect.suspend(() => fakes.catalogDown ? Effect.fail(new Error("catalog down")) : Effect.succeed(catalog)) };
+  return { modelCatalog: () => Effect.suspend(() => fakes.catalogDown ? Effect.fail(new Error("catalog down")) : Effect.succeed(catalog)) };
 });
 vi.mock("#/lib/pull-request-ci-server", async () => {
   const { Effect } = await import("effect");

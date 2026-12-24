@@ -1,40 +1,104 @@
-import { PROVIDER_LABELS } from "@autopr/backend/convex/lib/agentModels";
+import { MODEL_PROVIDERS, PROVIDER_KINDS } from "@autopr/backend/convex/lib/modelProviders";
 import { AGENT_PROVIDERS, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { Button } from "@autopr/ui/components/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@autopr/ui/components/collapsible";
 import { Input } from "@autopr/ui/components/input";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { ArrowUpRight } from "@autopr/ui/components/icons";
-import { useState, type FormEvent } from "react";
+import { ArrowUpRight, ChevronDown } from "@autopr/ui/components/icons";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { ProviderLogo } from "#/components/icons/provider-logo";
 import { ChatGPTLogin, CodexLimits } from "#/components/settings/chatgpt-device";
 import { CHATGPT_USAGE_URL, CODEX_USAGE_URL } from "#/lib/chatgpt-usage";
 import { fetchJson } from "#/lib/fetch-json";
-import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessKeyHints, type HarnessStatus } from "#/lib/model-providers";
+import { HARNESS_STATUS_QUERY_KEY, useHarnessStatus, type HarnessStatus } from "#/lib/model-providers";
 
-const KEY_PAGES: Record<AgentProvider, string> = {
-  anthropic: "https://platform.claude.com/settings/keys",
-  openai: "https://platform.openai.com/api-keys",
-  google: "https://aistudio.google.com/api-keys",
-};
+const SEARCH_ABOVE = 8;
 
 export function SettingsHarnessKeys() {
   const status = useHarnessStatus(true, 0);
+  const keys = status.data?.keys;
   const plan = status.data?.chatgpt;
+  const connected = AGENT_PROVIDERS.filter((provider) =>
+    keys?.[provider] || (provider === "openai" && plan && plan !== "available"));
+  const chatgpt = plan ? (
+    <ChatGPTConnection device={Boolean(status.data?.chatgptDevice)} state={plan} keyHint={keys?.openai?.hint} />
+  ) : null;
   return (
-    <section aria-label="Model connections" className="divide-y divide-border/70">
-      {AGENT_PROVIDERS.map((provider) => (
-        <div key={provider} className="space-y-4 py-6 first:pt-0">
-          <HarnessKeyRow provider={provider} keys={status.data?.keys} loading={status.isPending} />
-          {provider === "openai" && plan ? (
-            <ChatGPTConnection device={Boolean(status.data?.chatgptDevice)} state={plan} keyHint={status.data?.keys.openai?.hint} />
-          ) : null}
+    <section aria-label="Model connections" className="space-y-8">
+      {connected.length > 0 ? (
+        <div className="divide-y divide-border/70">
+          {connected.map((provider) => (
+            <div key={provider} className="space-y-4 py-6 first:pt-0">
+              <HarnessKeyRow provider={provider} hint={keys?.[provider]?.hint} />
+              {provider === "openai" ? chatgpt : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {status.isPending ? <p className="text-[13px] text-muted-foreground">Checking for saved keys…</p> : (
+        <AddProvider providers={AGENT_PROVIDERS.filter((provider) => !connected.includes(provider))} chatgpt={chatgpt} />
+      )}
+      {status.isError ? <p role="alert" className="text-sm text-destructive">{status.error.message}</p> : null}
+      <p className="text-xs text-muted-foreground">Credentials are encrypted and stay out of thread machines.</p>
+    </section>
+  );
+}
+
+function AddProvider({ providers, chatgpt }: { providers: readonly AgentProvider[]; chatgpt: ReactNode }) {
+  const chatgptFailed = useRouterState({
+    select: (router) => new URLSearchParams(router.location.searchStr).get("chatgpt") === "failed",
+  });
+  const [open, setOpen] = useState<AgentProvider | undefined>(chatgptFailed ? "openai" : undefined);
+  const [search, setSearch] = useState("");
+  if (providers.length === 0) return null;
+  const wanted = search.trim().toLowerCase();
+  const found = providers.filter((provider) => MODEL_PROVIDERS[provider].label.toLowerCase().includes(wanted));
+  const groups = (Object.keys(PROVIDER_KINDS) as (keyof typeof PROVIDER_KINDS)[]).flatMap((kind) => {
+    const members = found.filter((provider) => MODEL_PROVIDERS[provider].kind === kind);
+    return members.length > 0 ? [{ kind, members }] : [];
+  });
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base font-medium tracking-tight text-foreground">Add a provider</h2>
+        {providers.length > SEARCH_ABOVE ? (
+          <Input
+            type="search"
+            aria-label="Search providers"
+            placeholder="Search providers"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="w-full text-sm sm:w-56"
+          />
+        ) : null}
+      </div>
+      {groups.map(({ kind, members }) => (
+        <div key={kind} className="space-y-1.5">
+          {groups.length > 1 || wanted ? <h3 className="text-[13px] text-muted-foreground">{PROVIDER_KINDS[kind]}</h3> : null}
+          <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/70">
+            {members.map((provider) => (
+              <Collapsible key={provider} open={open === provider} onOpenChange={(next) => setOpen(next ? provider : undefined)}>
+                <CollapsibleTrigger className="group flex h-11 w-full items-center gap-2.5 px-3.5 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45">
+                  <ProviderLogo provider={provider} className="size-4.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{MODEL_PROVIDERS[provider].label}</span>
+                  {provider === "openai" && chatgpt ? <span className="text-[13px] text-muted-foreground">API key or ChatGPT plan</span> : null}
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" aria-hidden />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="space-y-4 px-3.5 pt-3 pb-4">
+                    <HarnessKeyForm provider={provider} />
+                    {provider === "openai" ? chatgpt : null}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            ))}
+          </div>
         </div>
       ))}
-      {status.isError ? <p role="alert" className="py-3 text-sm text-destructive">{status.error.message}</p> : null}
-      <p className="pt-4 text-xs text-muted-foreground">Credentials are encrypted and stay out of thread machines.</p>
-    </section>
+      {found.length === 0 ? <p className="text-[13px] text-muted-foreground">No provider matches “{search.trim()}”.</p> : null}
+    </div>
   );
 }
 
@@ -132,9 +196,35 @@ function ChatGPTConnection({ device, state, keyHint }: { device: boolean; state:
   );
 }
 
-function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; keys?: HarnessKeyHints; loading: boolean }) {
-  const label = PROVIDER_LABELS[provider];
-  const saved = keys?.[provider];
+function KeyPageLink({ provider }: { provider: AgentProvider }) {
+  return (
+    <a
+      className="inline-flex items-center gap-1 text-[13px] text-muted-foreground underline-offset-4 hover:underline"
+      href={MODEL_PROVIDERS[provider].keyPage}
+      target="_blank"
+      rel="noreferrer"
+    >
+      Get an API key <ArrowUpRight className="size-3.5" aria-hidden />
+    </a>
+  );
+}
+
+function HarnessKeyRow({ provider, hint }: { provider: AgentProvider; hint?: string }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-base font-medium tracking-tight text-foreground">
+          <ProviderLogo provider={provider} className="size-5" /> {MODEL_PROVIDERS[provider].label}
+        </h2>
+        {hint ? <div className="text-[13px] text-muted-foreground">API key ending in {hint}</div> : <KeyPageLink provider={provider} />}
+      </div>
+      <HarnessKeyForm provider={provider} saved={Boolean(hint)} />
+    </div>
+  );
+}
+
+function HarnessKeyForm({ provider, saved }: { provider: AgentProvider; saved?: boolean }) {
+  const { label } = MODEL_PROVIDERS[provider];
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -166,18 +256,6 @@ function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; k
 
   return (
     <form onSubmit={save} className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-medium tracking-tight text-foreground">
-          <ProviderLogo provider={provider} className="size-5" /> {label}
-        </h2>
-        <div className="text-[13px] text-muted-foreground">
-          {saved ? `API key ending in ${saved.hint}` : loading ? "Checking for a saved key…" : (
-            <a className="inline-flex items-center gap-1 underline-offset-4 hover:underline" href={KEY_PAGES[provider]} target="_blank" rel="noreferrer">
-              Get an API key <ArrowUpRight className="size-3.5" aria-hidden />
-            </a>
-          )}
-        </div>
-      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="password"
@@ -190,8 +268,9 @@ function HarnessKeyRow({ provider, keys, loading }: { provider: AgentProvider; k
           disabled={busy}
           className="min-w-40 flex-1 text-sm"
         />
-        <div className="flex gap-2">
+        <div className="flex items-center gap-3">
           <Button type="submit" className="h-9 px-4" disabled={busy || !value.trim()}>{saved ? "Replace" : "Save"}</Button>
+          {saved === undefined ? <KeyPageLink provider={provider} /> : null}
           {saved ? (
             <Button type="button" variant="outline" className="h-9 px-4" disabled={busy} onClick={() => void send("DELETE", { name: provider })}>
               Remove

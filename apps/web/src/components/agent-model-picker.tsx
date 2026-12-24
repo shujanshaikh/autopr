@@ -29,6 +29,8 @@ import { AGENT_PROVIDERS, type ReasoningEffort } from "@autopr/backend/convex/li
 
 const FAVORITE_PREFIX = "favorite:";
 const AIM_DELAY_MS = 250;
+const SHORT_LIST = 12;
+const MAX_MATCHES = 40;
 const groupHeadingClassName = "border-t border-border/60 p-1.5 first:border-t-0 **:[[cmdk-group-heading]]:flex **:[[cmdk-group-heading]]:items-center **:[[cmdk-group-heading]]:gap-1.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-normal **:[[cmdk-group-heading]]:text-muted-foreground/80";
 
 type Reasoning = {
@@ -36,6 +38,16 @@ type Reasoning = {
   value: ReasoningEffort | undefined;
   onValueChange: (value: ReasoningEffort) => void;
 };
+
+function listedModels(models: readonly AgentModelOption[], search: string, selected: string) {
+  if (models.length <= SHORT_LIST) return models;
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return models.filter((model, index) => index < SHORT_LIST || model.key === selected || model.isDefault);
+  return models.filter((model) => {
+    const name = `${model.label} ${model.modelId} ${PROVIDER_LABELS[model.provider]}`.toLowerCase();
+    return words.every((word) => name.includes(word));
+  }).slice(0, MAX_MATCHES);
+}
 
 export function AgentModelPicker({
   models,
@@ -60,9 +72,14 @@ export function AgentModelPicker({
   const favoriteKeySet = new Set(favoriteKeys);
   const selectedModel = models.find((model) => model.key === value);
   const favoriteModels = favoriteKeys.flatMap((key) => models.find((model) => model.key === key) ?? []);
-  const availableProviders = AGENT_PROVIDERS.filter((provider) =>
-    models.some((model) => model.provider === provider));
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const groups = AGENT_PROVIDERS.flatMap((provider) => {
+    const offered = models.filter((model) => model.provider === provider);
+    if (offered.length === 0) return [];
+    const listed = listedModels(offered, search, value);
+    return [{ provider, listed, unlisted: search.trim() ? 0 : offered.length - listed.length }];
+  });
   const [highlighted, setHighlighted] = useState(value);
   const highlightedKey = highlighted.startsWith(FAVORITE_PREFIX) ? highlighted.slice(FAVORITE_PREFIX.length) : highlighted;
   const activeModel = models.find((model) => model.key === highlightedKey) ?? selectedModel;
@@ -75,7 +92,9 @@ export function AgentModelPicker({
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
-    if (nextOpen) setHighlighted(value);
+    if (!nextOpen) return;
+    setHighlighted(value);
+    setSearch("");
   }
 
   function reasoningFor(model: AgentModelOption) {
@@ -129,7 +148,7 @@ export function AgentModelPicker({
           disablePointerSelection
           className="pointer-events-auto flex h-auto max-h-[22rem] min-h-28 md:min-h-40 w-[min(20rem,calc(100vw-1.5rem))] shrink overflow-hidden rounded-[var(--radius-xl)] border border-border/70 bg-popover p-0 shadow-xl md:shrink-0 **:data-[slot=command-input-wrapper]:border-border/60 **:data-[slot=command-input-wrapper]:p-1 **:data-[slot=command-input-wrapper]:**:data-[slot=input-group]:bg-transparent"
         >
-          <CommandInput placeholder="Search models" className="h-8 text-[13px]" />
+          <CommandInput value={search} onValueChange={setSearch} placeholder="Search models" className="h-8 text-[13px]" />
           <CommandList onPointerMove={rowHover.onPointerMove} onPointerLeave={rowHover.cancel} className="minimal-scrollbar max-h-none min-h-0 flex-1">
             <CommandEmpty className="px-4 py-10 text-center text-sm text-muted-foreground">No matching models</CommandEmpty>
             {favoriteModels.length > 0 ? (
@@ -148,13 +167,13 @@ export function AgentModelPicker({
                 ))}
               </CommandGroup>
             ) : null}
-            {availableProviders.map((provider) => (
+            {groups.map(({ provider, listed, unlisted }) => (
               <CommandGroup
                 key={provider}
                 heading={<><ProviderLogo provider={provider} className="size-3 opacity-70" />{PROVIDER_LABELS[provider]}</>}
                 className={groupHeadingClassName}
               >
-                {models.filter((model) => model.provider === provider).map((model) => (
+                {listed.map((model) => (
                   <ModelRow
                     key={model.key}
                     model={model}
@@ -163,6 +182,7 @@ export function AgentModelPicker({
                     onSelect={chooseModel}
                   />
                 ))}
+                {unlisted > 0 ? <p className="px-2 py-1.5 text-xs text-muted-foreground/80">Search to find {unlisted} more</p> : null}
               </CommandGroup>
             ))}
           </CommandList>
