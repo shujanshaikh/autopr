@@ -157,3 +157,17 @@ describe("Meta", () => {
     expect(body).toMatchObject({ model: "muse-wonder-1.0", store: false, prompt_cache_key: "thread-1", reasoning: { effort: "max" } });
   });
 });
+
+describe("Groq", () => {
+  it("sends the chosen effort and returns the model's reasoning", async () => {
+    const { url, headers, body } = await requestOf("groq", "openai/gpt-oss-120b", "high");
+    expect(url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(headers.get("authorization")).toBe("Bearer test-key");
+    expect(body).toMatchObject({ model: "openai/gpt-oss-120b", reasoning_effort: "high" });
+    expect(assistantOf(body)).toMatchObject({ reasoning: "Read it first", tool_calls: [{ id: "call-1" }] });
+  });
+
+  it("turns reasoning off when the thread asks for none", async () => {
+    expect((await requestOf("groq", "qwen/qwen3.8-27b", "none")).body).toMatchObject({ reasoning_effort: "none" });
+  });
+});

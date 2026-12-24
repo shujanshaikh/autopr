@@ -3,6 +3,7 @@ import "@tanstack/react-start/server-only";
 import { createAlibaba } from "@ai-sdk/alibaba";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGateway } from "@ai-sdk/gateway";
+import { createGroq } from "@ai-sdk/groq";
 import { createMeta } from "@ai-sdk/meta";
 import { createMistral } from "@ai-sdk/mistral";
 import { createMoonshotAI } from "@ai-sdk/moonshotai";
@@ -85,6 +86,11 @@ const metaModel: HostedModel = (selection, apiKey) => ({
   providerOptions: { meta: { store: false, ...(selection.cacheKey ? { promptCacheKey: selection.cacheKey } : {}) } },
 });
 
+const groqModel: HostedModel = (selection, apiKey) => ({
+  ...hosted(createGroq({ apiKey })(selection.model), selection),
+  ...(selection.reasoningEffort === "none" ? { providerOptions: { groq: { reasoningEffort: "none" } } } : {}),
+});
+
 export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai" | "google">, HostedModel> = {
   openrouter: openRouterModel,
   vercel: vercelModel,
@@ -95,4 +101,5 @@ export const HOSTED_MODELS: Record<Exclude<AgentProvider, "anthropic" | "openai"
   zai: (selection, apiKey) => hosted(createZai({ apiKey })(selection.model), selection),
   alibaba: (selection, apiKey) => hosted(createAlibaba({ apiKey })(selection.model), selection),
   meta: metaModel,
+  groq: groqModel,
 };

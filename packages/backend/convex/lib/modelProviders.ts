@@ -84,6 +84,12 @@ const PROVIDERS = {
     keyPrefixes: ["LLM_"],
     modelsDev: { id: "meta", defaultModel: "muse-wonder-1.0", utilityModel: "muse-ember-1.1" },
   },
+  groq: {
+    label: "Groq",
+    kind: "host",
+    keyPage: "https://console.groq.com/keys",
+    modelsDev: { id: "groq", defaultModel: "openai/gpt-oss-120b", utilityModel: "openai/gpt-oss-20b" },
+  },
 } as const satisfies Record<string, ModelProvider>;
 
 export type AgentProvider = keyof typeof PROVIDERS;
