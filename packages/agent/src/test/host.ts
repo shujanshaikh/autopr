@@ -10,10 +10,11 @@ import type { SandboxSession, SdkSandboxHandle } from "../sandbox/handle";
 
 export function hostProvider(): Provider {
   const info = { id: "host-1", labels: {}, state: "running" as const, createdAt: 0 };
+  const notFound = (path: string) => (error: NodeJS.ErrnoException) => {
+    throw error.code === "ENOENT" ? new SandboxError(`No file at ${path}`, { code: "file_not_found" }) : error;
+  };
   const fileInfo = async (path: string) => {
-    const entry = await stat(path).catch((error: NodeJS.ErrnoException) => {
-      throw error.code === "ENOENT" ? new SandboxError(`No file at ${path}`, { code: "file_not_found" }) : error;
-    });
+    const entry = await stat(path).catch(notFound(path));
     return { path, type: entry.isDirectory() ? "directory" as const : "file" as const, size: entry.size, modifiedAt: entry.mtimeMs };
   };
   return {
@@ -51,14 +52,14 @@ export function hostProvider(): Provider {
       });
     }),
     files: {
-      read: async (_id, path) => new Uint8Array(await readFile(path)),
+      read: async (_id, path) => new Uint8Array(await readFile(path).catch(notFound(path))),
       write: async (_id, path, data) => {
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, data);
       },
       list: async (_id, path) => Promise.all((await readdir(path)).map((name) => fileInfo(join(path, name)))),
       stat: async (_id, path) => fileInfo(path),
-      remove: async (_id, path, options) => rm(path, { recursive: options.recursive, force: true }),
+      remove: async (_id, path, options) => rm(path, { recursive: options.recursive }).catch(notFound(path)),
       mkdir: async (_id, path) => void await mkdir(path, { recursive: true }),
     },
     previewUrl: async () => ({ url: "http://127.0.0.1" }),

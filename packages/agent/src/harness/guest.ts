@@ -28,6 +28,8 @@ export function machinePath(session: SandboxSession, path = ".") {
   return posix.resolve(session.workDir, path);
 }
 
+export const fitsInline = (payload: object) => Buffer.byteLength(JSON.stringify(payload)) * 4 / 3 <= INLINE_PAYLOAD_CHARS;
+
 export const runGuestScript = Effect.fnUntraced(function* (
   session: SandboxSession,
   script: string,

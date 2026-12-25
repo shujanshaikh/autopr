@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
+
 import { applyFileDiff, createdFileContent, PatchError, simplePatchSections, type PatchOperation } from "@autopr/shared/patch";
 import { SandboxError } from "@opencoredev/sandbox-sdk";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
 import { sdkCall } from "../sandbox/sdk-attach";
-import { machinePath, runGuestScript } from "./guest";
+import { fitsInline, machinePath, runGuestScript } from "./guest";
 import { ToolFailed } from "./machine-tool";
 
 export interface PatchResult {
@@ -12,8 +14,18 @@ export interface PatchResult {
   readonly output: string;
 }
 
-const EXACT_PATCH = String.raw`const original = new TextDecoder().decode(fs.readFileSync(input.path));
-const fallback = () => { say({}, "fallback"); process.exit(0); };
+const EXACT_PATCH = String.raw`let bytes;
+try { bytes = fs.readFileSync(input.path); } catch (error) {
+  say({ status: error.code === "ENOENT" ? "missing" : "fallback" });
+  process.exit(0);
+}
+const fallback = () => {
+  if (bytes.length > 49152) say({ status: "fallback" });
+  else say({ status: "fallback", sha256: require("crypto").createHash("sha256").update(bytes).digest("hex") }, bytes.toString("base64"));
+  process.exit(0);
+};
+let original;
+try { original = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { fallback(); }
 if (original.includes("\r") || !original.endsWith("\n")) fallback();
 const lines = original.slice(0, -1).split("\n");
 let cursor = 0;
@@ -24,9 +36,22 @@ for (const { before, after } of input.sections) {
   lines.splice(cursor, before.length, ...after);
   cursor += after.length;
 }
-fs.writeFileSync(input.path, lines.length ? lines.join("\n") + "\n" : "");
-say({}, "updated");
+try { fs.writeFileSync(input.path, lines.length ? lines.join("\n") + "\n" : ""); } catch (error) {
+  if (["EACCES", "EPERM", "EROFS"].includes(error.code)) fallback();
+  throw error;
+}
+say({ status: "updated" });
 `;
+
+const decodeHeader = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({
+  status: Schema.Literals(["updated", "missing", "fallback"]),
+  sha256: Schema.optional(Schema.String),
+})));
+
+const returnedFile = (body: string, sha256: string | undefined) => {
+  const bytes = Buffer.from(body, "base64");
+  return createHash("sha256").update(bytes).digest("hex") === sha256 ? bytes : undefined;
+};
 
 const patched = <A>(operation: PatchOperation, content: () => A) => Effect.try({
   try: content,
@@ -46,25 +71,31 @@ const applyOperation = Effect.fnUntraced(function* (session: SandboxSession, ope
     yield* writeText(yield* patched(operation, () => createdFileContent(operation.diff)));
     return `Created ${operation.path}.`;
   }
-  const stat = yield* onMachine(() => files.stat(path).catch((error: unknown) => {
-    if (error instanceof SandboxError && error.code === "file_not_found") return undefined;
-    throw error;
-  }));
-  if (!stat) return yield* new ToolFailed({ message: `No file exists at ${operation.path}.` });
+  const missing = new ToolFailed({ message: `No file exists at ${operation.path}.` });
+  const onExisting = <A>(call: () => PromiseLike<A>) => onMachine(call).pipe(Effect.catchIf(
+    ({ reason }) => "cause" in reason && reason.cause instanceof SandboxError && reason.cause.code === "file_not_found",
+    () => missing,
+  ));
   if (operation.type === "delete_file") {
-    yield* onMachine(() => files.remove(path));
+    yield* onExisting(() => files.remove(path));
     return `Deleted ${operation.path}.`;
   }
-  if (stat.type === "file" && stat.size > 4096 && session.sdk.provider && session.sdk.provider !== "memory" &&
-    Buffer.byteLength(operation.diff) < Math.min(stat.size / 2, 32_000)) {
+  let returned: Uint8Array | undefined;
+  if (session.sdk.provider && session.sdk.provider !== "memory") {
     const sections = yield* patched(operation, () => simplePatchSections(operation.diff));
-    if (sections?.length) {
-      const { body } = yield* runGuestScript(session, EXACT_PATCH, { path, sections }, { header: "{}", body: "fallback" });
-      if (body === "updated") return `Updated ${operation.path}.`;
-      if (body !== "fallback") return yield* new ToolFailed({ message: "Unexpected patch response." });
+    if (sections?.length && fitsInline({ path, sections })) {
+      const { header, body } = yield* runGuestScript(session, EXACT_PATCH, { path, sections }, { header: '{"status":"fallback"}', body: "" });
+      const { status, sha256 } = yield* decodeHeader(header).pipe(Effect.mapError(() => new ToolFailed({ message: "Unexpected patch response." })));
+      if (status === "updated") return `Updated ${operation.path}.`;
+      if (status === "missing") return yield* missing;
+      returned = returnedFile(body, sha256);
     }
   }
-  const current = new TextDecoder().decode(yield* onMachine(() => files.read(path, { as: "bytes" })));
+  const bytes = returned ?? (yield* onExisting(() => files.read(path, { as: "bytes" })));
+  const current = yield* Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    catch: () => new ToolFailed({ message: `${operation.path} is not UTF-8 text. Nothing was changed. Use bash to change it.` }),
+  });
   yield* writeText(yield* patched(operation, () => applyFileDiff(current, operation.diff)));
   return `Updated ${operation.path}.`;
 });
