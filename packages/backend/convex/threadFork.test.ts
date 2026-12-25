@@ -67,7 +67,7 @@ describe("forking a thread", () => {
   });
 
   it("takes new turns, and counts only its own turns as its cost", async () => {
-    const { ctx, forkAt, messagesOf } = context();
+    const { ctx, forkAt, messagesOf, threadOf } = context();
     const forkId = await forkAt("a1");
     const send = (id: string) => handlerOf(createTurn)(ctx, {
       projectId: "project-1", threadId: forkId, userMessage: { messageId: id, parts: [] }, assistantMessageId: `${id}-reply`,
@@ -75,6 +75,9 @@ describe("forking a thread", () => {
     await send("next");
     expect(messagesOf(forkId)).toHaveLength(4);
     expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: forkId })).toMatchObject({ total: 0 });
+    const since = threadOf(forkId).createdAt as number;
+    expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: forkId, since })).toMatchObject({ total: 0 });
+    expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: forkId, since: 0 })).toMatchObject({ total: 1 });
   });
 
   it("refuses a reply that is still being written, a user message, a Pilot, a side thread and another author's thread", async () => {

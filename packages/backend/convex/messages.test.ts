@@ -39,7 +39,7 @@ function context(subject: string) {
     threads: [{ threadId: "thread-1", projectId: "project-1", authorId: "owner" }],
     messages: [
       message("u1", "user", 1),
-      message("a1", "assistant", 1),
+      { ...message("a1", "assistant", 1), metadata: { usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2, cost: { total: 3 } } } },
       message("u2", "user", 2),
       message("a2", "assistant", 2),
     ],
@@ -81,6 +81,19 @@ describe("thread message turns", () => {
       .toEqual({ page: [], isDone: true, continueCursor: "" });
     expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: "thread-1" }))
       .toEqual({ total: 0, pricedTurns: 0, unpricedTurns: 0 });
+    for (const since of [0, 1, -Infinity]) {
+      expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: "thread-1", since }))
+        .toEqual({ total: 0, pricedTurns: 0, unpricedTurns: 0 });
+    }
+  });
+
+  it("counts earlier turns without reading the thread when the client knows its creation time", async () => {
+    const { db, auth } = context("owner");
+    const tables = new Set<string>();
+    const ctx = { auth, db: { ...db, query: (table: string) => { tables.add(table); return db.query(table); } } };
+    expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: "thread-1", since: 1 }))
+      .toEqual({ total: 3, pricedTurns: 1, unpricedTurns: 0 });
+    expect([...tables]).toEqual(["messages"]);
   });
 
   it("pages the turns before the latest one, newest first", async () => {
