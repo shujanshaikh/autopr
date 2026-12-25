@@ -63,7 +63,7 @@ export async function triggerAutopilotAfterGitOperation(target: AutopilotPullReq
 
 export async function triggerAutopilotAfterRun(finished: AutopilotRunFinished) {
   return await tasks.trigger<typeof autopilotTask>(AUTOPILOT_TASK_ID, { type: "run_finished", ...finished }, {
-    idempotencyKey: await idempotencyKeys.create(["autopilot-run-finished", finished.runId], { scope: "global" }),
+    idempotencyKey: await idempotencyKeys.create(["autopilot-run-finished", finished.runId, String(finished.automatic)], { scope: "global" }),
     concurrencyKey: finished.pullRequestKey,
   });
 }
