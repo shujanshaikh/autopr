@@ -7,11 +7,11 @@ import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
 import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
-import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
+import { Cause, Clock, Duration, Effect, Fiber, Option, Result } from "effect";
 
 import { ApiError, loadThread, orApiError, resolveThreadWorkspace, threadSandbox } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { currentUserGithubToken, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
+import { currentUserGithubToken, safeErrorMessage } from "#/lib/github-oauth-server";
 import { openInspectedSandboxRepo, openSandboxRepo, SandboxGitCommandError } from "#/lib/sandbox-git-server";
 import { checkoutThreadBranch, renameCheckedOutBranch } from "#/lib/thread-checkout-server";
 import { SETUP_SNAPSHOT_TASK_ID } from "#/lib/trigger-agent-contract";
@@ -26,21 +26,15 @@ type Claim = Extract<
 const provisionThreadMachine = (projectId: string, threadId: string) =>
   ConvexServer.use((convex) => convex.action(api.projectActions.provisionThreadMachine, { projectId, threadId }));
 
-const repositoryToken = (fullName: string) =>
-  Effect.option(GithubApp.use((app) => app.repositoryTokenForFullName(fullName)).pipe(
-    Effect.catch(() => currentUserGithubToken),
-  )).pipe(Effect.map(Option.getOrUndefined));
-
 const BASE_CHECK_BUDGET = Duration.seconds(30);
 const BASE_FETCH_COMMAND_SECONDS = 20;
 
 const fetchLatestBase = Effect.fnUntraced(function* (
-  project: ProjectRecord,
   sandboxId: string,
   workspace: { worktreePath: string; baseBranch: string },
 ) {
   const repo = yield* openSandboxRepo({ sandboxId, path: workspace.worktreePath });
-  const token = yield* repositoryToken(project.repoFullName);
+  const token = Option.getOrUndefined(yield* Effect.option(currentUserGithubToken));
   const { baseBranch } = workspace;
   const refspec = shellQuote(`+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`);
   const fetched = yield* repo.withGitAuth(token, (env) => repo.run(
@@ -61,9 +55,9 @@ const fetchLatestBase = Effect.fnUntraced(function* (
 
 export const latestBaseNote = Effect.fn("latestBaseNote")(function* (params: { projectId: string; threadId: string }) {
   const checking = yield* Effect.forkDetach(Effect.gen(function* () {
-    const { project, thread } = yield* loadThread(params);
+    const { thread } = yield* loadThread(params);
     const sandbox = yield* threadSandbox(thread);
-    return yield* fetchLatestBase(project, sandbox.sandboxId, yield* resolveThreadWorkspace(thread));
+    return yield* fetchLatestBase(sandbox.sandboxId, yield* resolveThreadWorkspace(thread));
   }));
   return yield* Fiber.join(checking).pipe(
     Effect.timeout(BASE_CHECK_BUDGET),
@@ -109,15 +103,17 @@ const prepareOwnedMachine = Effect.fnUntraced(function* (project: ProjectRecord,
 
   const claim = provisioned;
   const checkedOut = yield* Effect.gen(function* () {
-    const [latest, token, { sandbox }] = yield* Effect.all([
+    const [latest, github, { sandbox }] = yield* Effect.all([
       convex.query(api.threads.get, { threadId: thread.threadId }),
-      repositoryToken(project.repoFullName),
+      Effect.result(currentUserGithubToken),
       Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: claim.sandboxId })),
     ], { concurrency: "unbounded" });
     yield* keepSandboxAwake(sandbox);
     const repo = yield* openInspectedSandboxRepo(sandbox, claim.worktreePath);
     const target = { ...claim, featureBranch: latest?.featureBranch ?? claim.featureBranch };
-    const checkedOut = yield* checkoutThreadBranch(repo, project, latest ?? thread, target, token);
+    const checkedOut = yield* checkoutThreadBranch(repo, project, latest ?? thread, target, Result.getOrUndefined(github)).pipe(
+      Effect.mapError((error) => Result.isFailure(github) && github.failure._tag === "GithubConnectionError" ? github.failure : error),
+    );
     const complete = (featureBranch: string) => convex.mutation(api.threads.completeThreadMachineSetup, {
       threadId: thread.threadId,
       attemptId: claim.attemptId,

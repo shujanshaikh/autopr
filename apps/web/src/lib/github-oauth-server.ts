@@ -51,7 +51,6 @@ const repoUrl = (owner: string, repo: string) =>
   `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
 const TOKEN_PERMISSIONS = {
-  contents: { contents: "write" },
   pull_requests: { pull_requests: "read" },
   pull_request_reviews: { pull_requests: "write" },
 };
@@ -61,8 +60,6 @@ type TokenScope = keyof typeof TOKEN_PERMISSIONS;
 export class GithubApp extends Context.Service<GithubApp, {
   readonly installUrl: Effect.Effect<string, GithubConnectionError | GithubRequestError>;
   installationStatus(owner: string, repo: string): Effect.Effect<GithubInstallationStatus, GithubConnectionError | GithubRequestError>;
-  repositoryToken(owner: string, repo: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
-  repositoryTokenForFullName(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
   pullRequestReadToken(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
   pullRequestReviewToken(fullName: string): Effect.Effect<Redacted.Redacted<string>, GithubConnectionError | GithubRequestError>;
 }>()("@autopr/web/lib/github-oauth-server/GithubApp") {
@@ -185,7 +182,7 @@ export class GithubApp extends Context.Service<GithubApp, {
       return { installed: true, installUrl: yield* installUrl, action: "installed" };
     });
 
-    const mintRepositoryToken = Effect.fnUntraced(function* (cacheKey: string) {
+    const mintPullRequestToken = Effect.fnUntraced(function* (cacheKey: string) {
       const [scope, fullName = ""] = cacheKey.split(" ");
       const [owner = "", repo = ""] = fullName.split("/");
       const installation = yield* appJson(HttpClientRequest.get(`${repoUrl(owner, repo)}/installation`), InstallationBody);
@@ -193,7 +190,7 @@ export class GithubApp extends Context.Service<GithubApp, {
         HttpClientRequest.post(`https://api.github.com/app/installations/${installation.id}/access_tokens`).pipe(
           HttpClientRequest.bodyJsonUnsafe({
             repositories: [repo],
-            permissions: TOKEN_PERMISSIONS[scope as TokenScope] ?? TOKEN_PERMISSIONS.contents,
+            permissions: TOKEN_PERMISSIONS[scope as TokenScope],
           }),
         ),
         AccessTokenBody,
@@ -211,7 +208,7 @@ export class GithubApp extends Context.Service<GithubApp, {
       return { token: Redacted.make(access.token), reuseFor: Duration.subtract(lifetime, INSTALLATION_TOKEN_REUSE_MARGIN) };
     });
 
-    const repositoryTokens = yield* Cache.makeWith(mintRepositoryToken, {
+    const pullRequestTokens = yield* Cache.makeWith(mintPullRequestToken, {
       capacity: 1_000,
       timeToLive: Exit.match({
         onFailure: () => Duration.zero,
@@ -221,12 +218,8 @@ export class GithubApp extends Context.Service<GithubApp, {
 
     const scopedToken = Effect.fnUntraced(function* (scope: TokenScope, owner: string, repo: string) {
       const coordinates = yield* repositoryCoordinates(owner, repo);
-      const { token } = yield* Cache.get(repositoryTokens, `${scope} ${`${coordinates.owner}/${coordinates.repo}`.toLowerCase()}`);
+      const { token } = yield* Cache.get(pullRequestTokens, `${scope} ${`${coordinates.owner}/${coordinates.repo}`.toLowerCase()}`);
       return token;
-    });
-
-    const repositoryToken = Effect.fn("GithubApp.repositoryToken")(function* (owner: string, repo: string) {
-      return yield* scopedToken("contents", owner, repo);
     });
 
     const forFullName = (scope: TokenScope, fullName: string) => {
@@ -237,8 +230,6 @@ export class GithubApp extends Context.Service<GithubApp, {
     return GithubApp.of({
       installUrl,
       installationStatus,
-      repositoryToken,
-      repositoryTokenForFullName: (fullName) => forFullName("contents", fullName),
       pullRequestReadToken: (fullName) => forFullName("pull_requests", fullName),
       pullRequestReviewToken: (fullName) => forFullName("pull_request_reviews", fullName),
     });

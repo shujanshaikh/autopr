@@ -9,15 +9,16 @@ import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "@autopr/backend
 import { DEFAULT_USER_PREFERENCES, type UserPreferences } from "@autopr/backend/convex/lib/userPreferences";
 import { describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Layer, Redacted } from "effect";
+import { Effect, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 import { beforeEach } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
 import { GithubApi } from "./github-api";
-import { GithubApp } from "./github-oauth-server";
+import { GithubAccount } from "./github-oauth-server";
 import { generateHarnessText } from "./harness-text-server";
 import { nameThread } from "./thread-naming-server";
+import { WorkOSSession } from "./workos-session";
 import { fakeWorkOSLayer } from "./workos-vault-store.fake";
 
 const temporary = createThreadFeatureBranch(DEFAULT_THREAD_TITLE, "thread-1");
@@ -68,7 +69,8 @@ function setup(
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({ connect: () => Effect.succeed({ sandbox: { id: "machine-1" } as SandboxHandle, sdk }) }),
-    Layer.mock(GithubApp)({ repositoryToken: () => Effect.succeed(Redacted.make("token")) }),
+    Layer.mock(GithubAccount)({ oauthToken: () => Effect.succeed(Redacted.make("token")) }),
+    WorkOSSession.layerTest(Option.some({ user: { id: "owner" }, accessToken: Redacted.make("token"), sessionId: "s" } as never)),
     Layer.mock(GithubApi)({ branchNamesStartingWith: () => Effect.succeed([]) }),
     fakeWorkOSLayer,
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),

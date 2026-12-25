@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-p
 
 const mocks = vi.hoisted(() => ({
   mutation: vi.fn(),
-  repositoryToken: vi.fn(),
+  installationStatus: vi.fn(),
 }));
 
 vi.mock("@workos/authkit-tanstack-react-start", () => ({
@@ -25,10 +25,7 @@ vi.mock("#/lib/github-oauth-server", async (importOriginal) => {
     currentUserGithubToken: Effect.succeed(Redacted.make("gh-user-token")),
     GithubApp: Object.assign(original.GithubApp, {
       layer: Layer.mock(original.GithubApp)({
-        repositoryToken: (owner: string, repo: string) => {
-          mocks.repositoryToken(owner, repo);
-          return Effect.succeed(Redacted.make("gh-app-token"));
-        },
+        installationStatus: (owner: string, repo: string) => Effect.sync(() => mocks.installationStatus(owner, repo)),
       }),
     }),
   };
@@ -62,7 +59,7 @@ afterAll(() => vi.unstubAllEnvs());
 afterEach(() => {
   vi.unstubAllGlobals();
   mocks.mutation.mockReset();
-  mocks.repositoryToken.mockReset();
+  mocks.installationStatus.mockReset().mockReturnValue({ installed: true });
 });
 
 describe("GitHub listing API route caching", () => {
@@ -189,7 +186,19 @@ describe("POST /api/projects/from-github", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ projectId: "project-7" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(mocks.repositoryToken).toHaveBeenCalledWith("acme", "widget");
+    expect(mocks.installationStatus).toHaveBeenCalledWith("acme", "widget");
+
+    mocks.mutation.mockClear();
+    mocks.installationStatus.mockReturnValue({ installed: false });
+    const uninstalled = await post({
+      request: new Request("https://autopr.test/api/projects/from-github", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repository: repositoryPayload, branch: "feat/foo" }),
+      }),
+    } as never);
+    expect(uninstalled.status).toBe(401);
+    expect(mocks.mutation).not.toHaveBeenCalled();
   });
 
   it("returns 404 BRANCH_NOT_FOUND when the single-branch lookup answers 404", async () => {
