@@ -84,6 +84,26 @@ describe("prepareTurnMachine", () => {
     expect(read("seen")).toBe("from drive");
   }));
 
+  it.live.each([
+    { machineHas: "a setup script to run", setup: "cat signed-in > seen\n", status: "ready" },
+    { machineHas: "no setup script", setup: undefined, status: "none" },
+  ])("snapshots only once the machine is signed in when it has $machineHas", ({ setup, status }) => Effect.gen(function* () {
+    const { dir, session, commands, read } = machine(setup);
+    const before: string[] = [];
+    const signedIn = Effect.andThen(Effect.sleep("300 millis"), Effect.sync(() => {
+      before.push(...commands);
+      writeFileSync(join(dir, "signed-in"), "octocat");
+    }));
+
+    const result = yield* prepareTurnMachine(session, TURN, Effect.succeed(mount), signedIn);
+
+    expect(result.workspaceSetup).toEqual({ status });
+    expect(before.some((command) => command.includes("AGENTS.md"))).toBe(true);
+    expect(before.some((command) => command.includes("timeout -k") || command.includes("commit-tree"))).toBe(false);
+    expect(commands.some((command) => command.includes("commit-tree"))).toBe(true);
+    if (setup) expect(read("seen")).toBe("octocat");
+  }));
+
   it.live("runs a setup script that is a link into Drive", () => Effect.gen(function* () {
     const { dir, session, read } = machine();
     symlinkSync("drive/t1/project/note.md", join(dir, ".autopr/setup.sh"));
