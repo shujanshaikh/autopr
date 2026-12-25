@@ -29,7 +29,7 @@ import {
   type RunOutcome,
   runOutcomeValidator,
 } from "./lib/autopilot";
-import { crewOf, releaseCrew } from "./lib/pilot";
+import { crewOf, crewReportsWaiting, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { forkSourceMachine, forkThread } from "./lib/threadFork";
 import { threadListRow } from "./lib/threadListRow";
@@ -1365,11 +1365,15 @@ export const recordAgentRunIssue = mutation({
 export interface RunFinishedFromAgent {
   readonly autopilot: AutopilotFollowUp;
   readonly wake: string[];
+  readonly crewReportsWaiting?: boolean;
 }
 
-const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string) {
+const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, outcome?: RunOutcome) {
   const latest = yield* dbRead((db) => db.get(thread._id));
-  return latest ? yield* subagentWakeTargets(latest, runId) : [];
+  return {
+    wake: latest ? yield* subagentWakeTargets(latest, runId) : [],
+    ...(thread.pilot && outcome !== "cancelled" ? { crewReportsWaiting: yield* crewReportsWaiting(thread) } : {}),
+  };
 });
 
 export const recordAgentRunIssueFromAgentInternal = internalMutation({
@@ -1388,7 +1392,7 @@ export const recordAgentRunIssueFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.issue.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, args.issue.runId) };
+    return { autopilot, ...(yield* wakeAfterRun(thread, args.issue.runId)) };
   })),
 });
 
@@ -1467,7 +1471,7 @@ export const markRunFinishedFromAgentInternal = internalMutation({
     if (!anotherRunActive(thread, args.runId)) {
       yield* dbWrite((db) => db.patch(assistant._id, { agentPersistenceTokenHash: undefined }));
     }
-    return { autopilot, wake: yield* wakeAfterRun(thread, args.runId) };
+    return { autopilot, ...(yield* wakeAfterRun(thread, args.runId, args.outcome)) };
   })),
 });
 

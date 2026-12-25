@@ -76,7 +76,8 @@ const finishedTurn = Effect.succeed({ status: "finished" as const });
 type ConvexAnswer = (name: string, args: Record<string, unknown>) => Effect.Effect<unknown, AgentConvexError | PersistenceGrantInvalid>;
 
 const RUN_ENDS = new Set(["threads:markRunFinishedFromAgent", "threads:recordAgentRunIssueFromAgent"]);
-const settled = (wake: string[] = []): ConvexAnswer => (name) => Effect.succeed(RUN_ENDS.has(name) ? { autopilot: null, wake } : null);
+const settled = (wake: string[] = [], crewReports: { crewReportsWaiting?: boolean } = {}): ConvexAnswer => (name) =>
+  Effect.succeed(RUN_ENDS.has(name) ? { autopilot: null, wake, ...crewReports } : null);
 
 function runServices(answer: ConvexAnswer = settled()) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -146,6 +147,26 @@ describe("settleAgentRun", () => {
       yield* settleAgentRun(pilot, run, finishedTurn).pipe(Effect.provide(runServices().layer));
       expect(wakes).toHaveLength(1);
       wakes.length = 0;
+    });
+  });
+
+  it.effect.each([
+    { ended: "finished", turn: finishedTurn },
+    { ended: "failed", turn: Effect.succeed({ status: "failed" as const, error: failure }) },
+  ])("wakes a Pilot whose turn $ended unless Convex says no crew report is waiting", ({ turn }) => {
+    const as = (role: "pilot" | "crew") =>
+      ({ ...options, userId: "owner", pilot: { role, threadId: "pilot-1", name: "Mobile" } }) as AgentTaskOptions;
+    const wakesFor = Effect.fnUntraced(function* (role: "pilot" | "crew", crewReports: { crewReportsWaiting?: boolean }) {
+      wakes.length = 0;
+      yield* settleAgentRun(as(role), run, turn).pipe(Effect.provide(runServices(settled([], crewReports)).layer));
+      return wakes.splice(0).length;
+    });
+    return Effect.gen(function* () {
+      expect(yield* wakesFor("pilot", { crewReportsWaiting: false })).toBe(0);
+      expect(yield* wakesFor("pilot", { crewReportsWaiting: true })).toBe(1);
+      expect(yield* wakesFor("pilot", {})).toBe(1);
+      expect(yield* wakesFor("crew", { crewReportsWaiting: false })).toBe(1);
+      expect(yield* wakesFor("crew", {})).toBe(1);
     });
   });
 
