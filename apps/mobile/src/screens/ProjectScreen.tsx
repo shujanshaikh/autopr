@@ -68,9 +68,11 @@ function PullRequestPill({ number, autopilot }: { number: number; autopilot?: Th
 
 const PromptImageItem = memo(function PromptImageItem({
   image,
+  locked,
   onRemove,
 }: {
   image: PendingPhoto;
+  locked: boolean;
   onRemove: (imageId: string) => void;
 }) {
   const theme = useAppTheme();
@@ -80,6 +82,7 @@ const PromptImageItem = memo(function PromptImageItem({
       <Image source={{ uri: image.uri }} style={styles.promptImage} />
       <Pressable
         accessibilityLabel={`Remove ${image.fileName}`}
+        disabled={locked}
         onPress={remove}
         style={[styles.removeImage, { backgroundColor: theme.code }]}
       >
@@ -121,11 +124,11 @@ function promptPlaceholderFor(modelIssue: AgentModelChoice["issue"], repoName: s
   return modelIssue ? MODEL_ISSUE_COPY[modelIssue] : `Ask ${repoName || "the agent"} anything…`;
 }
 
-function usePromptImages() {
+function usePromptImages(locked: boolean) {
   const { uploads, photos: pendingImages, photoError } = usePhotoUploads();
   const renderPromptImage = useCallback(
-    ({ item }: { item: PendingPhoto }) => <PromptImageItem image={item} onRemove={uploads.remove} />,
-    [uploads],
+    ({ item }: { item: PendingPhoto }) => <PromptImageItem image={item} locked={locked} onRemove={uploads.remove} />,
+    [locked, uploads],
   );
 
   const chooseImages = async () => {
@@ -153,8 +156,8 @@ export function ProjectScreen({ navigation, route }: Props) {
   const markOpened = useMutation(api.projects.markOpened);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
-  const { uploads, pendingImages, photoError, renderPromptImage, chooseImages } = usePromptImages();
   const [creating, setCreating] = useState(false);
+  const { uploads, pendingImages, photoError, renderPromptImage, chooseImages } = usePromptImages(creating);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("active");
