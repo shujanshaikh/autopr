@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { mutation, query } from "./_generated/server";
 import { ClientError } from "./lib/errors";
 import { currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
-import { deleteR2Objects, SIGNED_URL_TTL_SECONDS, signedR2Url } from "./lib/r2";
+import { cacheableR2Url, deleteR2Objects } from "./lib/r2";
 import { findUserSettings, saveUserSettings } from "./lib/userSettings";
 import { MAX_WALLPAPERS } from "./lib/wallpapers";
 
@@ -18,7 +18,7 @@ export const url = query({
   returns: v.union(v.string(), v.null()),
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const upload = yield* findOwnedUpload(yield* currentUserId, args.key);
-    return upload ? yield* signedR2Url(args.key, SIGNED_URL_TTL_SECONDS) : null;
+    return upload ? yield* cacheableR2Url(args.key) : null;
   })),
 });
 

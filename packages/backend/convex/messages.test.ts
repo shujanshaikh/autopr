@@ -3,6 +3,14 @@ import type { PaginationResult } from "convex/server";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("./lib/r2", async (importOriginal) => {
+  const { Effect } = await import("effect");
+  return {
+    ...await importOriginal<typeof import("./lib/r2")>(),
+    cacheableR2Url: (key: string) => Effect.succeed(`https://r2.signed/${key}`),
+  };
+});
+
 import { hashAgentPersistenceToken, sha256Hex } from "./lib/agentPersistence";
 import { fakeActionCtx } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
@@ -222,7 +230,6 @@ describe("stripping non-UI provider metadata on browser hydration", () => {
   ];
 
   it("strips non-UI provider metadata from inline messages returned by browser queries while keeping file autopr metadata", async () => {
-    vi.spyOn(r2, "getUrl").mockImplementation(async (key) => `https://r2.signed/${key}`);
     const { db } = fakeDb({
       projects: [{ projectId: "project-1", authorId: "owner" }],
       threads: [{ threadId: "thread-1", projectId: "project-1", authorId: "owner" }],
