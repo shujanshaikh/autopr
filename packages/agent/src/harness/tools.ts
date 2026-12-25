@@ -4,7 +4,7 @@ import type { ToolSet } from "ai";
 import { Effect } from "effect";
 
 import type { SandboxSession } from "../sandbox/handle";
-import { sdkCall } from "../sandbox/sdk-attach";
+import { rememberListeners, sdkCall } from "../sandbox/sdk-attach";
 import type { RunToolEffect } from "../tool";
 import { bashTool } from "./bash-tool";
 import { editTool } from "./edit-tool";
@@ -34,7 +34,10 @@ function processTools(session: SandboxSession): MachineTool<ToolParameters>[] {
     description: PROCESS_TOOLS[definition.name as keyof typeof PROCESS_TOOLS],
     inputSchema: definition.inputSchema,
     call: Effect.fnUntraced(function* (input) {
-      const { text } = yield* sdkCall(session.sandbox.id, (signal) => definition.execute(input, undefined, signal));
+      const watched = "port" in input && "command" in input && input.port
+        ? { ...input, command: `${rememberListeners(input.port)}\n${input.command}` }
+        : input;
+      const { text } = yield* sdkCall(session.sandbox.id, (signal) => definition.execute(watched, undefined, signal));
       const status = STATUS_LINES.exec(text);
       const body = text.slice(status?.[0].length ?? 0).trimEnd();
       return status?.[1] === "FAILED" ? yield* new ToolFailed({ message: body }) : body;
