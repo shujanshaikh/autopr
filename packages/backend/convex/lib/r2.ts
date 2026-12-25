@@ -1,5 +1,7 @@
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { R2 } from "@convex-dev/r2";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 
 import { components } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
@@ -10,6 +12,14 @@ import { convexPromise, withMutationCtx } from "./functions";
 export const r2 = new R2(components.r2);
 
 export const SIGNED_URL_TTL_SECONDS = 60 * 60;
+const CACHEABLE_URL_WINDOW_SECONDS = 30 * 60;
+const BROWSER_CACHE_SECONDS = 24 * 60 * 60;
+
+const signR2Url = getSignedUrl as unknown as (
+  client: typeof r2.client,
+  command: GetObjectCommand,
+  options: { signingDate: Date; expiresIn: number },
+) => Promise<string>;
 
 export function r2ActionCtx(ctx: ActionCtx) {
   return ctx as unknown as Parameters<typeof r2.store>[0];
@@ -21,6 +31,20 @@ export function safeObjectKeySegment(value: string) {
 
 export const signedR2Url = (key: string, expiresInSeconds: number) =>
   convexPromise(() => r2.getUrl(key, { expiresIn: expiresInSeconds }));
+
+export const cacheableR2Url = Effect.fnUntraced(function* (key: string) {
+  const now = yield* Clock.currentTimeMillis;
+  const windowStart = new Date(now - now % (CACHEABLE_URL_WINDOW_SECONDS * 1000));
+  const command = new GetObjectCommand({
+    Bucket: r2.config.bucket,
+    Key: key,
+    ResponseCacheControl: `private, max-age=${BROWSER_CACHE_SECONDS}`,
+  });
+  return yield* convexPromise(() => signR2Url(r2.client, command, {
+    signingDate: windowStart,
+    expiresIn: CACHEABLE_URL_WINDOW_SECONDS + SIGNED_URL_TTL_SECONDS,
+  }));
+});
 
 export const deleteR2Objects = (keys: ReadonlyArray<string>) =>
   Effect.forEach(

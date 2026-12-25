@@ -5,7 +5,7 @@ vi.mock("./lib/r2", async (importOriginal) => {
   const { Effect } = await import("effect");
   return {
     ...await importOriginal<typeof import("./lib/r2")>(),
-    signedR2Url: (key: string) => Effect.succeed(`https://r2.test/${key}`),
+    cacheableR2Url: (key: string) => Effect.succeed(`https://r2.test/${key}`),
     deleteR2Objects: (keys: ReadonlyArray<string>) => Effect.sync(() => {
       deleted.push(...keys);
     }),

@@ -4,15 +4,15 @@ import { Clock, Effect } from "effect";
 import type { DataModel } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { ClientError } from "./lib/errors";
-import { convexPromise, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
-import { r2, SIGNED_URL_TTL_SECONDS } from "./lib/r2";
+import { currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
+import { cacheableR2Url, r2 } from "./lib/r2";
 
 const ownedUploadUrl = Effect.fnUntraced(function* (authorId: string, key: string) {
   const upload = yield* dbRead((db) => db.query("uploadedImages").withIndex("by_key", (q) => q.eq("key", key)).unique());
   if (!upload || upload.authorId !== authorId) {
     return yield* new ClientError({ code: "NOT_FOUND" });
   }
-  return yield* convexPromise(() => r2.getUrl(key, { expiresIn: SIGNED_URL_TTL_SECONDS }));
+  return yield* cacheableR2Url(key);
 });
 
 export const { generateUploadUrl, syncMetadata } = r2.clientApi<DataModel>({

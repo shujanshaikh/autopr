@@ -31,7 +31,6 @@ import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThr
 import { isCurrentWakeClaim } from "./lib/autopilot";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import {
-  convexPromise,
   currentIdentity,
   currentUserId,
   dbRead,
@@ -44,7 +43,7 @@ import { isGitLeaseActive } from "./lib/gitWorkflow";
 import { partsSharedWithForks } from "./lib/threadFork";
 import { requireThreadMachineAvailable } from "./lib/threadMachine";
 import { agentRunMetricValidator, type AgentRunMetric } from "./lib/modelScorecard";
-import { r2, type R2Error, R2Storage, safeObjectKeySegment, SIGNED_URL_TTL_SECONDS, uploadedImageKey } from "./lib/r2";
+import { cacheableR2Url, type R2Error, R2Storage, safeObjectKeySegment, uploadedImageKey } from "./lib/r2";
 import { runDefaultAction } from "./lib/runtime";
 import { pendingSubagentReports } from "./lib/subagent";
 
@@ -102,7 +101,7 @@ const getOwnedR2Url = Effect.fnUntraced(function* (authorId: string, key: string
     return null;
   }
 
-  return yield* convexPromise(() => r2.getUrl(key, { expiresIn: SIGNED_URL_TTL_SECONDS }));
+  return yield* cacheableR2Url(key);
 });
 
 export const getOwnedR2UrlsInternal = internalQuery({
