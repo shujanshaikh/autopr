@@ -774,7 +774,7 @@ export const getAssistantAgentPatchTargetInternal = internalQuery({
 
 export const patchAssistantInternal = internalMutation({
   args: {
-    authorId: v.string(),
+    authorId: v.optional(v.string()),
     threadId: v.string(),
     assistantMessageId: v.string(),
     base: v.array(v.string()),
@@ -795,7 +795,9 @@ export const patchAssistantInternal = internalMutation({
           tokenHash: args.agentPersistenceTokenHash,
         })
       : undefined;
-    const thread = grant?.thread ?? (yield* requireMessageAccess(args.threadId, args.authorId));
+    const authorId = args.authorId ?? grant?.thread.authorId;
+    if (!authorId) return yield* new ClientError({ code: "NOT_FOUND" });
+    const thread = grant?.thread ?? (yield* requireMessageAccess(args.threadId, authorId));
     const assistant = grant?.assistant ?? (yield* dbRead((db) => db
       .query("messages")
       .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
@@ -803,7 +805,7 @@ export const patchAssistantInternal = internalMutation({
 
     if (
       !assistant ||
-      assistant.authorId !== args.authorId ||
+      assistant.authorId !== authorId ||
       assistant.threadId !== args.threadId ||
       assistant.role !== "assistant"
     ) {
@@ -855,7 +857,7 @@ type PatchAssistantPartsArgs = {
   parts: unknown[];
   metadata?: unknown;
   metrics?: AgentRunMetric[];
-  agentPersistenceTokenHash?: string;
+  agentPersistenceTokenHash: string;
 };
 
 type PatchAssistantResult =
@@ -879,14 +881,22 @@ const storeAssistantPiece = Effect.fnUntraced(function* (owner: { authorId: stri
 });
 
 const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
-  authorId: string,
   args: PatchAssistantPartsArgs,
 ): Effect.fn.Return<AssistantSaveResult, R2Error | ConvexFailure, R2Storage | ActionContext> {
-  const owner = { authorId, threadId: args.threadId, messageId: args.assistantMessageId };
   const plan = planAssistantSave(args.parts as UIMessage["parts"], args.pieces.length > 0);
+  const target: { authorId: string } | undefined = plan.piece || plan.open
+    ? yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
+        threadId: args.threadId,
+        assistantMessageId: args.assistantMessageId,
+        tokenHash: args.agentPersistenceTokenHash,
+      })
+    : undefined;
+  const store = (bytes: Uint8Array | undefined) => target && bytes
+    ? storeAssistantPiece({ ...target, threadId: args.threadId, messageId: args.assistantMessageId }, bytes)
+    : Effect.succeed(undefined);
   const stored = yield* Effect.all({
-    piece: plan.piece ? storeAssistantPiece(owner, plan.piece) : Effect.succeed(undefined),
-    open: plan.open ? storeAssistantPiece(owner, plan.open) : Effect.succeed(undefined),
+    piece: store(plan.piece),
+    open: store(plan.open),
   }, { concurrency: "unbounded" });
   const discardFresh = Effect.forEach(
     [stored.piece, stored.open].flatMap((object) => object?.fresh ? [object.key] : []),
@@ -894,7 +904,7 @@ const persistAssistantParts = Effect.fn("persistAssistantParts")(function* (
     { discard: true },
   );
   const result: PatchAssistantResult = yield* runMutation(internal.messages.patchAssistantInternal, {
-    authorId,
+    authorId: target?.authorId,
     threadId: args.threadId,
     assistantMessageId: args.assistantMessageId,
     base: args.pieces,
@@ -928,11 +938,6 @@ export const patchAssistantFromAgent = action({
   },
   handler: (ctx, args): Promise<AssistantSaveResult> => runDefaultAction(ctx, Effect.gen(function* () {
     const tokenHash = yield* hashAgentPersistenceToken(args.persistenceToken);
-    const target: { authorId: string } = yield* runQuery(internal.messages.getAssistantAgentPatchTargetInternal, {
-      threadId: args.threadId,
-      assistantMessageId: args.assistantMessageId,
-      tokenHash,
-    });
-    return yield* persistAssistantParts(target.authorId, { ...args, agentPersistenceTokenHash: tokenHash });
+    return yield* persistAssistantParts({ ...args, agentPersistenceTokenHash: tokenHash });
   })),
 });
