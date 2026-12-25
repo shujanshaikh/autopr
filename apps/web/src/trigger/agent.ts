@@ -277,7 +277,13 @@ const handOverTurn = Effect.fn("handOverTurn")(function* (
 
 const loadConversation = Effect.fn("loadConversation")(function* (options: AgentTaskOptions) {
   const found = yield* AgentConvex.use((convex) =>
-    convex.action(api.messages.listThreadFromAgent, { ...grantArgs(options), limit: HISTORY_MESSAGES, replay: true }));
+    convex.action(api.messages.listThreadFromAgent, { ...grantArgs(options), limit: HISTORY_MESSAGES, replay: true })).pipe(
+    Effect.tapError((error) => Effect.logWarning("Could not load the turn's conversation", error)),
+    Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis"), while: (error) => error._tag === "AgentConvexError" }),
+    Effect.catchTag("AgentConvexError", () => new AgentTurnFailed({
+      message: "The conversation could not be loaded, so the turn stopped. Everything already saved is kept. Send a message to continue.",
+    })),
+  );
   if (!found) return yield* new AgentTurnFailed({ message: "The thread moved on before this turn could load its conversation." });
   const rows = found.messages.map(toUIMessage);
   const current = rows.findIndex((row) => row.id === options.userMessageId);
