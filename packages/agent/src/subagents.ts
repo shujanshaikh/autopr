@@ -19,7 +19,7 @@ const DraftInput = Schema.Struct({
     "The full prompt the subagent runs with. It starts from this prompt alone, without this conversation, so include the goal, the context and files it needs, the scope, how to verify, and what to report back.",
   ),
   model: Schema.optional(Schema.String.annotate({
-    description: "A model ID to run this subagent on instead of yours. Set it only when the user or your rules name one.",
+    description: "A model ID from subagent_models to run this subagent on instead of yours. Set it only when the user or your rules ask for another model.",
   })),
   subagent: Schema.optional(Ref.annotate({ description: "Revise this draft instead of creating a new one." })),
 });
@@ -77,6 +77,7 @@ export interface SubagentPort {
   readonly message: SubagentAction<SubagentMessageInput>;
   readonly read: SubagentAction<SubagentReadInput>;
   readonly list: SubagentAction<SubagentListInput>;
+  readonly models: SubagentAction<SubagentListInput>;
   readonly stop: SubagentAction<SubagentRefInput>;
   readonly diff: SubagentAction<SubagentDiffInput>;
   readonly openPullRequest: SubagentAction<SubagentOpenPullRequestInput>;
@@ -104,6 +105,12 @@ export function subagentTools(port: SubagentPort): AgentTool[] {
     ),
     agentTool("subagent_read", "Read a subagent's status and latest messages, including its progress while it works.", ReadInput, port.read),
     agentTool("subagent_list", "List your subagents with their status, placement, branch, and pull request.", ListInput, port.list),
+    agentTool(
+      "subagent_models",
+      "List the models a subagent can run on: the ones the user has connected in Settings → Models, with their IDs.",
+      ListInput,
+      port.models,
+    ),
     agentTool("subagent_stop", "Stop a working subagent. It stays idle with its history until you message it again.", RefInput, port.stop),
     agentTool(
       "subagent_diff",
@@ -125,6 +132,7 @@ export const SUBAGENT_TOOL_GUIDELINES = [
   "A subagent starts from its prompt alone. It has not seen this conversation, earlier corrections, or the files you explored, so its prompt must carry everything it needs.",
   "Pick the placement every time: shared for read-only exploring, auditing and summarizing on your machine; fresh for anything that writes code, so each writer has its own tree, branch and pull request.",
   "Parallel subagents must touch disjoint parts of the codebase, and each ships its own pull request. When one piece builds on another, stack: ship the first with subagent_open_pr, then start the next with stackOn. When in doubt, stack.",
+  "When the user asks for a subagent on another model and that model is not connected, tell them. Never substitute another.",
   `You can have at most ${MAX_SUBAGENTS_PER_THREAD} subagents, and subagents nest at most ${MAX_SUBAGENT_DEPTH} levels deep.`,
   "After you start subagents, keep working or end your turn. Never poll or sleep: each report arrives as a message and wakes you. Review a subagent's diff before you ship its work, and patch small problems by messaging it.",
 ];

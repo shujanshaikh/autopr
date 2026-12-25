@@ -51,6 +51,7 @@ const TOOL_LABELS: Record<string, string> = {
   subagent_message: "Message subagent",
   subagent_read: "Read subagent",
   subagent_list: "Subagents",
+  subagent_models: "Subagent models",
   subagent_stop: "Stop subagent",
   subagent_diff: "Subagent diff",
   subagent_open_pr: "Open subagent pull request",

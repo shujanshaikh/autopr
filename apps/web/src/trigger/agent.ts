@@ -357,6 +357,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       userId: options.userId,
       organizationId: options.organizationId,
       sandboxId,
+      modelId: options.model.modelId,
       subagents: options.canStartSubagents ? { path: options.subagent?.path } : undefined,
       pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
       saveDrive: saveDrive(),

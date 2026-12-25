@@ -16,6 +16,7 @@ export interface TurnToolsContext {
   readonly userId: string;
   readonly organizationId?: string | undefined;
   readonly sandboxId: string;
+  readonly modelId?: string | undefined;
   readonly subagents?: { readonly path?: string | undefined } | undefined;
   readonly pilot?: { readonly name: string; readonly organizationId?: string | undefined } | undefined;
   readonly saveDrive: Effect.Effect<boolean>;
@@ -69,7 +70,7 @@ export function turnAgentTools(context: TurnToolsContext): AgentTool<AgentConvex
     ...(subagents
       ? subagentTools(makeSubagentPort(
           { authorId: context.userId, organizationId: context.organizationId },
-          { projectId: context.projectId, threadId: context.grant.threadId, path: subagents.path, sandboxId: context.sandboxId },
+          { projectId: context.projectId, threadId: context.grant.threadId, path: subagents.path, sandboxId: context.sandboxId, modelId: context.modelId },
         ))
       : []),
     ...(pilot
