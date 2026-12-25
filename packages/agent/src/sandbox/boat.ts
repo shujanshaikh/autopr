@@ -9,6 +9,7 @@ import {
   SandboxFileNotFound,
   SandboxFileTooLarge,
   SandboxNotFound,
+  SandboxPlanRequired,
   SandboxProviderFailure,
   SandboxRefused,
   SandboxRuntimeNotStartedError,
@@ -267,9 +268,15 @@ export const forkBoatSandbox = Effect.fnUntraced(function* (sandboxId: string, o
   return yield* runningOrDestroyed(response, sandboxId, "fork");
 });
 
+const SNAPSHOT_PLAN_REFUSAL = /\(HTTP 403 (?:plan_required|trial_saved_snapshots_not_allowed)\)/;
+
 export const saveBoatSnapshot = Effect.fnUntraced(function* (sandboxId: string, name: string) {
   const api = yield* BoatApi;
-  yield* api.request("POST", "/saved-snapshots", { sandboxId, body: { sandboxId, name } });
+  yield* api.request("POST", "/saved-snapshots", { sandboxId, body: { sandboxId, name } }).pipe(
+    Effect.mapError((error) => SNAPSHOT_PLAN_REFUSAL.test(error.message)
+      ? new SandboxError({ sandboxId, reason: new SandboxPlanRequired({ message: error.message, cause: error }) })
+      : error),
+  );
   const deadline = (yield* Clock.currentTimeMillis) + LIFECYCLE_TIMEOUT_MS * 3;
   const read = api.request("GET", "/saved-snapshots/{name}", { sandboxId, params: { name } }).pipe(
     Effect.flatMap(decode(SavedSnapshotResponse, sandboxId, "saved snapshot")),

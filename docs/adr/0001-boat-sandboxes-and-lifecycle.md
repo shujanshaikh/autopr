@@ -20,7 +20,7 @@
 - Boat's resume is warm (verified live): processes survive a stop and resume.
 - The setup marker lives in Git's directory (`autopr-setup.done`), so it never shows in `git status`.
 - Convex runs no Git. The web route holds the GitHub token and prepares the checkout.
-- Saved snapshots need a paid Boat plan. On the trial the save fails and threads boot from Boat's stock image.
+- Saved snapshots need a paid Boat plan. On the trial, and on plans that do not include them, Boat refuses the save and threads boot from Boat's stock image. A refused save ends the setup snapshot task as finished, because Trigger.dev clears a failed run's idempotency key and every new thread would build another machine.
 - Passive reads (status, Git inspection) never wake a stopped VM (`packages/agent/src/sandbox/sandboxes.test.ts`).
 - Each user's sandboxes run on their own Boat account, connected with OAuth. The deployment has no Boat account, so a user who has not connected one, or whose connection Boat revoked, gets "Connect your Boat account" instead of a sandbox. Autopr does not track what sandboxes cost; Boat bills the user.
 - Boat tokens live in Convex, not Vault, because Convex actions and crons call Boat themselves.

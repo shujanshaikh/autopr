@@ -34,6 +34,11 @@ export class SandboxRefused extends Schema.TaggedError<SandboxRefused>()("Sandbo
   message: Schema.String,
 }) {}
 
+export class SandboxPlanRequired extends Schema.TaggedError<SandboxPlanRequired>()("SandboxPlanRequired", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
 export class SandboxProviderFailure extends Schema.TaggedError<SandboxProviderFailure>()("SandboxProviderFailure", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
@@ -55,6 +60,7 @@ export const SandboxErrorReason = Schema.Union([
   SandboxRuntimeNotStartedError,
   SandboxTimeout,
   SandboxRefused,
+  SandboxPlanRequired,
   SandboxProviderFailure,
 ]);
 export type SandboxErrorReason = typeof SandboxErrorReason.Type;
