@@ -7,9 +7,11 @@ import { beforeEach, describe, expect, vi } from "vite-plus/test";
 import type { AgentTaskOptions, AgentTaskPayload } from "#/lib/trigger-agent-contract";
 
 const triggered = vi.hoisted(() => [] as Array<{ id: string; payload: unknown; options: unknown }>);
+const triggerApi = vi.hoisted(() => ({ refuses: false }));
 vi.mock("@trigger.dev/sdk", () => ({
   task: <T>(definition: T) => definition,
   tasks: { trigger: async (id: string, payload: unknown, options: unknown) => {
+    if (triggerApi.refuses && id === "autopr-agent") throw new Error("Trigger.dev is unavailable");
     triggered.push({ id, payload, options });
     return { id: "run-next" };
   } },
@@ -18,6 +20,16 @@ vi.mock("@trigger.dev/sdk", () => ({
   streams: { define: () => ({}) },
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+const worker = vi.hoisted(() => ({ layer: undefined as unknown }));
+vi.mock("#/trigger/runtime", async () => {
+  const { Effect } = await import("effect");
+  return {
+    WorkerRuntime: {
+      runPromise: (effect: Effect.Effect<unknown>, options?: Effect.RunOptions) =>
+        Effect.runPromise(Effect.provide(effect, worker.layer as Layer.Layer<never>), options),
+    },
+  };
+});
 const wakes = vi.hoisted(() => [] as unknown[]);
 vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void wakes.push(wake) }));
 const scripted = vi.hoisted(() => ({ model: undefined as unknown, selection: undefined as unknown }));
@@ -66,7 +78,7 @@ import { fakeWorkOSLayer } from "#/lib/workos-vault-store.fake";
 import { AgentConvex, AgentConvexError, PersistenceGrantInvalid, withAgentBoat } from "#/trigger/convex";
 import { AgentStreamError, AgentUIStream } from "#/trigger/streams";
 
-import { settleAgentRun, streamAgentTurn } from "./agent";
+import { agentTask, settleAgentRun, streamAgentTurn } from "./agent";
 
 const options = {
   threadId: "thread-1",
@@ -329,6 +341,8 @@ const earlier = [
 
 beforeEach(() => {
   triggered.length = 0;
+  triggerApi.refuses = false;
+  wakes.length = 0;
   github.signIn = Effect.succeed("octocat");
   github.signOut = Effect.void;
 });
@@ -931,5 +945,143 @@ describe("streamAgentTurn", () => {
     const savedBash = services.savedParts().find((part) => part.type === "tool-bash") as { output?: { ok: boolean; text: string } } | undefined;
     expect(savedBash?.output).toEqual({ ok: true, text: longOutput });
     expect(promptText(model, 0)).toContain(JSON.stringify(longOutput).slice(1, -1));
+  }));
+});
+
+describe("a turn whose worker died", () => {
+  const definition = agentTask as unknown as {
+    machine: string;
+    retry: { maxAttempts: number; outOfMemory: { machine: string } };
+    catchError: () => unknown;
+    run: (payload: AgentTaskPayload, context: { ctx: unknown; signal: AbortSignal }) => Promise<unknown>;
+  };
+  const claim = "threads:handOverRunFromAgent";
+  const start = "threads:markTaskTurnStartedFromAgent";
+  const recordIssue = "threads:recordAgentRunIssueFromAgent";
+  const finish = "threads:markRunFinishedFromAgent";
+  const crewTurn = (resume?: AgentTaskPayload["resume"]): AgentTaskPayload => {
+    const turn = payload(resume);
+    return { ...turn, options: { ...turn.options, pilot: { role: "crew", threadId: "pilot-1", name: "Mobile" } } };
+  };
+
+  const retryAttempt = Effect.fnUntraced(function* (
+    turn: AgentTaskPayload,
+    answers: Record<string, unknown[] | undefined>,
+    { attempt = 2, runId = "run-1" }: { attempt?: number; runId?: string } = {},
+  ) {
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const services = runServices((name) => {
+      const answer = answers[name]?.shift();
+      if (answer instanceof AgentConvexError || answer instanceof PersistenceGrantInvalid) return Effect.fail(answer);
+      return answer === undefined ? settled(["parent-1"])(name, {}) : Effect.succeed(answer);
+    });
+    worker.layer = Layer.mergeAll(services.layer, Layer.mock(Sandboxes)({}), fakeWorkOSLayer);
+    const exit = yield* Effect.exit(Effect.tryPromise(() => definition.run(turn, {
+      ctx: { run: { id: runId }, attempt: { number: attempt } },
+      signal: new AbortController().signal,
+    })));
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(services.convexNames().filter((name) => ![claim, start, recordIssue, finish].includes(name))).toEqual([]);
+    return { services, exit, issue: () => services.convexCalls.find((call) => call.name === recordIssue)?.args.issue };
+  });
+
+  it("lets Trigger.dev start another attempt after a crash or a kill for memory, and never after an ordinary failure", () => {
+    expect(definition.retry.maxAttempts).toBeGreaterThan(1);
+    expect(definition.retry.outOfMemory.machine).not.toBe(definition.machine);
+    expect(definition.catchError()).toEqual({ skipRetrying: true });
+  });
+
+  it.live.each([
+    { attempt: 2, turn: payload(), runId: "run-1", from: "run-1", recoveries: 1, handovers: 0 },
+    { attempt: 3, turn: payload(), runId: "run-1", from: "run-1", recoveries: 1, handovers: 0 },
+    { attempt: 2, turn: payload({ from: "run-1", handovers: 2, recoveries: 1 }), runId: "run-2", from: "run-1", recoveries: 2, handovers: 2 },
+  ])("only moves the turn of $runId to a new worker on attempt $attempt", ({ attempt, turn, runId, from, recoveries, handovers }) => Effect.gen(function* () {
+    const { services, exit } = yield* retryAttempt(turn, { [claim]: [true, true] }, { attempt, runId });
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(triggered).toEqual([expect.objectContaining({
+      id: "autopr-agent",
+      payload: { ...turn, resume: { from: runId, handovers, recoveries } },
+      options: expect.objectContaining({ idempotencyKey: `agent-handover:${runId}` }),
+    })]);
+    expect(services.convexCalls.map(({ name, args }) => [name, args.fromRunId, args.toRunId])).toEqual([
+      [claim, from, runId],
+      [claim, runId, "run-next"],
+    ]);
+    expect(services.chunks).toEqual([]);
+    expect(wakes).toEqual([]);
+  }));
+
+  it.live("asks again when Convex does not answer the first time", () => Effect.gen(function* () {
+    const { exit, issue } = yield* retryAttempt(payload(), { [claim]: [unreachable, true, true] });
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(issue()).toBeUndefined();
+    expect(triggered).toHaveLength(1);
+  }));
+
+  it.live.each([
+    {
+      ending: "its workers used up their recoveries",
+      turn: crewTurn({ from: "run-0", handovers: 0, recoveries: 3 }),
+      answers: { [claim]: [true] },
+      refuses: false,
+      message: "worker kept failing",
+    },
+    {
+      ending: "the worker died before the turn started",
+      turn: crewTurn(),
+      answers: { [claim]: [false, true], [start]: [true] },
+      refuses: false,
+      message: "stopped before this turn could start",
+    },
+    {
+      ending: "no new worker can be started",
+      turn: crewTurn(),
+      answers: { [claim]: [true] },
+      refuses: true,
+      message: "Trigger.dev is unavailable",
+    },
+  ])("ends the turn with an issue and tells the parent and the Pilot when $ending", ({ turn, answers, refuses, message }) => Effect.gen(function* () {
+    triggerApi.refuses = refuses;
+    const { services, exit, issue } = yield* retryAttempt(turn, answers);
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(issue()).toMatchObject({ runId: "run-1", attempt: 2, message: expect.stringContaining(message) });
+    expect(services.convexNames().filter((name) => name === recordIssue || name === finish)).toEqual([recordIssue]);
+    expect(services.chunks).toEqual(["finish"]);
+    expect(triggered.map((run) => run.id)).toEqual(["autopr-subagent-wake"]);
+    expect(wakes).toEqual([{ pilotThreadId: "pilot-1", authorId: "owner", organizationId: undefined }]);
+  }));
+
+  it.live("leaves a turn the user stopped stopped, without an issue", () => Effect.gen(function* () {
+    const turn = payload();
+    const pilot: AgentTaskPayload = { ...turn, options: { ...turn.options, pilot: { role: "pilot", threadId: "thread-1", name: "Mobile" } } };
+    const { services, exit, issue } = yield* retryAttempt(pilot, {
+      [claim]: [false, false],
+      [start]: [true],
+      [finish]: [{ autopilot: null, wake: [] }],
+    });
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(issue()).toBeUndefined();
+    expect(services.convexCalls.at(-1)).toMatchObject({ name: finish, args: { runId: "run-1", outcome: "cancelled" } });
+    expect(services.chunks).toEqual(["finish"]);
+    expect(triggered).toEqual([]);
+    expect(wakes).toEqual([]);
+  }));
+
+  it.live.each([
+    { state: "another worker already runs it", answers: { [claim]: [false], [start]: [false] }, calls: [claim, start] },
+    { state: "it had already ended", answers: { [claim]: [new PersistenceGrantInvalid()] }, calls: [claim] },
+  ])("changes nothing when $state", ({ answers, calls }) => Effect.gen(function* () {
+    const { services, exit } = yield* retryAttempt(crewTurn(), answers);
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(services.convexNames()).toEqual(calls);
+    expect(services.chunks).toEqual([]);
+    expect(triggered).toEqual([]);
+    expect(wakes).toEqual([]);
   }));
 });

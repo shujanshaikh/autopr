@@ -150,7 +150,7 @@ const closeStream = (failureMessage: string) =>
 
 export const settleAgentRun = Effect.fn("settleAgentRun")(
   function* <E, R>(options: AgentTaskOptions, run: AgentRunAttempt, turn: Effect.Effect<TurnOutcome | "handed-over", E, R>) {
-    yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
+    if (run.attempt === 1) yield* AgentUIStream.use((stream) => stream.append({ type: "start", messageId: options.assistantMessageId }));
     return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
       let streamed = false;
       const finished = yield* Effect.exit(restore(Effect.gen(function* () {
@@ -558,6 +558,27 @@ const finishCancelledRun = (options: AgentTaskOptions, runId: string) =>
     ),
   ], { concurrency: "unbounded", discard: true });
 
+const continueCrashedTurn = Effect.fn("continueCrashedTurn")(function* (payload: AgentTaskPayload, runId: string) {
+  const { options } = payload;
+  const claim = AgentConvex.use((convex) => convex.action(api.threads.handOverRunFromAgent, {
+    ...grantArgs(options),
+    fromRunId: payload.resume?.from ?? runId,
+    toRunId: runId,
+  }));
+  const claimed = yield* claim.pipe(
+    Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis"), while: (error) => error._tag === "AgentConvexError" }),
+  );
+  if (claimed) return yield* handOverTurn(payload, runId, true);
+  const current = yield* AgentConvex.use((convex) =>
+    convex.action(api.threads.markTaskTurnStartedFromAgent, { ...grantArgs(options), runId }));
+  if (!current) return "handed-over" as const;
+  if (yield* claim) {
+    return yield* new AgentTurnFailed({ message: "The agent's worker stopped before this turn could start. Send your message again." });
+  }
+  yield* finishCancelledRun(options, runId);
+  return "handed-over" as const;
+}, Effect.catchTag("PersistenceGrantInvalid", () => Effect.succeed("handed-over" as const)));
+
 const attemptOf = (ctx: { run: { id: string }; attempt: { number: number } }): AgentRunAttempt =>
   ({ runId: ctx.run.id, attempt: ctx.attempt.number });
 
@@ -565,8 +586,10 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
   id: AGENT_TASK_ID,
   machine: "small-1x",
   retry: {
-    maxAttempts: 1,
+    maxAttempts: 3,
+    outOfMemory: { machine: "small-2x" },
   },
+  catchError: () => ({ skipRetrying: true }),
   onFailure: ({ payload, error, ctx, signal }) => WorkerRuntime.runPromise(Effect.gen(function* () {
     if (signal.aborted || isAbortError(error)) return;
     yield* recordRunIssue(payload.options, error, attemptOf(ctx));
@@ -582,7 +605,9 @@ export const agentTask = task<typeof AGENT_TASK_ID, AgentTaskPayload, { ok: true
     settleAgentRun(
       payload.options,
       attemptOf(ctx),
-      streamAgentTurn(payload, ctx.run.id).pipe(withAgentBoat(grantArgs(payload.options))),
+      ctx.attempt.number === 1
+        ? streamAgentTurn(payload, ctx.run.id).pipe(withAgentBoat(grantArgs(payload.options)))
+        : continueCrashedTurn(payload, ctx.run.id),
     ).pipe(
       Effect.as({ ok: true as const }),
     ),

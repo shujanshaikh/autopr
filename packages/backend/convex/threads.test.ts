@@ -469,6 +469,31 @@ describe("turns that outlive their worker", () => {
     expect(thread().run).toMatchObject({ runId: "run-2" });
   });
 
+  it.each([
+    { state: "is running", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" }, answers: [true, true, true] },
+    { state: "never started", run: { status: "queued", assistantMessageId: "assistant-1", expiresAt: Date.now() + 60_000 }, answers: [false, true, true] },
+    { state: "was stopped", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1", stopped: true }, answers: [false, true, false] },
+    { state: "moved to another worker", run: { status: "running", runId: "run-2", assistantMessageId: "assistant-1" }, answers: [false, false, false] },
+    { state: "was replaced by a newer prompt", run: { status: "queued", assistantMessageId: "assistant-2", expiresAt: Date.now() + 60_000 }, answers: [false, false, false] },
+  ])("tells the next attempt of a dead run that its turn $state", async ({ run, answers }) => {
+    const { ctx, tokenHash } = await context({ run });
+    const claim = () => handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId: "run-1", toRunId: "run-1" });
+    const start = () => handlerOf(markTaskTurnStartedInternal)(ctx, { ...args, tokenHash, runId: "run-1" });
+    expect([await claim(), await start(), await claim()]).toEqual(answers);
+  });
+
+  it("gives the turn of a dead worker to one replacement when its next attempt and an open page both start one", async () => {
+    const { ctx, tokenHash, thread } = await context({ run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } });
+    const claim = (fromRunId: string, toRunId: string) => handlerOf(handOverRunFromAgentInternal)(ctx, { ...args, tokenHash, fromRunId, toRunId });
+    expect(await claim("run-1", "run-attempt")).toBe(true);
+    expect(await handlerOf(recoverRun)(ctx, { threadId: "thread-1", fromRunId: "run-1", toRunId: "run-page" })).toBe(false);
+    expect(await claim("run-1", "run-page")).toBe(false);
+    expect(await claim("run-1", "run-attempt")).toBe(true);
+    await handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...args, tokenHash, issue: { runId: "run-1", message: "Late", occurredAt: 1 } });
+    expect(thread().run).toMatchObject({ status: "running", runId: "run-attempt" });
+    expect(thread().lastRun).toBeUndefined();
+  });
+
   it.each(["before", "after"])("keeps a worker error as a diagnostic %s cancellation settles a stopped run", async (when) => {
     const issue = { runId: "run-1", message: "Model error", errorStack: "stack", occurredAt: 1 };
     const { ctx, tokenHash, thread, rows } = await context({
