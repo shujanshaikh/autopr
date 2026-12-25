@@ -13,7 +13,13 @@ import {
 import { turnSnapshotRefPrefix, type ThreadDiffCommit, type ThreadDiffScope, type ThreadDiffTurn } from "@autopr/shared/thread-diff";
 import { Clock, Effect, Redacted, Schema } from "effect";
 
-import { SandboxGitError, type SandboxRepo } from "#/lib/sandbox-git-server";
+import {
+  COMMAND_TIMEOUT_SECONDS,
+  gitFailure,
+  MAX_STEP_OUTPUT_BYTES,
+  SandboxGitError,
+  type SandboxRepo,
+} from "#/lib/sandbox-git-server";
 
 const MAX_PERSISTED_CHANGED_FILES = 500;
 const MAX_FILE_DIFF_LENGTH = 2_000_000;
@@ -38,17 +44,9 @@ export function emptyThreadGitStatus(baseBranch: string, checkedAt: number): Thr
   };
 }
 
+const PORCELAIN_STATUS = "status --porcelain=v2 --branch -z --untracked-files=all";
 const readPorcelainStatus = (repo: SandboxRepo) =>
-  Effect.map(
-    repo.git("status --porcelain=v2 --branch -z --untracked-files=all"),
-    (result) => parseGitStatusPorcelainV2(result.output),
-  );
-
-const optionalOutput = (repo: SandboxRepo, args: string) =>
-  Effect.map(
-    repo.git(args, { allowFailure: true }),
-    (result) => result.exitCode === 0 ? result.output.trim() || undefined : undefined,
-  );
+  Effect.map(repo.git(PORCELAIN_STATUS), (result) => parseGitStatusPorcelainV2(result.output));
 
 export class ThreadGitFileNotChangedError extends Schema.TaggedError<ThreadGitFileNotChangedError>()(
   "ThreadGitFileNotChangedError",
@@ -253,6 +251,50 @@ export function parseThreadDiff(stdout: string): ThreadDiff {
   return { files, commits, turns };
 }
 
+const STATUS_TIMEOUT_SECONDS = 5 * COMMAND_TIMEOUT_SECONDS;
+const NOT_A_REPOSITORY = "not-a-repository";
+
+const findRemoteScript = (path: string) => `
+git() { timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} git "$@"; }
+cd ${shellQuote(path)} 2>/dev/null && [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || {
+  printf ${NOT_A_REPOSITORY}
+  exit 0
+}
+upstream=$(git for-each-ref --format='%(upstream:lstrip=2)' "$(git symbolic-ref -q HEAD || echo HEAD)" 2>/dev/null) || upstream=
+remotes=$(git remote 2>/dev/null) || remotes=
+is_remote() { printf '%s\\n' "$remotes" | grep -qxF -- "$1"; }
+remote=\${upstream%%/*}
+is_remote "$remote" || remote=origin
+is_remote "$remote" || remote=$(printf '%s\\n' "$remotes" | head -n 1)
+fetched=`;
+
+const fetchRemoteScript = (repositoryUrl: string) => `
+[ -z "$remote" ] || fetched=$(
+  code=0
+  log=$(mktemp) &&
+    trap 'rm -f -- "$log"' EXIT &&
+    { { [ "$remote" != origin ] || git remote set-url origin ${shellQuote(repositoryUrl)}; } && git fetch --prune "$remote"; } > "$log" 2>&1 ||
+    code=$?
+  echo "$code"
+  [ "$code" = 0 ] || head -c ${MAX_STEP_OUTPUT_BYTES} -- "$log" | tr -d '\\000'
+)`;
+
+const readStatusScript = (baseBranch: string) => `
+git ${PORCELAIN_STATUS}
+${PRINT_SECTION}
+printf '%s' "$remote"
+${PRINT_SECTION}
+printf '%s' "$fetched"
+${PRINT_SECTION}
+git rev-parse --verify '@{upstream}' 2>/dev/null || true
+${PRINT_SECTION}
+base="refs/remotes/$remote/"${shellQuote(baseBranch)}
+git rev-parse --verify "$base" >/dev/null 2>&1 || base=${shellQuote(`refs/heads/${baseBranch}`)}
+git rev-list --count "$base..HEAD" 2>/dev/null || true
+${PRINT_SECTION}
+numstat=$(git diff --numstat HEAD -- 2>/dev/null) || numstat=
+printf '%s' "$numstat" | head -c ${MAX_NAME_LIST_LENGTH}`;
+
 export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (repo: SandboxRepo, options: {
   baseBranch: string;
   repositoryUrl: string;
@@ -261,55 +303,49 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
   pullRequest?: GithubPullRequestSummary;
 }) {
   const checkedAt = yield* Clock.currentTimeMillis;
-  const repoCheck = yield* repo.git("rev-parse --is-inside-work-tree", { allowFailure: true });
+  const findRemote = findRemoteScript(repo.path);
+  const readStatus = readStatusScript(options.baseBranch);
+  const refreshed = options.refreshRemote
+    ? yield* Effect.result(repo.script(
+        `${findRemote}${fetchRemoteScript(options.repositoryUrl)}`,
+        readStatus,
+        options.githubToken,
+        STATUS_TIMEOUT_SECONDS,
+      ))
+    : undefined;
+  const output = refreshed?._tag === "Success"
+    ? refreshed.success
+    : yield* repo.script(findRemote, readStatus, undefined, STATUS_TIMEOUT_SECONDS);
+  if (output === NOT_A_REPOSITORY) return emptyThreadGitStatus(options.baseBranch, checkedAt);
 
-  if (repoCheck.exitCode !== 0 || repoCheck.output.trim() !== "true") {
-    return emptyThreadGitStatus(options.baseBranch, checkedAt);
-  }
-
-  let [parsed, remotesOutput] = yield* Effect.all([
-    readPorcelainStatus(repo),
-    optionalOutput(repo, "remote"),
-  ], { concurrency: "unbounded" });
-  const remotes = remotesOutput?.split(/\r?\n/).map((remote) => remote.trim()).filter(Boolean) ?? [];
-  const upstreamRemote = parsed.upstream?.split("/")[0];
-  const remote = upstreamRemote && remotes.includes(upstreamRemote)
-    ? upstreamRemote
-    : remotes.includes("origin") ? "origin" : remotes[0];
+  const [porcelain = "", remote, fetched = "", upstreamSha = "", aheadOfBase = "", numstat] = output.split(SECTION);
+  if (numstat === undefined) return yield* new SandboxGitError({ message: "Could not read the Git status." });
+  const parsed = parseGitStatusPorcelainV2(porcelain);
   const hasRemote = Boolean(remote);
   let remoteStatus: ThreadGitStatus["remoteStatus"] = hasRemote ? "not_requested" : "not_configured";
   let remoteError: ThreadGitStatus["remoteError"];
   let remoteCheckedAt: number | undefined;
 
-  if (remote && options.refreshRemote) {
-    const refreshed = yield* Effect.result(Effect.gen(function* () {
-      if (remote === "origin") {
-        yield* repo.git(`remote set-url origin ${shellQuote(options.repositoryUrl)}`);
-      }
-      yield* repo.withGitAuth(options.githubToken, (env) =>
-        repo.git(`fetch --prune ${shellQuote(remote)}`, { env }));
-    }));
+  if (remote && refreshed) {
     remoteCheckedAt = yield* Clock.currentTimeMillis;
-    if (refreshed._tag === "Success") {
-      remoteStatus = "available";
-      parsed = yield* readPorcelainStatus(repo);
-    } else {
-      remoteStatus = "unavailable";
+    const [fetchCode, ...fetchOutput] = fetched.split("\n");
+    const failure = refreshed._tag === "Failure"
+      ? refreshed.failure
+      : fetchCode === "0" ? undefined : gitFailure(fetchOutput.join("\n"), repo.redact);
+    remoteStatus = failure ? "unavailable" : "available";
+    if (failure) {
       remoteError = {
         code: "GIT_REMOTE_FETCH_FAILED",
-        message: repo.redact(refreshed.failure.message).slice(0, 500),
+        message: repo.redact(failure.message).slice(0, 500),
       };
     }
   }
 
-  const numstat = yield* optionalOutput(repo, "diff --numstat HEAD --");
-  const allChangedFiles = attachGitNumstat(parsed.changedFiles, parseGitNumstat(numstat ?? ""));
+  const allChangedFiles = attachGitNumstat(parsed.changedFiles, parseGitNumstat(numstat));
   const changedFiles = allChangedFiles.slice(0, MAX_PERSISTED_CHANGED_FILES);
   const hasUpstream = Boolean(parsed.upstream);
   const canUseRemoteRefs = remoteStatus !== "unavailable";
-  const remoteHeadSha = hasUpstream && canUseRemoteRefs
-    ? yield* optionalOutput(repo, "rev-parse --verify '@{upstream}'")
-    : undefined;
+  const remoteHeadSha = hasUpstream && canUseRemoteRefs ? upstreamSha.trim() || undefined : undefined;
 
   let aheadCount = parsed.aheadCount;
   let behindCount = parsed.behindCount;
@@ -318,16 +354,7 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
     behindCount = null;
   }
 
-  const remoteBaseRef = remote ? `refs/remotes/${remote}/${options.baseBranch}` : undefined;
-  const resolvedBaseRef = remoteBaseRef && canUseRemoteRefs && (yield* optionalOutput(repo, `rev-parse --verify ${shellQuote(remoteBaseRef)}`))
-    ? remoteBaseRef
-    : `refs/heads/${options.baseBranch}`;
-  const aheadOfBaseRaw = remoteStatus === "unavailable"
-    ? undefined
-    : yield* optionalOutput(repo, `rev-list --count ${shellQuote(resolvedBaseRef)}..HEAD`);
-  const aheadOfBaseCount = aheadOfBaseRaw !== undefined && /^\d+$/.test(aheadOfBaseRaw)
-    ? Number(aheadOfBaseRaw)
-    : null;
+  const aheadOfBaseCount = canUseRemoteRefs && /^\d+$/.test(aheadOfBase.trim()) ? Number(aheadOfBase) : null;
   const diverged = aheadCount === null || behindCount === null
     ? null
     : aheadCount > 0 && behindCount > 0;
