@@ -9,6 +9,7 @@ import { sdkCall } from "./sandbox/sdk-attach";
 import { shellQuote } from "./sandbox/shell";
 
 const LIST_SEPARATOR = "--autopr-drive-hashes--";
+const OUTPUT_LIMIT = 8 * 1024 * 1024;
 
 export class DriveSyncError extends Schema.TaggedError<DriveSyncError>()("DriveSyncError", {
   message: Schema.String,
@@ -73,11 +74,11 @@ export const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(byte
 
 const failure = (message: string) => (cause: unknown) => new DriveSyncError({ message, cause });
 
-const runScript = Effect.fnUntraced(function* (session: SandboxSession, script: string, action: string) {
+const runScript = Effect.fnUntraced(function* (session: SandboxSession, script: string, action: string, maxOutputBytes = OUTPUT_LIMIT) {
   const result = yield* sdkCall(session.sandbox.id, () => session.sdk.run(script, {
     cwd: session.workDir,
     timeoutMs: 60_000,
-    maxOutputBytes: 8 * 1024 * 1024,
+    maxOutputBytes,
   })).pipe(Effect.mapError(failure(`Could not ${action}.`)));
   if (result.timedOut || result.exitCode !== 0) {
     return yield* new DriveSyncError({ message: `Could not ${action}: ${result.stderr || result.output || "unknown error"}` });
@@ -114,7 +115,9 @@ const prepareScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
     ? `mkdir -p ${shellQuote(`${root}/${scope}`)}`
     : `rm -rf -- ${shellQuote(`${root}/${scope}`)}`),
   `[ -e ${DRIVE_SANDBOX_DIR}/.gitignore ] || printf '*\\n' > ${DRIVE_SANDBOX_DIR}/.gitignore`,
-  `cat ${shellQuote(stateFile(root))} 2>/dev/null || true`,
+  `head -c ${OUTPUT_LIMIT} ${shellQuote(stateFile(root))} 2>/dev/null | tr '\\n' '\\r'`,
+  "echo",
+  listScript(root, scopes),
 ].join("\n");
 
 const sandboxPath = (session: SandboxSession, relative: string) => `${session.workDir.replace(/\/+$/, "")}/${relative}`;
@@ -166,11 +169,13 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
   const { root } = mount;
   const scopes = mountScopes(mount);
   const absolutePath = (id: string) => sandboxPath(session, `${root}/${id}`);
-  const savedState = Option.match(decodeState(yield* runScript(session, prepareScript(root, scopes), "prepare Drive")), {
+  const prepared = yield* runScript(session, prepareScript(root, scopes), "prepare Drive", 2 * OUTPUT_LIMIT);
+  const stateEnd = prepared.indexOf("\n");
+  const savedState = Option.match(decodeState(prepared.slice(0, stateEnd)), {
     onNone: () => new Map<string, FileState>(),
     onSome: (value) => new Map(Object.entries(value)),
   });
-  const local = yield* listDrive(session, mount);
+  const local = parseDriveListing(prepared.slice(stateEnd + 1));
   const remote = new Map(mount.files.flatMap((file) =>
     scopes.includes(file.scope) && refOf(refId(file)) ? [[refId(file), file] as const] : []));
   const state = new Map<string, FileState>();
@@ -196,7 +201,7 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
       .pipe(Effect.mapError(failure(`Could not write ${id} from Drive.`)));
     state.set(id, { key: file.key, sha256: sha256Hex(bytes) });
   }), { concurrency: 4, discard: true });
-  yield* writeDriveState(session, root, state);
+  if (stale.length > 0 || state.size !== savedState.size) yield* writeDriveState(session, root, state);
 
   return attachedDrive(session, mount, state);
 });
