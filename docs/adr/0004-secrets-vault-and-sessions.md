@@ -9,3 +9,4 @@
 - Vault records are untrusted: an undecodable record reads as absent, and `take()` consumes a record at most once, failing closed (`apps/web/src/lib/workos-vault-store.ts`).
 - Proxied requests always send `x-autopr-workos-access-token`, even when empty, so AuthKit falls back to its cookie (`apps/web/src/lib/workos-access-token.ts`).
 - `AuthKitProvider` sets `onSessionExpired={false}`, so a WorkOS outage never reloads the page (`apps/web/src/providers.tsx`).
+- App pages carry the signed-in user in their HTML, so each one opts in through `signedInPage`, which also sends `private, no-store`. The access token never goes in the HTML, and `/` never opts in, because it must stay cacheable (`apps/web/src/lib/signed-in-page.ts`).
