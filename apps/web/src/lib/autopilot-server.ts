@@ -29,7 +29,7 @@ import { autopilotWakeText, observePullRequest, type PullRequestSnapshot } from 
 import { withSessionBoat } from "#/lib/boat-credentials";
 import { ConvexServer } from "#/lib/convex-server";
 import { GithubApi } from "#/lib/github-api";
-import { GithubApp } from "#/lib/github-oauth-server";
+import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 import type { MergedPullRequest } from "#/lib/github-webhook";
 import type { PullRequestReviewPayload } from "#/trigger/pr-review";
 import { summarizePullRequestChecks } from "#/lib/pull-request-ci";
@@ -107,7 +107,7 @@ const loadSnapshot = Effect.fn("autopilot.loadSnapshot")(function* (project: Pro
 const fetchBaseBranch = Effect.fn("autopilot.fetchBaseBranch")(function* (project: ProjectRecord, thread: Doc<"threads">, base: string) {
   const { sandbox, workspace } = yield* prepareThreadMachine(project, thread);
   const repo = yield* openSandboxRepo({ ...sandbox, path: workspace.worktreePath });
-  const token = yield* GithubApp.use((app) => app.repositoryTokenForFullName(project.repoFullName));
+  const token = yield* currentUserGithubToken;
   yield* repo.withGitAuth(token, (env) => repo.git(
     `fetch origin ${shellQuote(`+refs/heads/${base}:refs/remotes/origin/${base}`)}`,
     { env, failureMessage: `Could not fetch ${base}.` },

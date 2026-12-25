@@ -23,7 +23,7 @@ import { afterAll, beforeEach } from "vite-plus/test";
 
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
-import { GithubAccount, GithubApp } from "./github-oauth-server";
+import { GithubAccount } from "./github-oauth-server";
 import { latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
 import { WorkOSSession } from "./workos-session";
 import { saveHarnessKey } from "./harness-keys-server";
@@ -160,7 +160,6 @@ function harness(path: string, options: {
       connect: () => Effect.succeed({ sandbox, sdk }),
     }),
     fakeWorkOSLayer,
-    Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
     Layer.mock(GithubAccount)({
       oauthToken: () => options.signedIn ? Effect.succeed(Redacted.make("user-token")) : Effect.fail(new GithubConnectionError({ message: "No OAuth token" })),
     }),
@@ -279,6 +278,16 @@ describe("prepareThreadMachine", () => {
       expect(readFileSync(join(repo.path, ".git/seen"), "utf8")).toContain("askpass=none");
       expect(vi.mocked(tasks.trigger).mock.calls[0]?.[2]?.idempotencyKey).toContain(git(repo.seed, "rev-parse HEAD:.autopr/setup.sh"));
     }).pipe(Effect.provide(ready.layer));
+  });
+
+  it.effect("asks the user to connect GitHub when a repository cannot be read without their token", () => {
+    const repo = remote();
+    rmSync(repo.origin, { recursive: true });
+    const signedOut = harness(repo.path);
+    return Effect.gen(function* () {
+      const failure = yield* Effect.flip(prepareThreadMachine(project(repo.origin), pending));
+      expect(failure).toMatchObject({ status: 401, code: "GITHUB_NOT_CONNECTED", message: "No OAuth token" });
+    }).pipe(Effect.provide(signedOut.layer));
   });
 
   it.effect("renames the branch when its generated name arrives during the checkout", () => {

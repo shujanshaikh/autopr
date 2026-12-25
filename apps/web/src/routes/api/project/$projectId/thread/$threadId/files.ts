@@ -37,8 +37,7 @@ const read = Effect.fn("readThreadFilesRoute")(function* (params: ThreadParams) 
   return yield* body.pipe(
     Effect.catchReason("SandboxError", "SandboxRuntimeNotStartedError", () => Effect.gen(function* () {
       const convex = yield* ConvexServer;
-      yield* convex.action(api.projectActions.refreshDesktopActivity, params);
-      yield* convex.action(api.projectActions.getSandboxRuntimeStatus, params).pipe(Effect.ignore);
+      yield* convex.action(api.projectActions.refreshDesktopActivity, { ...params, asleep: true });
       return yield* body;
     })),
     Effect.map((result) => Response.json(result, { headers: NO_STORE_HEADERS })),

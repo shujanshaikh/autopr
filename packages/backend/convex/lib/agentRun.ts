@@ -1,3 +1,4 @@
+import { MAX_SUBAGENT_DEPTH, subagentDepth } from "@autopr/shared/subagent";
 import { activeRun, isThreadBusy, queuedRun } from "@autopr/shared/thread-run";
 import { v, type Infer } from "convex/values";
 import { Clock, Effect } from "effect";
@@ -7,7 +8,8 @@ import { findOwnedThread } from "./auth";
 import { isStoppedAutomaticRun, type RunOutcome } from "./autopilot";
 import { boundedError } from "./errors";
 import { dbWrite } from "./functions";
-import { findSubagentAncestor, machineOwnerId, subagentDescendants, type SubagentState } from "./subagent";
+import { isGitLeaseActive } from "./gitWorkflow";
+import { findSubagentAncestor, machineOwnerId, subagentDescendants, subagentsOf, type SubagentState } from "./subagent";
 
 export const messageRoleValidator = v.union(v.literal("system"), v.literal("user"), v.literal("assistant"));
 
@@ -114,4 +116,26 @@ export const endRun = Effect.fnUntraced(function* (
 const descendantsOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads">, now: number) {
   const descendants = yield* subagentDescendants(thread);
   return descendants.some((descendant) => isThreadBusy(descendant, now) || descendant.subagent?.reportAt !== undefined);
+});
+
+const MAX_BATCH_CHECK_THREADS = 24;
+const QUEUED_MESSAGE_GRACE_MS = 5_000;
+
+export const nothingToBatch = Effect.fnUntraced(function* (threadId: string, authorId: string) {
+  const now = yield* Clock.currentTimeMillis;
+  const thread = yield* findOwnedThread(threadId, authorId);
+  if (!thread || isThreadBusy(thread, now) || isGitLeaseActive(thread, now)) return false;
+  if (now - thread.updatedAt < QUEUED_MESSAGE_GRACE_MS) return false;
+  const machine = yield* machineThread(thread);
+  if (isGitLeaseActive(machine, now) || machine.sandboxDeletionClaim) return false;
+  const descendants = yield* subagentsOf(thread);
+  if (descendants.some((child) => isThreadBusy(child, now))) return false;
+  for (const descendant of descendants) {
+    if (descendants.length > MAX_BATCH_CHECK_THREADS) return false;
+    if (subagentDepth(descendant.subagent?.path) >= MAX_SUBAGENT_DEPTH) continue;
+    const nested = yield* subagentsOf(descendant);
+    if (nested.some((child) => isThreadBusy(child, now) || child.subagent?.reportAt !== undefined)) return false;
+    descendants.push(...nested);
+  }
+  return true;
 });
