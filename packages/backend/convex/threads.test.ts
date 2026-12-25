@@ -553,6 +553,66 @@ describe("turns that outlive their worker", () => {
   });
 });
 
+describe("a run that is ended more than once", () => {
+  const agent = { threadId: "thread-1", assistantMessageId: "assistant-1" };
+  const running = { run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } };
+  type Ended = Awaited<ReturnType<typeof context>>;
+  const byClient = ({ ctx }: Ended) => markFinished(ctx, { threadId: "thread-1", runId: "run-1" });
+  const byCancellingClient = ({ ctx }: Ended) =>
+    markFinished(ctx, { threadId: "thread-1", runId: "run-1", cancelledAssistantMessageId: "assistant-1" });
+  const byWorker = (outcome: string) => ({ ctx, tokenHash }: Ended) =>
+    handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...agent, tokenHash, runId: "run-1", outcome });
+  const byFailedWorker = ({ ctx, tokenHash }: Ended) =>
+    handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...agent, tokenHash, issue: { runId: "run-1", message: "Model error", occurredAt: 1 } });
+  const forgetTimes = ({ ctx, thread }: Ended) =>
+    ctx.db.patch(thread()._id, { gitStatusInvalidatedAt: 1, updatedAt: 1, unreadAt: undefined });
+
+  it("marks the thread unread and refreshes its Git status when only a client ends it", async () => {
+    const ended = await context(running);
+    await byClient(ended);
+    expect(ended.thread()).toMatchObject({
+      run: undefined, lastRun: { runId: "run-1" }, unreadAt: expect.any(Number), gitStatusInvalidatedAt: expect.any(Number),
+    });
+  });
+
+  it.each([
+    ["the worker after a client", byClient, byWorker("succeeded")],
+    ["a client after the worker", byWorker("succeeded"), byClient],
+    ["another client", byClient, byClient],
+  ])("leaves the thread alone when it is ended again by %s", async (_, first, second) => {
+    const ended = await context(running);
+    await first(ended);
+    await forgetTimes(ended);
+    const before = structuredClone(ended.thread());
+    await second(ended);
+    expect(ended.thread()).toEqual(before);
+    if (second !== byClient) expect(ended.rows("messages")[0]!.agentPersistenceTokenHash).toBeUndefined();
+  });
+
+  it("leaves the parent's Git status alone when a side thread's run is ended again", async () => {
+    const ended = await context({ ...running, parentThreadId: "parent" });
+    await ended.ctx.db.insert("threads", { threadId: "parent", projectId: "project-1", authorId: "owner" });
+    const parent = () => ended.rows("threads")[1]!;
+    await byClient(ended);
+    expect(parent()).toMatchObject({ gitStatusInvalidatedAt: expect.any(Number) });
+    await ended.ctx.db.patch(parent()._id, { gitStatusInvalidatedAt: 1 });
+    await byWorker("succeeded")(ended);
+    expect(parent()).toMatchObject({ gitStatusInvalidatedAt: 1 });
+  });
+
+  it.each([
+    ["the worker reports a cancellation", byWorker("cancelled")],
+    ["a client reports a cancellation", byCancellingClient],
+    ["the worker reports a failure", byFailedWorker],
+  ])("still refreshes the Git status when %s after a client ended it", async (_, second) => {
+    const ended = await context(running);
+    await byClient(ended);
+    await forgetTimes(ended);
+    await second(ended);
+    expect(ended.thread().gitStatusInvalidatedAt).toBeGreaterThan(1);
+  });
+});
+
 describe("a run that reports after a newer run ended", () => {
   const issue = { runId: "run-old", message: "The old worker failed", occurredAt: 1 };
   const agent = { threadId: "thread-1", assistantMessageId: "assistant-1" };
