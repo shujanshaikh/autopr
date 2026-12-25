@@ -95,6 +95,47 @@ describe("buildConversation", () => {
     expect(messages([], [...step(bash("c1", "ls")), summary({ kept: 1 })], "Today is Monday.")[1]!.content).toContain("Today is Monday.");
   });
 
+  describe("marking the history for the provider's cache", () => {
+    const historyOptions = { anthropic: { cacheControl: { type: "ephemeral" } } };
+    const marked = (history: UIMessage[], partial: Part[] = []) =>
+      conversationMessages(buildConversation({ preamble: "The workspace.", history, request: { text: "Now add a test" }, partial, historyOptions }))
+        .flatMap((message) => message.providerOptions ? [{ role: message.role, content: JSON.stringify(message.content), providerOptions: message.providerOptions }] : []);
+    const mark = (role: string, content: string) => ({ role, content: expect.stringContaining(content), providerOptions: historyOptions });
+    const longTurn = Array.from({ length: 12 }, (_, index) => step(bash(`c${index}`, "ls"))).flat();
+    const first = [said("u1", "user", text("Fix the bug")), said("a1", "assistant", ...step(text("Fixed.")))];
+
+    it("marks where the last turn's history ended as well as the end, so a long turn does not push it out of reach", () => {
+      expect(marked([...first, said("u2", "user", text("Run it")), said("a2", "assistant", ...longTurn)])).toEqual([
+        mark("assistant", "Fixed."),
+        mark("tool", "output of c11"),
+      ]);
+    });
+
+    it("marks the message before the last one when a turn left no reply", () => {
+      expect(marked([...first, said("u2", "user", text("Run it")), said("u3", "user", text("Hello?"))])).toEqual([mark("user", "Run it"), mark("user", "Hello?")]);
+    });
+
+    it("marks only the end when there is a single earlier turn", () => {
+      expect(marked(first)).toEqual([mark("assistant", "Fixed.")]);
+    });
+
+    it("marks nothing in an empty history or right after a summary that kept nothing", () => {
+      expect(marked([])).toEqual([]);
+      expect(marked([...first, said("u2", "user", text("Run it")), said("a2", "assistant", ...longTurn, summary({ kept: 0 }))])).toEqual([]);
+    });
+
+    it("marks only the end when a summary kept steps but not the message that started them", () => {
+      expect(marked([...first, said("u2", "user", text("Run it")), said("a2", "assistant", ...longTurn, summary({ kept: 2 }))])).toEqual([mark("tool", "output of c11")]);
+    });
+
+    it("adds no mark for a resumed turn or a summary inside it", () => {
+      const history = [...first, said("u2", "user", text("Run it")), said("a2", "assistant", ...longTurn)];
+      expect(marked(history, step(bash("p1", "ls")))).toHaveLength(2);
+      expect(marked(history, [...step(bash("p1", "ls")), summary({ kept: 20 }), ...step(bash("p2", "ls"))])).toHaveLength(2);
+      expect(marked(history, [...step(bash("p1", "ls")), summary({ kept: 1 }), ...step(bash("p2", "ls"))])).toEqual([]);
+    });
+  });
+
   it("ignores a summary in a shape it does not know", () => {
     const sent = JSON.stringify(messages([said("a1", "assistant", text("Before."), { type: "data-compaction", data: { summary: "old" } } as Part, text("After."))]));
     expect(sent).toContain("Before.");

@@ -242,6 +242,8 @@ afterAll(() => {
   server.close();
 });
 
+const cacheMarks = (body: Record<string, unknown>) => JSON.stringify(body).split('"cache_control":').length - 1;
+
 const fix = { path: "src/sum.js", edits: [{ oldText: "a - b", newText: "a + b" }] };
 
 describe("a turn against each provider's API", () => {
@@ -331,6 +333,7 @@ describe("a turn against each provider's API", () => {
     expect(JSON.stringify(summary)).not.toContain("cache_control");
     expect(JSON.stringify(reply!.messages)).toContain("Fix sum().");
     expect(reply).toMatchObject({ ...options, cache_control: { type: "ephemeral" } });
+    expect(cacheMarks(reply!)).toBeLessThanOrEqual(4);
     expect((reply!.system as Array<{ cache_control?: unknown }>).at(-1)?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   }), 60_000);
 
@@ -456,6 +459,47 @@ describe("a turn against each provider's API", () => {
     expect(messages[3]!.content).toEqual([{ type: "text", text: "In src/sum.js.", cache_control: { type: "ephemeral" } }]);
     expect(messages[4]!.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/<autopr_context>[^]*Today is [^]*sum\(\) subtracts/) })]);
   }), 60_000);
+
+  for (const [name, partial] of [
+    ["a new turn", []],
+    ["a resumed turn", [
+      { type: "step-start" },
+      { type: "tool-bash", toolCallId: "toolu_p", state: "output-available", input: { command: "ls" }, output: { ok: true, text: "src" } },
+    ]],
+  ] as const) {
+    it.live(`marks four places at most in every request of ${name} that follows a long one`, () => Effect.gen(function* () {
+      resetFakeVault();
+      seen.length = 0;
+      const repo = repository();
+      const session = yield* Effect.promise(() => hostSession(repo));
+      yield* saveHarnessKey("owner", "anthropic", "sk-ant-test-key-0008").pipe(Effect.provide(fakeWorkOSLayer));
+      const turn = payload(repo, { provider: "anthropic", modelId: "claude-opus-5-5" });
+      const longTurn = Array.from({ length: 12 }, (_, index) => [
+        { type: "step-start" },
+        { type: "tool-bash", toolCallId: `toolu_${index}`, state: "output-available", input: { command: "ls" }, output: { ok: true, text: `listing ${index}` } },
+      ]).flat();
+      const history = [
+        { messageId: "user-a", role: "user", parts: [{ type: "text", text: "Where is sum() defined?" }] },
+        { messageId: "assistant-a", role: "assistant", parts: [{ type: "step-start" }, { type: "text", text: "In src/sum.js." }] },
+        { messageId: "user-b", role: "user", parts: [{ type: "text", text: "Look around." }] },
+        { messageId: "assistant-b", role: "assistant", parts: longTurn },
+      ];
+      scripts.anthropic = [anthropicTool("toolu_n1", "bash", { command: "ls" }), anthropicTool("toolu_n2", "bash", { command: "ls" }), anthropicText("Done.")];
+
+      yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...history, rows[0], { ...rows[1], parts: partial }]).layer));
+
+      expect(seen).toHaveLength(3);
+      for (const { body } of seen) {
+        expect(body.cache_control).toEqual({ type: "ephemeral" });
+        expect(cacheMarks(body)).toBe(4);
+        const blocks = (body.messages as Array<{ content: Array<Record<string, unknown>> }>).flatMap((message) => message.content);
+        expect(blocks.filter((block) => block.cache_control)).toEqual([
+          { type: "text", text: "In src/sum.js.", cache_control: { type: "ephemeral" } },
+          expect.objectContaining({ type: "tool_result", tool_use_id: "toolu_11", cache_control: { type: "ephemeral" } }),
+        ]);
+      }
+    }), 60_000);
+  }
 
   it.live("replays an earlier patch to OpenAI without ids of items it did not store", () => Effect.gen(function* () {
     resetFakeVault();

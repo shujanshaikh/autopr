@@ -187,10 +187,10 @@ export function buildConversation(options: {
 }
 
 function cachedUpToHere(entries: readonly Entry[], providerOptions: ProviderOptions): Entry[] {
-  const last = entries.at(-1);
-  if (!last) return [...entries];
-  const messages = last.messages.map((message, index) => index === last.messages.length - 1 ? { ...message, providerOptions } : message);
-  return [...entries.slice(0, -1), { ...last, messages }];
+  const lastTurn = entries.map((entry) => entry.kind).lastIndexOf("user");
+  return entries.map((entry, index) => index === entries.length - 1 || index === lastTurn - 1
+    ? { ...entry, messages: entry.messages.map((message, at) => at === entry.messages.length - 1 ? { ...message, providerOptions } : message) }
+    : entry);
 }
 
 const fileList = (tag: string, files: readonly string[]) => files.length > 0 ? `<${tag}>\n${files.join("\n")}\n</${tag}>` : undefined;
