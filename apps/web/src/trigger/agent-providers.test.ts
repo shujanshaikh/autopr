@@ -304,6 +304,36 @@ describe("a turn against each provider's API", () => {
 
   }), 60_000);
 
+  it.live("asks Claude for a summary with the turn's thinking and effort, and without writing a cache nothing reads", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "anthropic", "sk-ant-test-key-0007").pipe(Effect.provide(fakeWorkOSLayer));
+    const history = Array.from({ length: 12 }, (_, index) => [
+      { messageId: `user-old-${index}`, role: "user", parts: [{ type: "text", text: `Read log ${index}. ${"x".repeat(80_000)}` }] },
+      { messageId: `assistant-old-${index}`, role: "assistant", parts: [{ type: "step-start" }, { type: "text", text: "Read it." }] },
+    ]).flat();
+    scripts.anthropic = [anthropicText("## Goal\nFix sum()."), anthropicText("Done.")];
+    const turn = payload(repo, { provider: "anthropic", modelId: "claude-opus-5-5", reasoningEffort: "high" });
+
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...history, ...rows]).layer));
+
+    expect(seen).toHaveLength(2);
+    const [summary, reply] = seen.map((request) => request.body);
+    const options = {
+      thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+      output_config: { effort: "high" },
+      fallbacks: "default",
+    };
+    expect(JSON.stringify(summary!.system)).toContain("You are a context summarization assistant");
+    expect(summary).toMatchObject(options);
+    expect(JSON.stringify(summary)).not.toContain("cache_control");
+    expect(JSON.stringify(reply!.messages)).toContain("Fix sum().");
+    expect(reply).toMatchObject({ ...options, cache_control: { type: "ephemeral" } });
+    expect((reply!.system as Array<{ cache_control?: unknown }>).at(-1)?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+  }), 60_000);
+
   it.live("calls OpenAI's Responses API without stored items", () => Effect.gen(function* () {
     resetFakeVault();
     seen.length = 0;
@@ -490,6 +520,7 @@ describe("a turn against each provider's API", () => {
     expect(seen[0]!.headers["content-encoding"]).toBeUndefined();
     expect(seen[0]!.body).toMatchObject({ model: "claude-haiku-4-5-20251001" });
     expect(seen[0]!.body).not.toHaveProperty("thinking");
+    expect(JSON.stringify(seen[0]!.body)).not.toContain("cache_control");
     expect(JSON.stringify(seen[0]!.body.messages)).toContain("Write a title for: fix sum");
   }), 60_000);
 });

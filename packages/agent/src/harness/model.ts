@@ -15,6 +15,7 @@ export interface HarnessModel {
   readonly inputLimit?: number | undefined;
   readonly reasoning?: ReasoningLevel | undefined;
   readonly providerOptions?: ProviderOptions | undefined;
+  readonly summaryOptions?: ProviderOptions | undefined;
   readonly instructionOptions?: ProviderOptions | undefined;
   readonly historyOptions?: ProviderOptions | undefined;
   readonly patchTool?: ((apply: (operation: PatchOperation) => Promise<PatchResult>) => Tool) | undefined;

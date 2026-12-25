@@ -150,6 +150,7 @@ function middleOut(text: string, limit: number) {
 type Meter = (usage: LanguageModelUsage) => Effect.Effect<void>;
 
 const requestSummary = Effect.fnUntraced(function* (model: HarnessModel, prompt: string, meter: Meter) {
+  const providerOptions = model.summaryOptions ?? model.providerOptions;
   const { finishReason, text, usage } = yield* Effect.tryPromise({
     try: async (signal) => {
       let failure: { error: unknown } | undefined;
@@ -160,7 +161,7 @@ const requestSummary = Effect.fnUntraced(function* (model: HarnessModel, prompt:
         maxRetries: 0,
         abortSignal: signal,
         ...(model.reasoning ? { reasoning: model.reasoning } : {}),
-        ...(model.providerOptions ? { providerOptions: model.providerOptions } : {}),
+        ...(providerOptions ? { providerOptions } : {}),
         onError: ({ error }) => {
           failure ??= { error };
         },

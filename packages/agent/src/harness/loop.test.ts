@@ -407,6 +407,20 @@ describe("compaction", () => {
     expect(yield* turn.usage).toMatchObject({ modelCalls: 5, inputTokens: 190_000 + 500 });
   }));
 
+  it.live("asks for a summary with the model's summary options, or its usual ones when it has none", () => Effect.gen(function* () {
+    const big = "x".repeat(90_000);
+    const providerOptions = { anthropic: { effort: "high", cacheControl: { type: "ephemeral" } } };
+    const summaryOptions = { anthropic: { effort: "high" } };
+    for (const own of [{ summaryOptions }, {}]) {
+      const model = scriptedModel(echo("call-1", big), echo("call-2", big, 190_000), { text: "The summary." }, { text: "Done." });
+      const turn = yield* start({ model: { model, providerOptions, ...own }, tools: yield* tools });
+      yield* turn.end;
+      expect(model.doStreamCalls.map((call) => call.providerOptions)).toEqual([
+        providerOptions, providerOptions, own.summaryOptions ?? providerOptions, providerOptions,
+      ]);
+    }
+  }));
+
   it.live("builds on the previous summary when it compacts again", () => Effect.gen(function* () {
     const big = "x".repeat(90_000);
     const model = scriptedModel(
