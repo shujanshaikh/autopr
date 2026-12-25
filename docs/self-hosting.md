@@ -113,6 +113,6 @@ pnpm --filter @autopr/backend run deploy
 pnpm --filter web run trigger:deploy
 ```
 
-Then deploy the Vercel project, with `apps/web` as its root and `CONVEX_DEPLOY_KEY` set to a production deploy key. Its build deploys Convex again, then builds the web app against that deployment.
+Then deploy the Vercel project, with `apps/web` as its root and `CONVEX_DEPLOY_KEY` set to a production deploy key. Its build deploys Convex again, then builds the web app against that deployment. The build also renders the landing page, which needs the four `WORKOS_` variables; Vercel passes them to builds by default.
 
 For the mobile app, see its [README](../apps/mobile/README.md).
