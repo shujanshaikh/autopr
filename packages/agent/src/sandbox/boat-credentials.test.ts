@@ -2,7 +2,7 @@ import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { vi } from "vite-plus/test";
 
-import { BoatApi } from "./boat";
+import { BoatApi, startBoatSandbox } from "./boat";
 import { liveBoatApiKey, withBoatCredentials, type BoatAccessToken } from "./boat-credentials";
 import { SandboxError, SandboxProviderFailure } from "./errors";
 
@@ -82,6 +82,24 @@ describe("Boat account", () => {
       "GET /sandboxes/bx_1 boat_rotated",
       "POST /sandboxes/bx_1/commands boat_rotated_while_connected",
       "POST /sandboxes boat_rotated_again",
+    ]);
+  }).pipe(Effect.provide(BoatApi.layer)));
+
+  it.live("renews and wakes a machine with the token another worker just rotated", () => Effect.gen(function* () {
+    const calls = stubBoat((_, key) => key === "boat_old"
+      ? Response.json({ error: "unauthorized" }, { status: 401 })
+      : Response.json({ sandbox: { id: "bx_1", state: calls.length > 3 ? "ready" : "archived" } }));
+    let stored: BoatAccessToken = { accessToken: "boat_old", expiresAt: Date.now() + 5 * 60_000 };
+    yield* Effect.gen(function* () {
+      yield* Effect.flip(read("bx_1"));
+      stored = { accessToken: "boat_rotated", expiresAt: Date.now() + 3_600_000 };
+      yield* startBoatSandbox("bx_1");
+    }).pipe(withBoatCredentials(Effect.sync(() => Option.some(stored))));
+    expect(calls).toEqual([
+      "GET /sandboxes/bx_1 boat_old",
+      "PATCH /sandboxes/bx_1 boat_rotated",
+      "POST /sandboxes/bx_1/resume boat_rotated",
+      "GET /sandboxes/bx_1 boat_rotated",
     ]);
   }).pipe(Effect.provide(BoatApi.layer)));
 

@@ -19,7 +19,7 @@ import { fakeWorkOSLayer } from "./workos-vault-store.fake";
 
 const RESERVE = "threads:reserveThreadSandbox";
 const PROVISION = "projectActions:provisionThreadMachine";
-const WAKE = ["GET /sandboxes/bx", "PATCH /sandboxes/bx"];
+const RENEW = "PATCH /sandboxes/bx";
 const READ_REVISION = "POST /sandboxes/bx/commands";
 
 const thread = {
@@ -83,8 +83,8 @@ const send = Effect.fnUntraced(function* (respond: (request: string) => Response
 }, Effect.scoped);
 
 describe("a message to a ready machine, through the real Sandbox SDK", () => {
-  it.live("reserves the thread before it touches Boat, then asks Boat three things", () => Effect.gen(function* () {
-    const expected = { outcome: "ready", log: [RESERVE, ...WAKE, READ_REVISION, RESERVE] };
+  it.live("reserves the thread before it touches Boat, then asks Boat two things", () => Effect.gen(function* () {
+    const expected = { outcome: "ready", log: [RESERVE, RENEW, READ_REVISION, RESERVE] };
     expect(yield* send(boat())).toEqual(expected);
     expect(yield* send(boat({ installed: 5 }), 5)).toEqual(expected);
   }));
@@ -92,7 +92,7 @@ describe("a message to a ready machine, through the real Sandbox SDK", () => {
   it.live("wakes a stopped machine", () => Effect.gen(function* () {
     const { log, outcome } = yield* send(boat({ state: "archived" }));
     expect(outcome).toBe("ready");
-    expect(log.slice(0, 3)).toEqual([RESERVE, "GET /sandboxes/bx", "POST /sandboxes/bx/resume"]);
+    expect(log.slice(0, 3)).toEqual([RESERVE, RENEW, "POST /sandboxes/bx/resume"]);
     expect(log).not.toContain(PROVISION);
   }));
 

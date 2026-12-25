@@ -202,12 +202,17 @@ const waitUntilRunning = (sandboxId: string) =>
 
 export const startBoatSandbox = Effect.fnUntraced(function* (sandboxId: string) {
   const api = yield* BoatApi;
-  const sandbox = yield* waitFor(sandboxId, (current) => current.state !== "archiving", () =>
-    `Boat did not finish stopping the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`);
-  if (isRunning(sandbox.state)) {
-    yield* api.request("PATCH", "/sandboxes/{sandboxId}", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS } });
-    return sandbox;
-  }
+  const renew = api.request("PATCH", "/sandboxes/{sandboxId}", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS } });
+  const readThenRenew = waitFor(sandboxId, (current) => current.state !== "archiving", () =>
+    `Boat did not finish stopping the sandbox within ${LIFECYCLE_TIMEOUT_MS / 60_000} minutes.`,
+  ).pipe(Effect.tap((current) => isRunning(current.state) ? renew : Effect.void));
+  const sandbox = yield* renew.pipe(
+    Effect.flatMap(decode(SandboxResponse, sandboxId, "renewal")),
+    Effect.map((renewed) => renewed.sandbox),
+    Effect.filterOrFail(({ state }) => state !== undefined && state !== "archiving"),
+    Effect.catch(() => readThenRenew),
+  );
+  if (isRunning(sandbox.state)) return sandbox;
   if (!STARTING.has(sandbox.state ?? "")) {
     yield* api.request("POST", "/sandboxes/{sandboxId}/resume", { sandboxId, body: { ttlSeconds: SANDBOX_IDLE_SECONDS } });
   }
