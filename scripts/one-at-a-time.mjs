@@ -24,6 +24,20 @@ const locked = (...wait) => run("flock", [...wait, "--conflict-exit-code", Strin
 const first = locked("--nonblock");
 if (first.status !== LOCK_BUSY) finish(first);
 
+const cachedLocally = () => {
+  if (process.env.TURBO_FORCE || !["turbo run test", "turbo run //#check:repo"].includes(command.join(" "))) return false;
+  const plan = spawnSync("turbo", [...command.slice(1), "--dry=json"], { encoding: "utf8" });
+  if (plan.status !== 0) return false;
+  try {
+    const tasks = JSON.parse(plan.stdout).tasks.filter((task) => task.command !== "<NONEXISTENT>");
+    return tasks.length > 0 && tasks.every((task) => task.cache.status === "HIT" && task.cache.local);
+  } catch {
+    return false;
+  }
+};
+
+if (cachedLocally()) finish(run(command[0], command.slice(1)));
+
 console.error(`Waiting up to ${MAX_WAIT_SECONDS}s for another autopr check, test or build on this machine to finish.`);
 const second = locked("--wait", MAX_WAIT_SECONDS);
 if (second.status !== LOCK_BUSY) finish(second);
