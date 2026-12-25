@@ -13,7 +13,7 @@ export type WorkspaceSetup =
   | { readonly status: "ready" }
   | { readonly status: "failed"; readonly exitCode: number; readonly logPath?: string; readonly output: string };
 
-const SETUP_COMMAND = [
+const setupPreamble = (whenLocked: string) => [
   `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && { [ -e ${WORKSPACE_ARTIFACTS_DIR}/.gitignore ] || printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore; }`,
   `setup=${WORKSPACE_SETUP_PATH}`,
   `if [ ! -f "$setup" ]; then echo none; exit 0; fi`,
@@ -21,8 +21,14 @@ const SETUP_COMMAND = [
   `hash=$(git hash-object -- "$setup") || exit 1`,
   `marker="$dir/autopr-setup.done"`,
   `log="$dir/autopr-setup.log"`,
-  `if command -v flock >/dev/null 2>&1; then exec 9>"$dir/autopr-setup.lock"; flock 9; fi`,
+  `if command -v flock >/dev/null 2>&1; then exec 9>"$dir/autopr-setup.lock"; ${whenLocked}; fi`,
   `if [ "$(cat "$marker" 2>/dev/null)" = "$hash" ]; then echo "cached 0 $log"; exit 0; fi`,
+];
+
+const CHECK_COMMAND = setupPreamble("flock -n 9 || exit 1").join("\n");
+
+const SETUP_COMMAND = [
+  ...setupPreamble("flock 9"),
   `timeout -k 30 ${SETUP_TIMEOUT_SECONDS} bash "$setup" 9>&- >"$log" 2>&1 </dev/null`,
   `code=$?`,
   `if [ "$code" -eq 0 ]; then printf '%s\\n' "$hash" >"$marker"; else rm -f "$marker"; fi`,
@@ -62,3 +68,14 @@ export const runWorkspaceSetup = Effect.fn("runWorkspaceSetup")(function* (sessi
   }));
   return parseWorkspaceSetup(result);
 });
+
+export const settledWorkspaceSetup = Effect.fn("settledWorkspaceSetup")(function* (session: SandboxSession) {
+  const result = yield* sdkCall(session.sandbox.id, (signal) => session.sdk.run(CHECK_COMMAND, {
+    cwd: session.workDir,
+    timeoutMs: 30_000,
+    maxOutputBytes: 64 * 1024,
+    signal,
+  }));
+  const setup = parseWorkspaceSetup(result);
+  return setup.status === "failed" ? undefined : setup;
+}, Effect.orElseSucceed(() => undefined));
