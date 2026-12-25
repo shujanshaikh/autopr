@@ -16,7 +16,12 @@ function newestVersions(pulls: readonly GithubPullRequestListItem[]) {
   return [...byNumber.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function pullRequestList(open: GithubOpenPullRequests | undefined, all: readonly GithubPullRequestListItem[] | undefined) {
+export function pullRequestList(
+  openAnswer: Pick<GithubOpenPullRequests, "pulls" | "latestNumber"> & Partial<GithubOpenPullRequests> | undefined,
+  all: readonly GithubPullRequestListItem[] | undefined,
+) {
+  const totals = openAnswer?.totals;
+  const open = openAnswer && totals ? { ...openAnswer, totals } : undefined;
   const openPulls = open?.pulls ?? [];
   const openComplete = open !== undefined && openPulls.length >= open.totals.open;
   const rows = newestVersions([...openPulls, ...(all ?? [])]);
@@ -24,12 +29,14 @@ export function pullRequestList(open: GithubOpenPullRequests | undefined, all: r
   const allRows = all ? rows : [];
   const count = (pulls: readonly GithubPullRequestListItem[], state: PullRequestFilter) =>
     pulls.filter((pull) => pullRequestState(pull) === state).length;
+  const allComplete = all !== undefined && (!totals || all.length >= totals.open + totals.merged + totals.closed);
+  const known = allComplete ? undefined : totals;
   const counts: Record<PullRequestFilter, number> = {
     open: count(openRows, "open"),
     draft: count(openRows, "draft"),
-    merged: open?.totals.merged ?? count(allRows, "merged"),
-    closed: open?.totals.closed ?? count(allRows, "closed"),
-    all: open ? open.totals.open + open.totals.merged + open.totals.closed : allRows.length,
+    merged: known?.merged ?? count(allRows, "merged"),
+    closed: known?.closed ?? count(allRows, "closed"),
+    all: known ? known.open + known.merged + known.closed : allRows.length,
   };
   const latestNumber = all ? allRows[0]?.number : open?.latestNumber;
   const openPaged = open !== undefined && !openComplete;

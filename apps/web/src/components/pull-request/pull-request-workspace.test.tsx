@@ -129,11 +129,15 @@ it("keeps old open pull requests that the full list no longer reaches", async ()
   expect(chips()).toEqual(["Open102+", "Draft0+", "Merged900", "Closed0", "All1K"]);
 });
 
-it.each([{ open: 2 }, { open: 130 }])("moves a pull request merged between the two requests out of Open ($open open)", async ({ open }) => {
+it.each([
+  { open: 2, counts: ["Open1", "Draft0", "Merged1", "Closed0", "All2"] },
+  { open: 130, counts: ["Open1+", "Draft0+", "Merged0", "Closed0", "All130"] },
+])("moves a pull request merged between the two requests out of Open ($open open)", async ({ open, counts }) => {
   const finishAll = openPage(Response.json(openList([pull(2, "open"), pull(1, "open")], { open, merged: 0, closed: 0 }, 2)));
   await screen.findByText("Change 2");
   finishAll([{ ...pull(2, "merged"), updatedAt: "2026-01-02T00:00:00.000Z" }, pull(1, "open")]);
   await waitFor(() => expect(rows()).toEqual(["Change 1"]));
+  expect(chips()).toEqual(counts);
   fireEvent.click(filters().getByRole("button", { name: /^Merged/ }));
   expect(rows()).toEqual(["Change 2"]);
 });
@@ -145,6 +149,13 @@ it("adds a pull request opened between the two requests", async () => {
   await screen.findByText("Change 2");
   expect(rows()).toEqual(["Change 2", "Change 1"]);
   expect(chips()[0]).toBe("Open2");
+});
+
+it("loads the list when an older server answers without totals", async () => {
+  const finishAll = openPage(Response.json({ project, pulls: [pull(2, "open"), pull(1, "merged")] }));
+  finishAll([pull(2, "open"), pull(1, "merged")]);
+  await screen.findByText("Change 2");
+  expect(chips()).toEqual(["Open1", "Draft0", "Merged1", "Closed0", "All2"]);
 });
 
 it("still loads the list when the open request fails", async () => {
