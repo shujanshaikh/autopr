@@ -4,7 +4,6 @@ import { SandboxError, SandboxProviderFailure } from "./errors";
 import { runSandboxCommand } from "./execute";
 import type { SandboxSession } from "./handle";
 import { SANDBOX_HOME } from "./repo-path";
-import { sdkCall } from "./sdk-attach";
 import { shellQuote } from "./shell";
 
 const GITHUB_DIR = `${SANDBOX_HOME}/.autopr/github`;
@@ -74,6 +73,8 @@ export const removeGithubCredentialsScript = (holder: string) => locked([
   `rm -rf ${shellQuote(GITHUB_DIR)}`,
 ]);
 
+const base64Lines = (contents: string[]) => contents.map((content) => `${Buffer.from(content).toString("base64")}\n`).join("");
+
 const failed = (session: SandboxSession, message: string) =>
   new SandboxError({ sandboxId: session.sandbox.id, reason: new SandboxProviderFailure({ message }) });
 
@@ -83,38 +84,35 @@ export const installGithubCredentials = Effect.fnUntraced(function* (
   credentials: SandboxGithubCredentials,
 ) {
   const staged = `${GITHUB_DIR}/.staged-${crypto.randomUUID()}`;
-  const run = (script: string) => runSandboxCommand(session, script, { cwd: SANDBOX_HOME });
-  const reserved = yield* run(locked([
+  const run = (script: string, stdin?: string) => runSandboxCommand(session, script, { cwd: SANDBOX_HOME, stdin });
+  const input = base64Lines([credentials.token, ghHosts(credentials), githubCredentialHelper(credentials.username)]);
+  const configured = yield* run(locked([
+    "set -e",
     `mkdir -p -m 700 ${shellQuote(GITHUB_DIR)} ${shellQuote(HOLDERS_DIR)} ${shellQuote(staged)} ${shellQuote(GH_DIR)}`,
     `touch ${shellQuote(holderFile(holder))}`,
-  ]));
-  if (reserved.exitCode !== 0) return yield* failed(session, "Could not sign the sandbox in to GitHub.");
-  const configured = yield* Effect.gen(function* () {
-    yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
-      [`${staged}/token`]: credentials.token,
-      [`${staged}/hosts.yml`]: ghHosts(credentials),
-    }, { mode: 0o600 }));
-    yield* sdkCall(session.sandbox.id, () => session.sdk.files.write({
-      [`${staged}/git-credential`]: githubCredentialHelper(credentials.username),
-    }, { mode: 0o700 }));
-    return yield* run(locked([
-      "set -e",
-      `touch ${shellQuote(holderFile(holder))}`,
-      `chmod 600 ${shellQuote(`${staged}/token`)} ${shellQuote(`${staged}/hosts.yml`)}`,
-      `chmod 700 ${shellQuote(`${staged}/git-credential`)}`,
-      `mv -f ${shellQuote(`${staged}/token`)} ${shellQuote(TOKEN_FILE)}`,
-      `mv -f ${shellQuote(`${staged}/git-credential`)} ${shellQuote(HELPER_FILE)}`,
-      `if [ -e ${shellQuote(GH_HOSTS_FILE)} ] && ! ${ours} && [ ! -e ${shellQuote(GH_BACKUP_FILE)} ]; then mv -f ${shellQuote(GH_HOSTS_FILE)} ${shellQuote(GH_BACKUP_FILE)}; fi`,
-      `mv -f ${shellQuote(`${staged}/hosts.yml`)} ${shellQuote(GH_HOSTS_FILE)}`,
-      `rm -rf ${shellQuote(staged)}`,
-      `if ! ${helperInstalled} && [ ! -e ${shellQuote(HELPER_BACKUP_FILE)} ]; then git config --global --get-all ${shellQuote(HELPER_KEY)} > ${shellQuote(HELPER_BACKUP_FILE)} 2>/dev/null || true; fi`,
-      `git config --global --unset-all ${shellQuote(HELPER_KEY)} 2>/dev/null || true`,
-      `git config --global --add ${shellQuote(HELPER_KEY)} ''`,
-      `git config --global --add ${shellQuote(HELPER_KEY)} ${shellQuote(HELPER_FILE)}`,
-      `git config --global user.name ${shellQuote(credentials.name)}`,
-      `git config --global user.email ${shellQuote(credentials.email)}`,
-    ]));
-  }).pipe(Effect.onError(() => run(`rm -rf ${shellQuote(staged)}`).pipe(Effect.ignore)));
+    "(",
+    "  umask 077",
+    `  cat > ${shellQuote(`${staged}/input`)}`,
+    `  [ "$(wc -c < ${shellQuote(`${staged}/input`)})" -eq ${input.length} ]`,
+    `  split -l 1 -a 1 ${shellQuote(`${staged}/input`)} ${shellQuote(`${staged}/input-`)}`,
+    `  base64 -d ${shellQuote(`${staged}/input-a`)} > ${shellQuote(`${staged}/token`)}`,
+    `  base64 -d ${shellQuote(`${staged}/input-b`)} > ${shellQuote(`${staged}/hosts.yml`)}`,
+    `  base64 -d ${shellQuote(`${staged}/input-c`)} > ${shellQuote(`${staged}/git-credential`)}`,
+    ")",
+    `chmod 600 ${shellQuote(`${staged}/token`)} ${shellQuote(`${staged}/hosts.yml`)}`,
+    `chmod 700 ${shellQuote(`${staged}/git-credential`)}`,
+    `mv -f ${shellQuote(`${staged}/token`)} ${shellQuote(TOKEN_FILE)}`,
+    `mv -f ${shellQuote(`${staged}/git-credential`)} ${shellQuote(HELPER_FILE)}`,
+    `if [ -e ${shellQuote(GH_HOSTS_FILE)} ] && ! ${ours} && [ ! -e ${shellQuote(GH_BACKUP_FILE)} ]; then mv -f ${shellQuote(GH_HOSTS_FILE)} ${shellQuote(GH_BACKUP_FILE)}; fi`,
+    `mv -f ${shellQuote(`${staged}/hosts.yml`)} ${shellQuote(GH_HOSTS_FILE)}`,
+    `rm -rf ${shellQuote(staged)}`,
+    `if ! ${helperInstalled} && [ ! -e ${shellQuote(HELPER_BACKUP_FILE)} ]; then git config --global --get-all ${shellQuote(HELPER_KEY)} > ${shellQuote(HELPER_BACKUP_FILE)} 2>/dev/null || true; fi`,
+    `git config --global --unset-all ${shellQuote(HELPER_KEY)} 2>/dev/null || true`,
+    `git config --global --add ${shellQuote(HELPER_KEY)} ''`,
+    `git config --global --add ${shellQuote(HELPER_KEY)} ${shellQuote(HELPER_FILE)}`,
+    `git config --global user.name ${shellQuote(credentials.name)}`,
+    `git config --global user.email ${shellQuote(credentials.email)}`,
+  ]), input).pipe(Effect.onError(() => run(`rm -rf ${shellQuote(staged)}`).pipe(Effect.ignore)));
   if (configured.exitCode !== 0) {
     yield* run(`rm -rf ${shellQuote(staged)}`).pipe(Effect.ignore);
     return yield* failed(session, "Could not sign the sandbox in to GitHub.");
