@@ -208,6 +208,19 @@ describe("thread machine state", () => {
     }
   });
 
+  it("lets only a thread's owner reserve its machine, and only the machine it has now", async () => {
+    const { ctx, thread } = await context();
+    const reserve = (subject: string | null, sandboxId: string) => handlerOf(reserveThreadSandbox)(
+      { ...ctx, auth: { getUserIdentity: async () => subject && { subject } } }, { threadId: "thread-1", sandboxId },
+    );
+    await expect(reserve("someone-else", "machine-1")).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await expect(reserve(null, "machine-1")).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    await expect(reserve("owner", "machine-old")).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_CHANGED" } });
+    expect(thread().sandboxLastActiveAt).toBeUndefined();
+    await reserve("owner", "machine-1");
+    expect(thread().sandboxLastActiveAt).toEqual(expect.any(Number));
+  });
+
   it("never deletes a machine while a turn, a Git operation or a checkout uses it, and lets a refused deletion go", async () => {
     const machine = { threadId: "thread-1", sandboxId: "machine-1", attemptId: "delete-1" };
     for (const busy of [

@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach } from "vite-plus/test";
 
-import { ConvexServer } from "./convex-server";
+import { ConvexCallError, ConvexServer } from "./convex-server";
 import { GithubApi, GithubApiError, GithubConnectionError } from "./github-api";
 import { GithubAccount, GithubApp } from "./github-oauth-server";
 import { latestBaseNote, prepareThreadMachine } from "./thread-machine-server";
@@ -89,12 +89,17 @@ function harness(path: string, options: {
   completed?: boolean;
   renamedDuringCheckout?: string;
   signedIn?: boolean;
+  machineState?: string;
+  installedRevision?: number;
+  reserve?: () => unknown;
+  onConnect?: () => Partial<Doc<"threads">>;
   pullRequestHead?: { repositoryFullName: string; branch: string; branchAvailable: boolean } | "gone";
 } = {}) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const commands: string[] = [];
   const removals: string[] = [];
   const resolved: string[] = [];
+  const connected: Array<string | undefined> = [];
   let current = { ...pending, ...options.thread } as Doc<"threads">;
   const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
     "projectActions:provisionThreadMachine": () => {
@@ -119,14 +124,16 @@ function harness(path: string, options: {
       return { status: "ready" };
     },
     "threads:failThreadMachineSetup": () => null,
-    "threads:reserveThreadSandbox": () => null,
+    "threads:reserveThreadSandbox": options.reserve ?? (() => null),
   };
   const call = (ref: FunctionReference<"query" | "mutation" | "action">, args: Record<string, unknown>) => Effect.suspend(() => {
     const name = getFunctionName(ref);
     convexCalls.push({ name, args });
     const answer = answers[name];
     if (options.lookup === "stalled") return Effect.never;
-    return answer ? Effect.sync(() => answer(args)) : Effect.die(new Error(`Unexpected Convex call ${name}`));
+    return answer
+      ? Effect.try({ try: () => answer(args), catch: (cause) => ConvexCallError.fromCause(cause) })
+      : Effect.die(new Error(`Unexpected Convex call ${name}`));
   });
   const sdk = {
     run: async (command: string, runOptions: { cwd?: string; stdin?: string } = {}) => {
@@ -143,6 +150,8 @@ function harness(path: string, options: {
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
     files: {
+      exists: async () => options.installedRevision !== undefined,
+      read: async () => `AUTOPR_ENV_REVISION=${options.installedRevision}\nAUTOPR_ENV_NAMES='API_KEY'\n`,
       write: async (file: string, contents: string) => writeFileSync(file, contents, { mode: 0o700 }),
       remove: async (file: string) => {
         if (!options.stall) return rmSync(file, { recursive: true, force: true });
@@ -157,7 +166,12 @@ function harness(path: string, options: {
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({
-      connect: () => Effect.succeed({ sandbox, sdk }),
+      status: () => Effect.succeed({ status: "started", rawState: options.machineState ?? "ready" }),
+      connect: ({ sandboxId }) => Effect.sync(() => {
+        connected.push(sandboxId);
+        current = { ...current, ...options.onConnect?.() };
+        return { sandbox, sdk };
+      }),
     }),
     fakeWorkOSLayer,
     Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.fail(new GithubConnectionError({ message: "App not installed" })) }),
@@ -175,7 +189,8 @@ function harness(path: string, options: {
     WorkOSSession.layerTest(Option.some(auth as never)),
     Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
   );
-  return { convexCalls, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
+  const called = (name: string) => convexCalls.filter((entry) => entry.name === name).length;
+  return { convexCalls, called, connected, commands, removals, resolved, layer, completion: () => convexCalls.find((entry) => entry.name === "threads:completeThreadMachineSetup")?.args };
 }
 
 describe("latestBaseNote", () => {
@@ -415,6 +430,91 @@ describe("prepareThreadMachine", () => {
       expect(git(repo.path, "rev-parse HEAD")).toBe(local);
       expect(existsSync(join(repo.path, "draft.txt"))).toBe(true);
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("a message to a thread whose machine is set up", () => {
+  const ready = {
+    sandboxId: "machine-1", worktreeStatus: "ready", worktreePath: "/home/user/widget", headSha: "abc", sandboxEnvironmentRevision: 30,
+  } satisfies Partial<Doc<"threads">>;
+  const saved = project("origin", { sandboxEnvironmentVariables: [{ envName: "API_KEY", updatedAt: 1 }], sandboxEnvironmentRevision: 500 });
+  const machine = (options: Parameters<typeof harness>[1] = {}, path = ready.worktreePath) =>
+    harness(path, { provision: "ready", project: saved, installedRevision: 530, ...options, thread: { ...ready, ...options.thread } });
+  const prepare = (created: ReturnType<typeof harness>, thread: Partial<Doc<"threads">> = {}, of = saved) =>
+    prepareThreadMachine(of, { ...pending, ...ready, ...thread }).pipe(Effect.provide(created.layer));
+  const PROVISION = "projectActions:provisionThreadMachine";
+
+  it.effect("wakes the machine and starts without the provisioning action", () => {
+    const created = machine();
+    return Effect.gen(function* () {
+      const prepared = yield* prepare(created);
+      expect(prepared.workspace).toEqual({
+        baseBranch: "main", featureBranch: "autopr/fix", worktreePath: "/home/user/widget", headSha: "abc", upstreamBranch: undefined,
+      });
+      expect(prepared.sandbox).toEqual({ sandboxId: "machine-1" });
+      expect(created.connected).toEqual(["machine-1"]);
+      expect(created.called(PROVISION)).toBe(0);
+      expect(created.called("threads:reserveThreadSandbox")).toBe(2);
+    });
+  });
+
+  it.effect("skips the action for a thread that never had variables", () => {
+    const plain = project("origin");
+    const created = machine({ project: plain, installedRevision: undefined, thread: { sandboxEnvironmentRevision: undefined } });
+    return Effect.gen(function* () {
+      yield* prepare(created, { sandboxEnvironmentRevision: undefined }, plain);
+      expect(created.called(PROVISION)).toBe(0);
+    });
+  });
+
+  it.effect.each<[string, Parameters<typeof harness>[1]]>([
+    ["the project's variables changed", { project: { ...saved, sandboxEnvironmentRevision: 501 } }],
+    ["the thread's variables changed while the machine woke", { onConnect: () => ({ sandboxEnvironmentRevision: 31 }) }],
+    ["the machine has no variables installed", { installedRevision: undefined }],
+    ["the project's variables were saved before revisions existed", {
+      project: { ...saved, sandboxEnvironmentRevision: undefined }, thread: { sandboxEnvironmentRevision: undefined }, installedRevision: undefined,
+    }],
+    ["the machine was replaced while it woke", { onConnect: () => ({ sandboxId: "machine-2" }) }],
+    ["the machine is being deleted", { reserve: vi.fn(() => null).mockImplementationOnce(() => { throw new Error("THREAD_MACHINE_DELETING"); }) }],
+  ])("asks the provisioning action when %s", ([, options]) => {
+    const created = machine(options);
+    return Effect.gen(function* () {
+      yield* prepare(created);
+      expect(created.called(PROVISION)).toBe(1);
+    });
+  });
+
+  it.effect("replaces a machine that was deleted on Boat instead of failing the turn", () => {
+    const repo = remote();
+    const created = machine({ provision: "claimed", machineState: "deleted", thread: { sandboxId: "machine-0" } }, repo.path);
+    return Effect.gen(function* () {
+      const prepared = yield* prepare(created, { sandboxId: "machine-0" }, project(repo.origin));
+      expect(created.connected).toEqual(["machine-1"]);
+      expect(created.called(PROVISION)).toBe(1);
+      expect(prepared.sandbox).toEqual({ sandboxId: "machine-1" });
+      expect(prepared.machineContext).toContain("previous machine was deleted, so a new one was created");
+    });
+  });
+
+  it.effect.each<Doc<"threads">["worktreeStatus"]>(["pending", "provisioning", "failed", "cleaned"])("leaves a %s machine to the provisioning action", (worktreeStatus) => {
+    const created = machine({ provision: "provisioning", thread: { worktreeStatus } });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(prepare(created, { worktreeStatus }));
+      expect(error).toMatchObject({ code: "THREAD_MACHINE_PREPARING" });
+      expect(created.connected).toEqual([]);
+      expect(created.convexCalls.map((call) => call.name)).toEqual([PROVISION]);
+    });
+  });
+
+  it.effect("never opens the machine of a thread Convex refuses", () => {
+    const refuse = () => { throw new Error("UNAUTHORIZED"); };
+    const created = machine({ reserve: refuse });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(prepare(created));
+      expect(error).toMatchObject({ code: "THREAD_MACHINE_UNAVAILABLE" });
+      expect(created.connected).toEqual([]);
+      expect(created.called(PROVISION)).toBe(1);
+    });
   });
 });
 

@@ -1,11 +1,12 @@
 import "@tanstack/react-start/server-only";
 
-import { keepSandboxAwake, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
+import { keepSandboxAwake, readSandboxEnvironmentRevision, SANDBOX_HOME, Sandboxes, shellQuote } from "@autopr/agent/sandbox";
 import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
-import { machineOwnerId } from "@autopr/backend/convex/lib/subagent";
-import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { hasOwnMachine, machineOwnerId } from "@autopr/backend/convex/lib/subagent";
+import { isMissingSandbox, setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { Cause, Clock, Duration, Effect, Fiber, Option } from "effect";
 
@@ -95,8 +96,36 @@ const requestSetupSnapshot = Effect.fnUntraced(function* (project: ProjectRecord
   }));
 });
 
+const currentMachineWorkspace = Effect.fn("currentMachineWorkspace")(function* (project: ProjectRecord, thread: Doc<"threads">) {
+  const machine = threadMachineTarget(thread);
+  if (!machine || !hasOwnMachine(thread) || !readyThreadWorktree(thread)) return null;
+  const convex = yield* ConvexServer;
+  const sandboxes = yield* Sandboxes;
+  const [status] = yield* Effect.all([
+    sandboxes.status(machine.sandboxId),
+    convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: machine.sandboxId }),
+  ], { concurrency: "unbounded" });
+  if (isMissingSandbox(status.rawState)) return null;
+  const connection = yield* sandboxes.connect(machine);
+  const [currentProject, current, installedRevision] = yield* Effect.all([
+    convex.query(api.projects.get, { projectId: project.projectId }),
+    convex.query(api.threads.get, { threadId: thread.threadId }),
+    readSandboxEnvironmentRevision({ ...connection, workDir: SANDBOX_HOME }),
+  ], { concurrency: "unbounded" });
+  if (!currentProject || current?.projectId !== project.projectId) return null;
+  if (threadMachineTarget(current)?.sandboxId !== machine.sandboxId) return null;
+  const projectRevision = currentProject.sandboxEnvironmentRevision ?? 0;
+  if (projectRevision === 0 && currentProject.sandboxEnvironmentVariables?.length) return null;
+  return installedRevision === projectRevision + (current.sandboxEnvironmentRevision ?? 0) ? readyThreadWorktree(current) : null;
+}, Effect.catch((error) => Effect.as(
+  Effect.logWarning("Could not confirm the thread machine is ready; provisioning will check it", error),
+  null,
+)));
+
 const prepareOwnedMachine = Effect.fnUntraced(function* (project: ProjectRecord, thread: Doc<"threads">) {
   const convex = yield* ConvexServer;
+  const current = yield* currentMachineWorkspace(project, thread);
+  if (current) return { workspace: current, note: undefined };
   const provisioned = yield* provisionThreadMachine(project.projectId, thread.threadId);
   if (provisioned.status === "ready") return { workspace: provisioned.workspace, note: undefined };
   if (provisioned.status === "provisioning") {
