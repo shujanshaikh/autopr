@@ -13,9 +13,10 @@ export type WorkspaceSetup =
   | { readonly status: "ready" }
   | { readonly status: "failed"; readonly exitCode: number; readonly logPath?: string; readonly output: string };
 
-const setupPreamble = (whenLocked: string) => [
+const setupPreamble = (whenLocked: string, whenLinked = ":") => [
   `mkdir -p ${WORKSPACE_ARTIFACTS_DIR} && { [ -e ${WORKSPACE_ARTIFACTS_DIR}/.gitignore ] || printf '*\\n' > ${WORKSPACE_ARTIFACTS_DIR}/.gitignore; }`,
   `setup=${WORKSPACE_SETUP_PATH}`,
+  `if [ -L "$setup" ]; then ${whenLinked}; fi`,
   `if [ ! -f "$setup" ]; then echo none; exit 0; fi`,
   `dir=$(git rev-parse --absolute-git-dir) || exit 1`,
   `hash=$(git hash-object -- "$setup") || exit 1`,
@@ -25,7 +26,7 @@ const setupPreamble = (whenLocked: string) => [
   `if [ "$(cat "$marker" 2>/dev/null)" = "$hash" ]; then echo "cached 0 $log"; exit 0; fi`,
 ];
 
-const CHECK_COMMAND = setupPreamble("flock -n 9 || exit 1").join("\n");
+const CHECK_COMMAND = setupPreamble("flock -n 9 || exit 1", "exit 1").join("\n");
 
 const SETUP_COMMAND = [
   ...setupPreamble("flock 9"),

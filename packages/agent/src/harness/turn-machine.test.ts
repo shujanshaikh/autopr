@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -82,6 +82,17 @@ describe("prepareTurnMachine", () => {
 
     assert.deepStrictEqual([first.workspaceSetup, second.workspaceSetup], [{ status: "ready" }, { status: "ready" }]);
     expect(read("seen")).toBe("from drive");
+  }));
+
+  it.live("runs a setup script that is a link into Drive", () => Effect.gen(function* () {
+    const { dir, session, read } = machine();
+    symlinkSync("drive/t1/project/note.md", join(dir, ".autopr/setup.sh"));
+    const script = { ...mount, files: [{ ...mount.files[0]!, load: Effect.succeed(new TextEncoder().encode("echo run >> runs\n")) }] };
+
+    const result = yield* prepareTurnMachine(session, TURN, Effect.succeed(script));
+
+    assert.deepStrictEqual(result.workspaceSetup, { status: "ready" });
+    expect(read("runs")).toBe("run\n");
   }));
 
   it.live("prepares the rest of the machine when Drive cannot be mounted", () => Effect.gen(function* () {
