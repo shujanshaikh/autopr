@@ -61,19 +61,28 @@ describe("Boat account", () => {
   }).pipe(Effect.provide(BoatApi.layer)));
 
   it.live("picks up a token another worker rotated before the next Boat call near expiry", () => Effect.gen(function* () {
-    const calls = stubBoat(() => Response.json({ sandbox: { id: "bx_1" } }));
+    const calls = stubBoat((path) => path.endsWith("/commands")
+      ? Response.json({ stdout: "", stderr: "", exitCode: 44 })
+      : Response.json({ sandbox: { id: "bx_1" } }));
     let stored: BoatAccessToken = { accessToken: "boat_old", expiresAt: Date.now() + 11 * 60_000 };
     const source = Effect.sync(() => Option.some(stored));
     yield* Effect.gen(function* () {
       yield* create;
       stored = { accessToken: "boat_rotated", expiresAt: Date.now() + 11 * 60_000 };
-      yield* BoatApi.use((api) => api.connect("bx_1")).pipe(Effect.ignore);
+      yield* read("bx_1");
+      const box = yield* BoatApi.use((api) => api.connect({ id: "bx_1", state: "ready" }));
+      expect(calls).toHaveLength(2);
+      stored = { accessToken: "boat_rotated_while_connected", expiresAt: Date.now() + 11 * 60_000 };
+      assert.strictEqual(yield* Effect.promise(() => box.files.exists("/home/user/file")), false);
       stored = { accessToken: "boat_rotated_again", expiresAt: Date.now() + 3_600_000 };
       yield* create;
     }).pipe(withBoatCredentials(source));
-    expect(calls[0]).toBe("POST /sandboxes boat_old");
-    expect(calls[1]).toBe("GET /sandboxes/bx_1 boat_rotated");
-    expect(calls.at(-1)).toBe("POST /sandboxes boat_rotated_again");
+    expect(calls).toEqual([
+      "POST /sandboxes boat_old",
+      "GET /sandboxes/bx_1 boat_rotated",
+      "POST /sandboxes/bx_1/commands boat_rotated_while_connected",
+      "POST /sandboxes boat_rotated_again",
+    ]);
   }).pipe(Effect.provide(BoatApi.layer)));
 
   it("asks the token store only near expiry, shares one request, and keeps the token when the store fails", async () => {

@@ -7,7 +7,8 @@ vi.mock("@trigger.dev/sdk", () => ({
 }));
 
 import { turnSnapshotCommand } from "@autopr/agent";
-import { Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxNotFound, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
+import { memorySession } from "@autopr/agent/testing";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import { describe, expect, it } from "@effect/vitest";
 import { tasks } from "@trigger.dev/sdk";
@@ -89,7 +90,7 @@ function harness(path: string, options: {
   completed?: boolean;
   renamedDuringCheckout?: string;
   signedIn?: boolean;
-  machineState?: string;
+  deleted?: string;
   installedRevision?: number;
   reserve?: () => unknown;
   onConnect?: () => Partial<Doc<"threads">>;
@@ -150,8 +151,9 @@ function harness(path: string, options: {
       return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, output: result.stdout + result.stderr };
     },
     files: {
-      exists: async () => options.installedRevision !== undefined,
-      read: async () => `AUTOPR_ENV_REVISION=${options.installedRevision}\nAUTOPR_ENV_NAMES='API_KEY'\n`,
+      read: async (file: string) => options.installedRevision === undefined
+        ? (await memorySession()).sdk.files.read(file)
+        : `AUTOPR_ENV_REVISION=${options.installedRevision}\nAUTOPR_ENV_NAMES='API_KEY'\n`,
       write: async (file: string, contents: string) => writeFileSync(file, contents, { mode: 0o700 }),
       remove: async (file: string) => {
         if (!options.stall) return rmSync(file, { recursive: true, force: true });
@@ -166,11 +168,13 @@ function harness(path: string, options: {
   const layer = Layer.mergeAll(
     Layer.succeed(ConvexServer, { query: call, mutation: call, action: call } as unknown as ConvexServer["Service"]),
     Layer.mock(Sandboxes)({
-      status: () => Effect.succeed({ status: "started", rawState: options.machineState ?? "ready" }),
-      connect: ({ sandboxId }) => Effect.sync(() => {
+      connect: ({ sandboxId }) => Effect.suspend(() => {
+        if (sandboxId === options.deleted) {
+          return Effect.fail(new SandboxError({ sandboxId, reason: new SandboxNotFound({ message: "No such machine." }) }));
+        }
         connected.push(sandboxId);
         current = { ...current, ...options.onConnect?.() };
-        return { sandbox, sdk };
+        return Effect.succeed({ sandbox, sdk });
       }),
     }),
     fakeWorkOSLayer,
@@ -495,7 +499,7 @@ describe("a message to a thread whose machine is set up", () => {
 
   it.effect("replaces a machine that was deleted on Boat instead of failing the turn", () => {
     const repo = remote();
-    const created = machine({ provision: "claimed", machineState: "deleted", thread: { sandboxId: "machine-0" } }, repo.path);
+    const created = machine({ provision: "claimed", deleted: "machine-0", thread: { sandboxId: "machine-0" } }, repo.path);
     return Effect.gen(function* () {
       const prepared = yield* prepare(created, { sandboxId: "machine-0" }, project(repo.origin));
       expect(created.connected).toEqual(["machine-1"]);

@@ -1,3 +1,4 @@
+import { SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
 import { Effect, Schema } from "effect";
 
 import { SandboxError, SandboxProviderFailure } from "./errors";
@@ -42,8 +43,10 @@ const REVISION_LINE = /^AUTOPR_ENV_REVISION=(\d+)\n/;
 
 export const readSandboxEnvironmentRevision = Effect.fnUntraced(function* (session: SandboxSession) {
   const { sdk, sandbox } = session;
-  if (!(yield* sdkCall(sandbox.id, () => sdk.files.exists(SANDBOX_ENV_FILE)))) return 0;
-  const script = yield* sdkCall(sandbox.id, () => sdk.files.read(SANDBOX_ENV_FILE));
+  const script = yield* sdkCall(sandbox.id, () => sdk.files.read(SANDBOX_ENV_FILE).catch((error: unknown) => {
+    if (error instanceof SdkError && error.code === "file_not_found") return "";
+    throw error;
+  }));
   return Number(REVISION_LINE.exec(script)?.[1] ?? 0);
 });
 

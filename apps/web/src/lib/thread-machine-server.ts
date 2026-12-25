@@ -5,7 +5,7 @@ import { api } from "@autopr/backend/convex/_generated/api";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
 import type { ProjectRecord } from "@autopr/backend/convex/lib/projectListRow";
 import { hasOwnMachine, machineOwnerId } from "@autopr/backend/convex/lib/subagent";
-import { isMissingSandbox, setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
+import { setupSnapshotStale, THREAD_MACHINE_CONTEXT, threadMachineTarget } from "@autopr/backend/convex/lib/threadMachine";
 import { readyThreadWorktree } from "@autopr/backend/convex/lib/threadWorktree";
 import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import { Cause, Clock, Duration, Effect, Fiber, Option, Result } from "effect";
@@ -95,11 +95,7 @@ const currentMachineWorkspace = Effect.fn("currentMachineWorkspace")(function* (
   if (!machine || !hasOwnMachine(thread) || !readyThreadWorktree(thread)) return null;
   const convex = yield* ConvexServer;
   const sandboxes = yield* Sandboxes;
-  const [status] = yield* Effect.all([
-    sandboxes.status(machine.sandboxId),
-    convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: machine.sandboxId }),
-  ], { concurrency: "unbounded" });
-  if (isMissingSandbox(status.rawState)) return null;
+  yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId: thread.threadId, sandboxId: machine.sandboxId });
   const connection = yield* sandboxes.connect(machine);
   const [currentProject, current, installedRevision] = yield* Effect.all([
     convex.query(api.projects.get, { projectId: project.projectId }),

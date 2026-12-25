@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 
+import { SandboxError as SdkError } from "@opencoredev/sandbox-sdk";
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { memorySession } from "../test/model";
 import { fakeSession } from "../test/sandboxes";
-import { sandboxEnvironmentScript, writeSandboxEnvironment } from "./environment";
-import { unloadSandboxEnv } from "./shell";
+import { readSandboxEnvironmentRevision, sandboxEnvironmentScript, writeSandboxEnvironment } from "./environment";
+import { SANDBOX_ENV_FILE, unloadSandboxEnv } from "./shell";
 
 describe("sandboxEnvironmentScript", () => {
   it("quotes values and drops names a shell could execute or that Autopr's own commands rely on", () => {
@@ -35,6 +37,28 @@ describe("writeSandboxEnvironment", () => {
     expect(install.indexOf("unset")).toBeLessThan(install.indexOf("flock 8 ||"));
     expect(install.indexOf("flock 8 ||")).toBeLessThan(install.indexOf("-gt 7 ]"));
     expect(install.indexOf('-gt 7 ]')).toBeLessThan(install.indexOf("mv -f"));
+  });
+});
+
+describe("readSandboxEnvironmentRevision", () => {
+  it("reads the installed revision with one read, and counts only a missing file as revision 0", async () => {
+    const session = await memorySession();
+    const exists = vi.spyOn(session.sdk.files, "exists");
+    const read = vi.spyOn(session.sdk.files, "read");
+    const revision = () => Effect.runPromise(readSandboxEnvironmentRevision(session));
+
+    expect(await revision()).toBe(0);
+    await session.sdk.files.write(SANDBOX_ENV_FILE, sandboxEnvironmentScript({ TOKEN: "secret" }, 7));
+    expect(await revision()).toBe(7);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(exists).not.toHaveBeenCalled();
+  });
+
+  it.each(["not_found", "unavailable", "provider"] as const)("fails instead of reporting revision 0 when the machine answers %s", async (code) => {
+    const read = async () => { throw new SdkError("no", { code }); };
+    const session = fakeSession({ files: { read } } as never);
+    const error = await Effect.runPromise(Effect.flip(readSandboxEnvironmentRevision(session)));
+    expect(error.reason._tag).toBe(code === "not_found" ? "SandboxNotFound" : "SandboxProviderFailure");
   });
 });
 

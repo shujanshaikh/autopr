@@ -3,7 +3,7 @@ import { Clock, Effect, Fiber, Layer, Option } from "effect";
 import { vi } from "vite-plus/test";
 
 import { advance } from "../test/sandboxes";
-import { attachableBoat, BoatApi, type BoatMethod, type BoatRequest } from "./boat";
+import { BoatApi, type BoatMethod, type BoatRequest } from "./boat";
 import { withBoatCredentials } from "./boat-credentials";
 import { SandboxError, SandboxNotFound, SandboxProviderFailure } from "./errors";
 import type { SdkSandboxHandle } from "./handle";
@@ -78,7 +78,7 @@ function fakeBoat(initial: Record<string, { state: string; labels?: Record<strin
 
   const layer = Sandboxes.layerNoDeps.pipe(Layer.provide(Layer.succeed(BoatApi, BoatApi.of({
     request,
-    connect: (sandboxId) => Effect.suspend(() => {
+    connect: ({ id: sandboxId }) => Effect.suspend(() => {
       connects.push(sandboxId);
       if (failConnect) return Effect.fail(new SandboxError({ sandboxId, reason: new SandboxProviderFailure({ message: "no route" }) }));
       return Effect.succeed({ id: sandboxId, labels: {} } as unknown as SdkSandboxHandle);
@@ -252,23 +252,53 @@ describe("Boat provider for Sandbox SDK", () => {
     });
   });
 
-  it("attaches to sandboxes Autopr created through Boat's API, not only SDK-named ones", async () => {
-    const request = vi.fn(async () => ({
-      sandbox: { id: "bx_1", name: "autopr-p1", state: "idle", labels: { "autopr-project-id": "p1" }, createdAt: "2026-11-28T21:06:41.829Z" },
-    }));
-    const base = {
-      api: { request },
-      connect: async () => {
-        throw new Error("Sandbox has no valid SDK metadata");
-      },
-    } as unknown as Parameters<typeof attachableBoat>[0];
+  const onBoat = <A, E>(respond: (request: string) => Response, effect: Effect.Effect<A, E, Sandboxes>) => {
+    const requests: string[] = [];
+    return Effect.acquireUseRelease(
+      Effect.sync(() => vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input.toString());
+        const request = `${init?.method ?? "GET"} ${pathname.replace("/api/v1", "")}`;
+        requests.push(request);
+        return respond(request);
+      })),
+      () => effect.pipe(
+        Effect.provide(Sandboxes.layer),
+        withBoatCredentials(Effect.succeed(Option.some({ accessToken: "token", expiresAt: Number.MAX_SAFE_INTEGER }))),
+      ),
+      (fetch) => Effect.sync(() => fetch.mockRestore()),
+    ).pipe(Effect.map((value) => ({ value, requests })));
+  };
 
-    expect(await attachableBoat(base).connect("bx_1")).toEqual({
-      id: "bx_1",
-      labels: { "autopr-project-id": "p1" },
-      state: "running",
-      createdAt: Date.parse("2026-11-28T21:06:41.829Z"),
+  it.effect("attaches to sandboxes Autopr created through Boat's API, not only SDK-named ones, and reads the machine once", () => {
+    const createdAt = "2026-11-28T21:06:41.829Z";
+    const respond = () => Response.json({
+      sandbox: { id: "bx_1", name: "autopr-p1", state: "idle", labels: { "autopr-project-id": "p1" }, createdAt },
     });
-    expect(request).toHaveBeenCalledWith("GET", "/sandboxes/{sandboxId}", { params: { sandboxId: "bx_1" } });
+    return Effect.gen(function* () {
+      const inspected = yield* onBoat(respond, Sandboxes.use((sandboxes) => sandboxes.inspect("bx_1")));
+      expect(inspected.requests).toEqual(["GET /sandboxes/bx_1"]);
+      expect(inspected.value).toMatchObject({ id: "bx_1", name: "autopr-p1", labels: { "autopr-project-id": "p1" } });
+
+      const connected = yield* onBoat(respond, Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: "bx_1" })));
+      expect(connected.requests).toEqual(["GET /sandboxes/bx_1", "PATCH /sandboxes/bx_1"]);
+      expect(connected.value.sdk.id).toBe("bx_1");
+      expect(connected.value.sdk.labels).toEqual({ "autopr-project-id": "p1" });
+      expect(yield* Effect.promise(() => connected.value.sdk.usage())).toMatchObject({ createdAt: Date.parse(createdAt) });
+    });
   });
+
+  it.live("tells a machine Boat deleted apart from a Boat outage when it connects", () => Effect.gen(function* () {
+    const connect = (respond: (request: string) => Response) =>
+      onBoat(respond, Effect.flip(Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: "bx_1" }))));
+    const refuse = (status: number, error: string) => Response.json({ error }, { status });
+    const running = () => Response.json({ sandbox: { id: "bx_1", state: "ready" } });
+
+    const deleted = yield* connect(() => refuse(404, "sandbox_not_found"));
+    const deletedAfterRead = yield* connect((request) => request.startsWith("GET") ? running() : refuse(404, "sandbox_not_found"));
+    const outage = yield* connect(() => refuse(503, "service_unavailable"));
+
+    assert.strictEqual(deleted.value.reason._tag, "SandboxNotFound");
+    assert.strictEqual(deletedAfterRead.value.reason._tag, "SandboxNotFound");
+    assert.strictEqual(outage.value.reason._tag, "SandboxProviderFailure");
+  }));
 });
