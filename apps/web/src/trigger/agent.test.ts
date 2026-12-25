@@ -561,6 +561,41 @@ describe("streamAgentTurn", () => {
     expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
   }));
 
+  it.live("saves the Drive files a stopped turn wrote before it marks the run cancelled", () => Effect.gen(function* () {
+    let driveListings = 0;
+    const session = yield* Effect.promise(() => machine(() => undefined, (command) => {
+      if (command.includes("--autopr-drive-hashes--")) {
+        driveListings += 1;
+        return driveListings === 1
+          ? "{}\n--autopr-drive-hashes--\n"
+          : `5\tpersonal/notes.md\n--autopr-drive-hashes--\n${"a".repeat(64)}  personal/notes.md\n`;
+      }
+      return undefined;
+    }));
+    scripted.model = scriptedModel({ tool: "bash", id: "call-1", input: { command: "pnpm test" } }, { hang: true });
+    const services = turnServices(session, earlier, {
+      "drive:agentMount": { usedBytes: 0, quotaBytes: 100, files: [] },
+      "drive:agentPrepareUploads": { status: "ready", uploads: [] },
+      "drive:agentCommit": { status: "saved", usedBytes: 0, conflicts: [], unstagedKeys: [], deletesApplied: false },
+    });
+
+    const running = yield* Effect.forkChild(
+      settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer)),
+    );
+    yield* Effect.sleep("20 millis").pipe(Effect.repeat({ until: () => services.chunks().includes("finish-step") }));
+    yield* Fiber.interrupt(running);
+
+    expect(services.convexCalls.find((call) => call.name === "drive:agentPrepareUploads")?.args).toMatchObject({
+      files: [{ scope: "personal", path: "notes.md", sizeBytes: 5 }],
+      deletes: [],
+    });
+    const names = services.convexNames();
+    expect(names).toContain("messages:patchAssistantFromAgent");
+    expect(names).toContain("drive:agentCommit");
+    expect(names.at(-1)).toBe("threads:markRunFinishedFromAgent");
+    expect(services.convexCalls.at(-1)?.args).toMatchObject({ outcome: "cancelled" });
+  }));
+
   it.live("does nothing when a newer prompt took the thread before this worker started", () => Effect.gen(function* () {
     const session = yield* Effect.promise(() => machine());
     const model = scriptedModel({ text: "never asked" });

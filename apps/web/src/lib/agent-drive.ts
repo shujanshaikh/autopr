@@ -14,7 +14,7 @@ export interface AgentDriveGrant {
 
 export interface AgentTurnDrive {
   readonly load: Effect.Effect<DriveMount, unknown>;
-  readonly save: (drive: MountedDrive) => Effect.Effect<boolean>;
+  readonly save: (drive: MountedDrive, options?: { readonly keepDeleted: boolean }) => Effect.Effect<boolean>;
   readonly recordSkills: (skills: ReadonlyArray<Skill>) => Effect.Effect<void>;
 }
 
@@ -52,8 +52,10 @@ export const makeAgentTurnDrive = Effect.fn("makeAgentTurnDrive")(function* (gra
         ),
       })),
     })),
-    save: (mounted) => Effect.gen(function* () {
-      const { upserts, deletes } = yield* mounted.changes;
+    save: (mounted, { keepDeleted } = { keepDeleted: false }) => Effect.gen(function* () {
+      const changes = yield* mounted.changes;
+      const { upserts } = changes;
+      const deletes = keepDeleted ? [] : changes.deletes;
       if (upserts.length === 0 && deletes.length === 0) return true;
       const prepared = yield* convex.action(api.drive.agentPrepareUploads, {
         ...args,

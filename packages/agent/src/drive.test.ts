@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vite-plus/test";
 
-import { attachDrive, type DriveMountFile, mountDrive, parseDriveListing, sha256Hex } from "./drive";
+import { attachDrive, DriveSyncError, type DriveMountFile, mountDrive, parseDriveListing, sha256Hex } from "./drive";
 import { fakeHandle, fakeSession } from "./test/sandboxes";
 
 const WORK_DIR = "/repo";
@@ -89,18 +89,81 @@ describe("mountDrive", () => {
     expect(loads).toEqual([]);
   }));
 
-  it.effect("replaces stale and unsaved local copies and removes files that left Drive", () => Effect.gen(function* () {
+  it.effect("replaces edits of files that changed in Drive and removes files that left it", () => Effect.gen(function* () {
     const { session, local } = sandbox();
     const loads: string[] = [];
     yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads), remote("dir/b.md", "k2", "two", loads)]));
     writeFileSync(local("t1/project/a.md"), "unsaved edit");
+    writeFileSync(local("t1/project/dir/b.md"), "unsaved edit");
 
     loads.length = 0;
-    const next = yield* mountDrive(session, mountOf([remote("a.md", "k1", "one", loads)]));
+    const next = yield* mountDrive(session, mountOf([remote("a.md", "k3", "newer", loads)]));
     expect(loads).toEqual(["a.md"]);
-    expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("one");
+    expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("newer");
     expect(existsSync(local("t1/project/dir"))).toBe(false);
     expect(yield* next.changes).toEqual({ upserts: [], deletes: [] });
+  }));
+
+  it.effect("keeps edits and new files that an earlier turn never saved, and restores what it deleted", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const loads: string[] = [];
+    const files = [remote("a.md", "k1", "one", loads), remote("b.md", "k2", "two", loads)];
+    yield* mountDrive(session, mountOf(files));
+    writeFileSync(local("t1/project/a.md"), "unsaved edit");
+    unlinkSync(local("t1/project/b.md"));
+    mkdirSync(local("t1/personal/notes"));
+    writeFileSync(local("t1/personal/notes/new.md"), "unsaved file");
+
+    loads.length = 0;
+    for (const turn of ["next", "one after"]) {
+      const drive = yield* mountDrive(session, mountOf(files));
+      const { upserts, deletes } = yield* drive.changes;
+      expect(upserts.map(({ scope, path, baseKey }) => [`${scope}/${path}`, baseKey]).sort(), turn).toEqual([
+        ["personal/notes/new.md", undefined],
+        ["project/a.md", "k1"],
+      ]);
+      expect(deletes, turn).toEqual([]);
+    }
+    expect(loads).toEqual(["b.md"]);
+    expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("unsaved edit");
+    expect(readFileSync(local("t1/personal/notes/new.md"), "utf8")).toBe("unsaved file");
+  }));
+
+  it.effect("never takes a half-restored file for an unsaved edit", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    const a = remote("a.md", "k1", "the whole file", []);
+    yield* mountDrive(session, mountOf([a]));
+    unlinkSync(local("t1/project/a.md"));
+    const dying = { ...a, load: Effect.suspend(() => {
+      writeFileSync(local("t1/project/a.md"), "the wh");
+      return Effect.fail(new DriveSyncError({ message: "the worker died" }));
+    }) };
+    yield* Effect.flip(mountDrive(session, mountOf([dying])));
+
+    const drive = yield* mountDrive(session, mountOf([a]));
+    expect(readFileSync(local("t1/project/a.md"), "utf8")).toBe("the whole file");
+    expect(yield* drive.changes).toEqual({ upserts: [], deletes: [] });
+  }));
+
+  it.effect("keeps the first file ever written to an empty Drive", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    yield* mountDrive(session, mountOf([]));
+    writeFileSync(local("t1/personal/first.md"), "remember this");
+    const drive = yield* mountDrive(session, mountOf([]));
+    expect((yield* drive.changes).upserts.map((file) => file.path)).toEqual(["first.md"]);
+  }));
+
+  it.effect("drops an unsaved file whose path Drive now uses as a file or a folder", () => Effect.gen(function* () {
+    const { session, local } = sandbox();
+    yield* mountDrive(session, mountOf([]));
+    mkdirSync(local("t1/project/notes"));
+    writeFileSync(local("t1/project/notes/today.md"), "inside what is now a file");
+    writeFileSync(local("t1/project/plans"), "named like what is now a folder");
+
+    const drive = yield* mountDrive(session, mountOf([remote("notes", "k1", "a file", []), remote("plans/a.md", "k2", "a plan", [])]));
+    expect(readFileSync(local("t1/project/notes"), "utf8")).toBe("a file");
+    expect(readFileSync(local("t1/project/plans/a.md"), "utf8")).toBe("a plan");
+    expect(yield* drive.changes).toEqual({ upserts: [], deletes: [] });
   }));
 });
 
@@ -156,11 +219,11 @@ describe("the machine calls of a mount", () => {
 });
 
 describe("what the agent left on the machine", () => {
-  const mounted = Effect.fnUntraced(function* () {
+  const mounted = Effect.fnUntraced(function* (leftDrive: DriveMountFile[] = []) {
     const { session, local, calls } = sandbox();
     const loads: string[] = [];
     const files = [remote("a.md", "k1", "one", loads)];
-    yield* mountDrive(session, mountOf(files));
+    yield* mountDrive(session, mountOf([...files, ...leftDrive]));
     loads.length = 0;
     calls.length = 0;
     const state = readFileSync(local("t1/.state.json"), "utf8");
@@ -168,25 +231,23 @@ describe("what the agent left on the machine", () => {
   });
 
   it.effect("cannot hide files that left Drive behind an odd file name", () => Effect.gen(function* () {
-    const { session, local, loads, files } = yield* mounted();
+    const { session, local, loads, files } = yield* mounted([remote("left-over.md", "k2", "removed elsewhere", [])]);
     const odd = ["x--autopr-drive-state--", "line\nbreak.md", "3\tproject", "{}"];
     for (const name of odd) writeFileSync(local(`t1/personal/${name}`), "odd");
-    writeFileSync(local("t1/project/left-over.md"), "removed from Drive elsewhere");
 
     const drive = yield* mountDrive(session, mountOf(files));
     expect(loads).toEqual([]);
     expect(existsSync(local("t1/project/left-over.md"))).toBe(false);
-    expect(yield* drive.changes).toEqual({ upserts: [], deletes: [] });
+    expect((yield* drive.changes).upserts.map((file) => file.path).sort()).toEqual(["3\tproject", "x--autopr-drive-state--", "{}"]);
   }));
 
   it.effect("keeps a state file that was only reformatted", () => Effect.gen(function* () {
-    const { session, local, calls, loads, files, state } = yield* mounted();
+    const { session, local, calls, loads, files, state } = yield* mounted([remote("left-over.md", "k2", "removed elsewhere", [])]);
     writeFileSync(local("t1/.state.json"), `\n${JSON.stringify(JSON.parse(state), null, 2)}\r\n\n`);
-    writeFileSync(local("t1/project/left-over.md"), "removed from Drive elsewhere");
 
     const drive = yield* mountDrive(session, mountOf(files));
     expect(loads).toEqual([]);
-    expect(calls).toEqual(["run", "run"]);
+    expect(calls).toEqual(["run", "run", "write .state.json"]);
     expect(existsSync(local("t1/project/left-over.md"))).toBe(false);
     expect(yield* drive.changes).toEqual({ upserts: [], deletes: [] });
   }));
