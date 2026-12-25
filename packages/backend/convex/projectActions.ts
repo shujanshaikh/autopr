@@ -128,13 +128,15 @@ export const refreshDesktopActivity = action({
   args: {
     projectId: v.string(),
     threadId: v.string(),
+    asleep: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
-    const { project } = yield* desktopSandbox(args.projectId, args.threadId, true);
+    const { authorId, project } = yield* desktopSandbox(args.projectId, args.threadId, true);
     yield* SandboxPreviews.use((previews) => previews.refreshActivity(project)).pipe(
       reportAs("SANDBOX_DESKTOP_ACTIVITY_FAILED"),
     );
+    if (args.asleep) yield* markSandboxStarted(authorId, args.projectId, args.threadId).pipe(Effect.ignore);
     return null;
   })),
 });

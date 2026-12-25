@@ -1,0 +1,83 @@
+import { SandboxError, SandboxNotFound, SandboxRefused, type Sandboxes } from "@autopr/agent/sandbox";
+import { Effect } from "effect";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { fakeActionCtx, fakeHandle, mutationNames } from "./lib/effect.test-helper";
+import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { refreshDesktopActivity } from "./projectActions";
+import { touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+
+const start = vi.hoisted(() => vi.fn<Sandboxes["Service"]["start"]>());
+
+vi.mock("@autopr/agent/sandbox", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@autopr/agent/sandbox")>();
+  const { Layer } = await import("effect");
+  return { ...original, SandboxLayer: Layer.mock(original.Sandboxes)({ start }) };
+});
+
+const TOUCH = "projects:touchSandboxForPreviewInternal";
+const MARK = "projects:updateSandboxRuntimeStatusInternal";
+const args = { projectId: "project-1", threadId: "thread-1" };
+
+function setup(sandboxRuntimeStatus: string, overrides: Record<string, unknown> = {}) {
+  const thread = { ...args, authorId: "owner", sandboxId: "machine-1", worktreeStatus: "ready", sandboxRuntimeStatus, ...overrides };
+  const { db, rows } = fakeDb({
+    projects: [{ projectId: "project-1", authorId: "owner", repoName: "app" }],
+    threads: [thread, { ...args, threadId: "side-1", parentThreadId: "thread-1", authorId: "owner" }],
+  });
+  const ctx = fakeActionCtx((name, input) => {
+    if (name === TOUCH) return handlerOf(touchSandboxForPreviewInternal)({ db }, input as never);
+    if (name === MARK) return handlerOf(updateSandboxRuntimeStatusInternal)({ db }, input as never);
+    throw new Error(`Unexpected call: ${name}`);
+  }, "owner");
+  const refresh = (input: typeof args & { asleep?: boolean }) => handlerOf(refreshDesktopActivity)(ctx, input);
+  return { ctx, refresh, thread: (index = 0) => rows("threads")[index]! };
+}
+
+beforeEach(() => {
+  start.mockReset();
+  start.mockImplementation(() => Effect.succeed(fakeHandle({ id: "machine-1" })));
+});
+
+describe("refreshing a machine's activity", () => {
+  it.each(["thread-1", "side-1"])("marks the machine's own thread started after waking it from %s", async (threadId) => {
+    const { refresh, thread } = setup("stopped");
+    await refresh({ ...args, threadId, asleep: true });
+    expect(start).toHaveBeenCalledExactlyOnceWith("machine-1");
+    expect(thread(0)).toMatchObject({ sandboxRuntimeStatus: "started", sandboxLastActiveAt: expect.any(Number) });
+    expect(thread(1).sandboxRuntimeStatus).toBeUndefined();
+  });
+
+  it("marks the thread started when a status check records the sleep during the wake", async () => {
+    const { refresh, thread } = setup("started");
+    start.mockImplementation(() => Effect.sync(() => {
+      thread().sandboxRuntimeStatus = "stopped";
+      return fakeHandle({ id: "machine-1" });
+    }));
+    await refresh({ ...args, asleep: true });
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "started" });
+  });
+
+  it("only touches the machine for a terminal or desktop ping", async () => {
+    const { ctx, refresh } = setup("started");
+    await refresh(args);
+    expect(mutationNames(ctx)).toEqual([TOUCH]);
+  });
+
+  it.each([
+    ["refused", new SandboxRefused({ message: "No credit left." })],
+    ["deleted", new SandboxNotFound({ message: "No such machine." })],
+  ])("fails without marking a %s machine started", async (_name, reason) => {
+    const { ctx, refresh, thread } = setup("stopped");
+    start.mockImplementation(() => Effect.fail(new SandboxError({ sandboxId: "machine-1", reason })));
+    await expect(refresh({ ...args, asleep: true })).rejects.toMatchObject({ data: { code: "SANDBOX_DESKTOP_ACTIVITY_FAILED" } });
+    expect(mutationNames(ctx)).toEqual([TOUCH]);
+    expect(thread()).toMatchObject({ sandboxRuntimeStatus: "stopped" });
+  });
+
+  it("does not wake a machine that is being deleted", async () => {
+    const { refresh } = setup("stopped", { sandboxDeletionClaim: { attemptId: "delete-1", expiresAt: Date.now() + 60_000 } });
+    await expect(refresh({ ...args, asleep: true })).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
+    expect(start).not.toHaveBeenCalled();
+  });
+});

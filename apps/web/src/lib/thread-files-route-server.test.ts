@@ -7,8 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vite-
 const mocks = vi.hoisted(() => ({
   signedIn: true,
   awake: true,
+  refused: false,
   thread: {} as Record<string, unknown>,
-  actions: [] as string[],
+  actions: [] as Array<[string, unknown]>,
   run: vi.fn(),
 }));
 
@@ -23,11 +24,12 @@ vi.mock("convex/nextjs", async (importOriginal) => {
     fetchQuery: async (ref: never) => getFunctionName(ref) === "projects:get"
       ? { projectId: "project-1", defaultBranch: "main" }
       : mocks.thread,
-    fetchAction: async (ref: never) => {
+    fetchAction: async (ref: never, args: unknown) => {
       const name = getFunctionName(ref);
       if (name === "boatAccounts:accessToken") return null;
-      mocks.actions.push(name);
-      if (name === "projectActions:getSandboxRuntimeStatus") mocks.awake = true;
+      mocks.actions.push([name, args]);
+      if (mocks.refused) throw new Error("Boat refused to start the machine.");
+      if (name === "projectActions:refreshDesktopActivity") mocks.awake = true;
       return null;
     },
   };
@@ -50,6 +52,8 @@ vi.mock("@autopr/agent/sandbox", async (importOriginal) => {
 });
 
 import { Route } from "#/routes/api/project/$projectId/thread/$threadId/files";
+
+const wake = ["projectActions:refreshDesktopActivity", { projectId: "project-1", threadId: "thread-1", asleep: true }];
 
 let root = "";
 
@@ -83,6 +87,7 @@ beforeEach(() => {
   Object.assign(mocks, {
     signedIn: true,
     awake: true,
+    refused: false,
     actions: [],
     thread: {
       threadId: "thread-1", projectId: "project-1", worktreeStatus: "ready", sandboxId: "machine-1",
@@ -110,7 +115,14 @@ describe("thread files route", () => {
   ])("wakes a sleeping machine before reading %s", async (_name, search, body) => {
     mocks.awake = false;
     expect(await get(search)).toMatchObject({ status: 200, body });
-    expect(mocks.actions).toEqual(["projectActions:refreshDesktopActivity", "projectActions:getSandboxRuntimeStatus"]);
+    expect(mocks.actions).toEqual([wake]);
+  });
+
+  it("reports a machine that refuses to start without reading it again", async () => {
+    Object.assign(mocks, { awake: false, refused: true });
+    expect(await get()).toMatchObject({ status: 502, body: { code: "THREAD_FILES_READ_FAILED" } });
+    expect(mocks.actions).toEqual([wake]);
+    expect(mocks.run).not.toHaveBeenCalled();
   });
 
   it("never reaches the machine for signed-out requests or another project's thread", async () => {
