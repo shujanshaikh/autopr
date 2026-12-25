@@ -280,6 +280,34 @@ describe("createAnthropicGzipFetch", () => {
   });
 });
 
+describe("cache breakpoints on earlier questions", () => {
+  const mark = { openai: { promptCacheBreakpoint: { mode: "explicit" } } };
+  const openai = (model: string, { use, baseUrl }: { use?: "utility"; baseUrl?: string } = {}) => {
+    vi.stubEnv("OPENAI_BASE_URL", baseUrl);
+    return providerModel({ provider: "openai", model, cacheKey: "thread" }, "sk-test", use);
+  };
+
+  it.each([
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol",
+    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+  ])("are used on %s", (model) => {
+    expect(openai(model).questionOptions).toEqual(mark);
+  });
+
+  it.each([
+    "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.6-terra-2026-07-01", "gpt-6.3-astra-law", "gpt-7", "openai/gpt-5.6-terra", "openai.gpt-5.6-terra", "ft:gpt-5.6-terra:acme", "my-model", "constructor",
+  ])("are not used on %s, which refuses them or is unknown", (model) => {
+    expect(openai(model).questionOptions).toBeUndefined();
+  });
+
+  it("are not used for utility calls, on another endpoint or on Claude", () => {
+    expect(openai("gpt-5.6-terra", { use: "utility" }).questionOptions).toBeUndefined();
+    expect(providerModel({ provider: "anthropic", model: "claude-opus-5-5" }, "sk-ant-test").questionOptions).toBeUndefined();
+    expect(openai("gpt-5.6-terra", { baseUrl: "https://gateway.test/v1" }).questionOptions).toBeUndefined();
+    expect(openai("gpt-6.3-astra", { baseUrl: "https://gateway.test/v1" }).questionOptions).toBeUndefined();
+  });
+});
+
 describe("providerModel request compression", () => {
   it("compresses large Anthropic streaming requests and leaves small Anthropic and large OpenAI requests uncompressed", async () => {
     const captured: CapturedRequest[] = [];

@@ -51,6 +51,8 @@ export const INTERRUPTED_TOOL_CALL =
 export const RESUME_NOTE =
   "[Autopr] This turn moved to a new worker. Continue the task from where you left off, and do not repeat work that is already done.";
 
+const CACHED_QUESTIONS = 2;
+
 export const note = (text: string): Entry => ({ kind: "note", messages: [{ role: "user", content: text }] });
 
 export function toolResultOutput(toolName: string, output: unknown): ToolOutput {
@@ -146,6 +148,7 @@ export function buildConversation(options: {
   readonly history: readonly UIMessage[];
   readonly request: TurnRequest;
   readonly partial: readonly Part[];
+  readonly questionOptions?: ProviderOptions | undefined;
   readonly historyOptions?: ProviderOptions | undefined;
 }): Conversation {
   let entries: Entry[] = [];
@@ -174,6 +177,7 @@ export function buildConversation(options: {
     else if (message.role === "assistant") replay(message.parts);
   }
   if (options.historyOptions) entries = cachedUpToHere(entries, options.historyOptions);
+  if (options.questionOptions) entries = cachedUpToQuestions(entries, options.questionOptions);
   const request = requestEntry(options.request);
   entries.push(request);
   replay(options.partial);
@@ -190,6 +194,13 @@ function cachedUpToHere(entries: readonly Entry[], providerOptions: ProviderOpti
   const lastTurn = entries.map((entry) => entry.kind).lastIndexOf("user");
   return entries.map((entry, index) => index === entries.length - 1 || index === lastTurn - 1
     ? { ...entry, messages: entry.messages.map((message, at) => at === entry.messages.length - 1 ? { ...message, providerOptions } : message) }
+    : entry);
+}
+
+function cachedUpToQuestions(entries: readonly Entry[], providerOptions: ProviderOptions): Entry[] {
+  const questions = entries.filter((entry) => entry.kind === "user").slice(-CACHED_QUESTIONS);
+  return entries.map((entry) => entry.kind === "user" && questions.includes(entry)
+    ? { ...entry, messages: [{ role: "user", content: [{ type: "text", text: entry.text, providerOptions }] }] }
     : entry);
 }
 

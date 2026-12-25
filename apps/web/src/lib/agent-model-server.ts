@@ -3,7 +3,7 @@ import "@tanstack/react-start/server-only";
 import { gzipSync } from "node:zlib";
 
 import { anthropicModelCapabilities, createAnthropic, type AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
-import { createOpenAI, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
+import { createOpenAI, openaiModelCapabilities, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import type { HarnessModel } from "@autopr/agent";
 import { catalogModel } from "@autopr/backend/convex/lib/agentModels";
 import type { AgentProvider, ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings";
@@ -118,6 +118,11 @@ function anthropicModel(selection: ModelSelection, apiKey: string, use: ModelUse
   };
 }
 
+function takesCacheBreakpoints(model: string) {
+  if (process.env.OPENAI_BASE_URL) return false;
+  return model === "gpt-6.3-astra" || openaiModelCapabilities(model)?.endpoints.responses?.capabilities.promptCache.options === true;
+}
+
 function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): HarnessModel {
   const provider = createOpenAI({ apiKey });
   const model = provider(selection.model);
@@ -132,6 +137,7 @@ function openaiModel(selection: ModelSelection, apiKey: string, use: ModelUse): 
     family: "gpt",
     ...reasoning,
     providerOptions: { openai: forProvider(options) },
+    ...(takesCacheBreakpoints(selection.model) ? { questionOptions: { openai: { promptCacheBreakpoint: { mode: "explicit" } } } } : {}),
     ...(EDITS_WITH_PATCHES.test(selection.model)
       ? { patchTool: (apply) => provider.tools.applyPatch({ execute: ({ operation }) => apply(operation) }) as unknown as Tool }
       : {}),
