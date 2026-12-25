@@ -39,6 +39,7 @@ export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError
 const COMMAND_TIMEOUT_SECONDS = 120;
 const SCRIPT_TIMEOUT_SECONDS = 300;
 const HELPER_TIMEOUT_SECONDS = 30;
+const PUSH_TIMEOUT_SECONDS = 5 * COMMAND_TIMEOUT_SECONDS + HELPER_TIMEOUT_SECONDS;
 const CONFLICT_OUTPUT = /local changes|would be overwritten|Please commit your changes|Your local changes|not possible to fast-forward|non-fast-forward/i;
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
 const NO_CREDENTIAL_HELPERS = "'credential.helper'=''";
@@ -130,7 +131,9 @@ function authenticatedScript(directory: string, remote: string, local: string) {
   return [
     `trap ${shellQuote(`rm -rf -- ${shellQuote(directory)}`)} EXIT`,
     `mkdir -m 700 ${shellQuote(directory)}`,
-    `cat > ${shellQuote(credentialPath)}`,
+    `(umask 077 && cat > ${shellQuote(credentialPath)})`,
+    "{ true > /proc/self/fd/0; } 2>/dev/null || true",
+    "exec < /dev/null",
     `printf '%s' ${shellQuote(askPassScript(credentialPath))} > ${shellQuote(askPassPath)}`,
     `chmod 700 ${shellQuote(askPassPath)}`,
     `export GIT_ASKPASS=${shellQuote(askPassPath)} GIT_CONFIG_PARAMETERS=${shellQuote(NO_CREDENTIAL_HELPERS)}`,
@@ -162,7 +165,12 @@ export interface SandboxRepo {
     token: Redacted.Redacted<string> | undefined,
     use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | SandboxError | SandboxGitError, R>;
-  script(remote: string, local: string, token: Redacted.Redacted<string> | undefined): Effect.Effect<string, GitCommandFailure>;
+  script(
+    remote: string,
+    local: string,
+    token: Redacted.Redacted<string> | undefined,
+    timeoutSeconds?: number,
+  ): Effect.Effect<string, GitCommandFailure>;
   redact(output: string): string;
 }
 
@@ -176,6 +184,14 @@ function gitFailure(output: string, redact: (output: string) => string) {
   }
   return new SandboxGitError({ message: redact(output) || "Sandbox Git command failed." });
 }
+
+const requireSuccess = Effect.fnUntraced(function* (result: GitResult, redact: (output: string) => string, failureMessage?: string) {
+  if (result.exitCode === 0) return result;
+  if (failureMessage) {
+    return yield* new SandboxGitCommandError({ message: failureMessage, diagnostics: redact(result.output) });
+  }
+  return yield* gitFailure(result.output, redact);
+});
 
 function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
   const secrets: string[] = [];
@@ -192,21 +208,17 @@ function sandboxRepo(path: string, shell: SandboxShell): SandboxRepo {
 
   const git = Effect.fnUntraced(function* (args: string, options: GitOptions = {}) {
     const result = yield* run(`git ${args}`, options);
-    if (result.exitCode === 0 || options.allowFailure) return result;
-    if (options.failureMessage) {
-      return yield* new SandboxGitCommandError({ message: options.failureMessage, diagnostics: redact(result.output) });
-    }
-    return yield* gitFailure(result.output, redact);
+    return options.allowFailure ? result : yield* requireSuccess(result, redact, options.failureMessage);
   });
 
-  const script: SandboxRepo["script"] = Effect.fnUntraced(function* (remote, local, token) {
-    const options = { cwd: "/tmp", env: GIT_ENV, timeoutSeconds: SCRIPT_TIMEOUT_SECONDS };
+  const script: SandboxRepo["script"] = Effect.fnUntraced(function* (remote, local, token, timeoutSeconds = SCRIPT_TIMEOUT_SECONDS) {
+    const options = { cwd: "/tmp", env: GIT_ENV, timeoutSeconds };
     const guarded = (source: string) => `(\nset -e\n${source}\n)`;
     const authenticated = Effect.fnUntraced(function* (secret: string) {
       secrets.push(secret);
       const directory = yield* credentialDirectory;
       return yield* shell.exec(guarded(authenticatedScript(directory, remote, local)), { ...options, stdin: secret }).pipe(
-        Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value.exitCode !== COMMAND_TIMEOUT_EXIT_CODE
+        Effect.onExit((exit) => Exit.isSuccess(exit) && exit.value.exitCode === 0
           ? Effect.void
           : Effect.ignore(shell.removeDirectory(directory))),
       );
@@ -318,7 +330,7 @@ const prepareCommitScript = (expectedBranch: string) => {
 cat "$dir/steps"`;
 };
 
-function parseSteps(stdout: string) {
+function parseSteps<Step extends string>(stdout: string) {
   const fields = stdout.split("\0");
   const steps = new Map<string, GitResult>();
   for (let index = 0; index + 4 < fields.length; index += 4) {
@@ -329,12 +341,12 @@ function parseSteps(stdout: string) {
       output: sandboxCommandOutput({ stdout: stepStdout, stderr }),
     });
   }
-  return (name: CommitStep) => steps.get(name);
+  return (name: Step) => steps.get(name);
 }
 
 export const prepareCommit = Effect.fn("prepareCommit")(function* (repo: SandboxRepo, expectedBranch: string) {
   const local = `${RECORD_STEPS}\n${prepareCommitScript(expectedBranch)}`;
-  const step = parseSteps(yield* repo.script(`cd ${shellQuote(repo.path)}`, local, undefined));
+  const step = parseSteps<CommitStep>(yield* repo.script(`cd ${shellQuote(repo.path)}`, local, undefined));
   for (const name of ["branch", "status", "stage", "unstage", "stat", "patch"] as const) {
     const result = step(name);
     if (result && result.exitCode !== 0) return yield* gitFailure(result.output, repo.redact);
@@ -426,20 +438,43 @@ export interface PushTarget {
   readonly remoteBranch: string;
 }
 
-const inspectRemoteBranch = Effect.fnUntraced(function* (
-  repo: SandboxRepo,
-  githubToken: Redacted.Redacted<string>,
-  target?: PushTarget,
-) {
-  const branch = yield* currentBranch(repo);
-  const commitSha = yield* headSha(repo);
-  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
-  const remote = yield* repo.withGitAuth(githubToken, (env) => repo.git(
-    `ls-remote --heads ${shellQuote(target?.remoteUrl ?? "origin")} ${shellQuote(`refs/heads/${target?.remoteBranch ?? branch}`)}`,
-    { env, failureMessage: "Could not inspect the remote branch." },
-  ));
-  return { branch, commitSha, remoteSha: remote.stdout.trim().split(/\s+/)[0] || undefined };
-});
+type PushStep = "branch" | "commit" | "before" | "push" | "after";
+
+const pushScript = (path: string, target?: PushTarget) => {
+  const step = (name: PushStep, args: string) => `step ${name} ${args}`;
+  const remote = shellQuote(target?.remoteUrl ?? "origin");
+  const inspectRemote = `ls-remote --heads ${remote} "$destination"`;
+  const setUpstream = `{
+    git config --replace-all "branch.$branch.remote" origin &&
+    git config --replace-all "branch.$branch.merge" "$destination" ||
+    true
+  } &&`;
+  return `(
+cd ${shellQuote(path)}
+${RECORD_STEPS}
+git() {
+  timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} git "$@" > "$dir/raw"
+  code=$?
+  cat "$dir/raw"
+  return "$code"
+}
+{
+  ${step("branch", "branch --show-current")} &&
+  branch=$(cat "$dir/out") &&
+  [ -n "$branch" ] &&
+  ${step("commit", 'rev-parse "refs/heads/$branch"')} &&
+  commit=$(cat "$dir/out") &&
+  destination=${target ? shellQuote(`refs/heads/${target.remoteBranch}`) : '"refs/heads/$branch"'} &&
+  ${step("before", inspectRemote)} &&
+  { read -r published _ < "$dir/out" || true; } &&
+  [ "$published" != "$commit" ] &&
+  ${step("push", `push ${remote} "$commit:$destination"`)} &&
+  ${target ? "" : setUpstream}
+  ${step("after", inspectRemote)}
+} || true
+cat "$dir/steps"
+)`;
+};
 
 const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: string) =>
   repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${target.remoteBranch}`)} ${shellQuote(revision)}`);
@@ -455,30 +490,37 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
         : "Your GitHub account cannot push to this pull request branch.",
     });
   }
-  const { branch, commitSha, remoteSha } = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
+  const step = parseSteps<PushStep>(
+    yield* repo.script(pushScript(repo.path, options.target), "", options.githubToken, PUSH_TIMEOUT_SECONDS),
+  );
+  const completed = Effect.fnUntraced(function* (name: PushStep, failureMessage?: string) {
+    const result = step(name);
+    if (!result) return yield* gitFailure("", repo.redact);
+    return (yield* requireSuccess(result, repo.redact, failureMessage)).stdout.trim();
+  });
+  const remoteHead = (name: "before" | "after") =>
+    Effect.map(completed(name, "Could not inspect the remote branch."), (heads) => heads.split(/\s+/)[0] || undefined);
+
+  const branch = yield* completed("branch");
+  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
+  const commitSha = yield* completed("commit");
   const recordPushed = options.target ? recordRemoteHead(repo, options.target, commitSha) : Effect.void;
+  const remoteSha = yield* remoteHead("before");
   if (remoteSha === commitSha) {
     yield* recordPushed;
     return { commitSha, remoteSha, pushed: false, alreadyPushed: true };
   }
 
-  const remote = options.target?.remoteUrl ?? "origin";
-  const remoteBranch = options.target?.remoteBranch ?? branch;
-  const setUpstream = options.target ? "" : "--set-upstream ";
-  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
-    `push ${setUpstream}${shellQuote(remote)} ${shellQuote(`HEAD:refs/heads/${remoteBranch}`)}`,
-    { env, failureMessage: "Could not push the thread branch." },
-  ));
-
-  const pushed = yield* inspectRemoteBranch(repo, options.githubToken, options.target);
-  if (pushed.remoteSha !== commitSha) {
+  yield* completed("push", "Could not push the thread branch.");
+  const pushedSha = yield* remoteHead("after");
+  if (pushedSha !== commitSha) {
     return yield* new SandboxGitCommandError({
       message: "Git did not publish the expected thread commit.",
-      diagnostics: `Expected ${commitSha}, found ${pushed.remoteSha ?? "no remote branch"}.`,
+      diagnostics: `Expected ${commitSha}, found ${pushedSha ?? "no remote branch"}.`,
     });
   }
   yield* recordPushed;
-  return { commitSha, remoteSha: pushed.remoteSha, pushed: true, alreadyPushed: false };
+  return { commitSha, remoteSha: pushedSha, pushed: true, alreadyPushed: false };
 });
 
 export const readPullRequestContext = Effect.fn("readPullRequestContext")(function* (repo: SandboxRepo, options: {
