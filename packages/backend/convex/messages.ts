@@ -338,23 +338,19 @@ const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, pie
   return (yield* decodeAssistantParts(new TextDecoder().decode(bytes))) as UIMessage["parts"];
 });
 
-const readAssistantPartsWithStatus = (message: MessageDoc) => {
-  const pieces = assistantPieces(message);
-  if (pieces.length === 0) {
-    return Effect.succeed({ parts: message.parts as UIMessage["parts"], unavailable: false });
-  }
-  return Effect.forEach(pieces, (piece) => readAssistantPiece(message, piece), { concurrency: "unbounded" }).pipe(
-    Effect.map((loaded) => ({ parts: [...loaded.flat(), ...message.parts as UIMessage["parts"]], unavailable: false })),
+const readAssistantParts = (message: MessageDoc) =>
+  Effect.forEach(assistantPieces(message), (piece) => readAssistantPiece(message, piece), { concurrency: "unbounded" }).pipe(
+    Effect.map((loaded): UIMessage["parts"] => [...loaded.flat(), ...message.parts as UIMessage["parts"]]),
+  );
+
+const readAssistantPartsForMessage = (message: MessageDoc) =>
+  readAssistantParts(message).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Failed to hydrate assistant message parts").pipe(
         Effect.annotateLogs({ messageId: message.messageId, error: error.message }),
-        Effect.as({ parts: fallbackAssistantParts(message), unavailable: true }),
+        Effect.as(fallbackAssistantParts(message)),
       )),
   );
-};
-
-const readAssistantPartsForMessage = (message: MessageDoc) =>
-  Effect.map(readAssistantPartsWithStatus(message), ({ parts }) => parts);
 
 const MAX_AGENT_HISTORY_MESSAGES = 50;
 const MAX_AGENT_HISTORY_SKIP = 200;
@@ -432,7 +428,10 @@ export const listThreadFromAgent = action({
       );
       if (!found) return null;
       const newestFirst = yield* Stream.fromIterable([...found.messages].reverse()).pipe(
-        Stream.mapEffect((message) => Effect.map(readAssistantPartsForMessage(message), (parts) => ({ message, parts })), {
+        Stream.mapEffect((message) => {
+          const continued = replay && message.messageId === args.assistantMessageId;
+          return Effect.map(continued ? readAssistantParts(message) : readAssistantPartsForMessage(message), (parts) => ({ message, parts }));
+        }, {
           concurrency: AGENT_HISTORY_HYDRATION,
         }),
         Stream.mapAccum(() => ({ left: MAX_REPLAYED_CHARS, needed: Infinity }), (state, { message, parts }) => {

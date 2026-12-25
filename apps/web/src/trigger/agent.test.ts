@@ -275,9 +275,13 @@ const machine = (onTest: () => void = () => undefined, answer: (command: string)
 const stored = (messageId: string, role: "user" | "assistant", parts: unknown[], metadata?: unknown) =>
   ({ messageId, role, parts, metadata });
 
-function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}) {
+function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}, failedLoads = 0) {
   const services = runServices((name) => {
     if (name === "drive:agentMount" && !(name in overrides)) return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
+    if (name === "messages:listThreadFromAgent" && failedLoads > 0) {
+      failedLoads -= 1;
+      return Effect.fail(new AgentConvexError({ message: "Server Error" }));
+    }
     if (name === "messages:listThreadFromAgent") return Effect.succeed(name in overrides ? overrides[name] : { supportsLiveToolContent: true, threadId: "thread-1", title: "Widget", older: false, messages: rows });
     if (name === "threads:markTaskTurnStartedFromAgent") return Effect.succeed(name in overrides ? overrides[name] : true);
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
@@ -598,6 +602,35 @@ describe("streamAgentTurn", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     expect(model.doStreamCalls).toHaveLength(0);
   }));
+
+  it.live("retries loading a resumed turn's conversation, and never writes over the saved reply when it cannot be read", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    const rows = [...earlier.slice(0, 3), stored("message-1", "assistant", [{ type: "text", text: "Half of the answer", state: "done" }])];
+    const resume = (failedLoads: number) => {
+      const services = turnServices(session, rows, { "threads:handOverRunFromAgent": true }, failedLoads);
+      return Effect.map(Effect.exit(settleAgentRun(
+        payload().options,
+        { runId: "run-2", attempt: 1 },
+        streamAgentTurn(payload({ from: "run-1", handovers: 1, recoveries: 0 }), "run-2"),
+      ).pipe(Effect.provide(services.layer))), (exit) => ({ services, exit }));
+    };
+
+    scripted.model = scriptedModel({ text: " and the rest." });
+    const recovered = yield* resume(1);
+    expect(Exit.isSuccess(recovered.exit)).toBe(true);
+    expect(JSON.stringify(recovered.services.savedParts())).toContain("Half of the answer");
+
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const lost = yield* resume(Infinity);
+    expect(Exit.isFailure(lost.exit)).toBe(true);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(lost.services.saves()).toEqual([]);
+    expect(lost.services.convexCalls.at(-1)).toMatchObject({
+      name: "threads:recordAgentRunIssueFromAgent",
+      args: { issue: { message: expect.stringContaining("Everything already saved is kept") } },
+    });
+  }), 15_000);
 
   it.live("does nothing on a replacement worker when the turn was stopped before it could take over", () => Effect.gen(function* () {
     const session = yield* Effect.promise(() => machine());

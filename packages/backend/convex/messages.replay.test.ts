@@ -1,10 +1,11 @@
 import { buildConversation } from "@autopr/agent/conversation";
 import type { UIMessage } from "ai";
 import type { FunctionReturnType } from "convex/server";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { api } from "./_generated/api";
 import { handlerOf } from "./lib/fakeDb.test-helper";
+import { r2 } from "./lib/r2";
 import { listThreadFromAgent } from "./messages";
 
 const text = (text: string) => ({ type: "text", text } as const);
@@ -28,6 +29,27 @@ const conversation = (rows: ReturnType<typeof row>[]) => buildConversation({
   history: rows.map(({ messageId, role, parts }) => ({ id: messageId, role, parts })),
   request: { text: "Continue." },
   partial: [],
+});
+
+describe("a reply whose stored pieces cannot be read", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const unreadable = (messageId: string) => ({ ...row(messageId, "assistant", text("tail")), authorId: "owner", threadId: "t", partsPieces: ["lost"] });
+
+  it("fails the load when it is the reply being continued, so nothing can overwrite it", async () => {
+    vi.spyOn(r2, "getUrl").mockResolvedValue("https://r2.signed/piece");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
+    await expect(load([row("u", "user", text("Start")), unreadable("current")])).rejects.toThrow();
+  });
+
+  it("still loads the thread when it is an earlier reply", async () => {
+    vi.spyOn(r2, "getUrl").mockResolvedValue("https://r2.signed/piece");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
+    const replay = await load([row("u", "user", text("Start")), unreadable("earlier"), row("current", "assistant")]);
+    expect(JSON.stringify(replay)).toContain("could not be loaded");
+  });
 });
 
 describe("compacted agent replay", () => {
