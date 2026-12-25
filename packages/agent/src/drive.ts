@@ -115,6 +115,7 @@ const prepareScript = (root: string, scopes: ReadonlyArray<DriveScope>) => [
     ? `mkdir -p ${shellQuote(`${root}/${scope}`)}`
     : `rm -rf -- ${shellQuote(`${root}/${scope}`)}`),
   `[ -e ${DRIVE_SANDBOX_DIR}/.gitignore ] || printf '*\\n' > ${DRIVE_SANDBOX_DIR}/.gitignore`,
+  `[ -e ${shellQuote(stateFile(root))} ] || printf '{}' > ${shellQuote(stateFile(root))}`,
   `head -c ${OUTPUT_LIMIT} ${shellQuote(stateFile(root))} 2>/dev/null | tr '\\n' '\\r'`,
   "echo",
   listScript(root, scopes),
@@ -165,16 +166,19 @@ export const attachDrive = Effect.fn("attachDrive")(function* (session: SandboxS
   }));
 });
 
+function folders(id: string) {
+  const segments = id.split("/");
+  return segments.slice(1).map((_, index) => segments.slice(0, index + 1).join("/"));
+}
+
 export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSession, mount: DriveMount) {
   const { root } = mount;
   const scopes = mountScopes(mount);
   const absolutePath = (id: string) => sandboxPath(session, `${root}/${id}`);
   const prepared = yield* runScript(session, prepareScript(root, scopes), "prepare Drive", 2 * OUTPUT_LIMIT);
   const stateEnd = prepared.indexOf("\n");
-  const savedState = Option.match(decodeState(prepared.slice(0, stateEnd)), {
-    onNone: () => new Map<string, FileState>(),
-    onSome: (value) => new Map(Object.entries(value)),
-  });
+  const decoded = decodeState(prepared.slice(0, stateEnd));
+  const savedState = new Map<string, FileState>(Object.entries(Option.getOrElse(decoded, () => ({}))));
   const local = parseDriveListing(prepared.slice(stateEnd + 1));
   const remote = new Map(mount.files.flatMap((file) =>
     scopes.includes(file.scope) && refOf(refId(file)) ? [[refId(file), file] as const] : []));
@@ -182,10 +186,13 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
   const stale: Array<readonly [string, DriveMountFile]> = [];
   for (const [id, file] of remote) {
     const saved = savedState.get(id);
-    if (saved && saved.key === file.key && local.get(id)?.sha256 === saved.sha256) state.set(id, saved);
+    if (saved && saved.key === file.key && local.has(id)) state.set(id, saved);
     else stale.push([id, file]);
   }
-  const removed = [...local.keys()].filter((id) => !remote.has(id));
+  const remoteFolders = new Set([...remote.keys()].flatMap(folders));
+  const unsaved = (id: string) => Option.isSome(decoded) && !savedState.has(id)
+    && !remoteFolders.has(id) && !folders(id).some((folder) => remote.has(folder));
+  const removed = [...local.keys()].filter((id) => !remote.has(id) && !unsaved(id));
 
   const directories = new Set(stale.map(([id]) => absolutePath(id).replace(/\/[^/]+$/, "")));
   const cleanup = [
@@ -195,6 +202,8 @@ export const mountDrive = Effect.fn("mountDrive")(function* (session: SandboxSes
   ];
   if (removed.length > 0 || directories.size > 0) yield* runScript(session, cleanup.join("\n"), "update Drive files");
 
+  const restoring = stale.some(([id, file]) => savedState.get(id)?.key === file.key);
+  if (restoring) yield* writeDriveState(session, root, state);
   yield* Effect.forEach(stale, ([id, file]) => Effect.gen(function* () {
     const bytes = yield* file.load;
     yield* sdkCall(session.sandbox.id, () => session.sdk.files.write(absolutePath(id), bytes))

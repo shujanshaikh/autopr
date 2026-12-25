@@ -109,6 +109,18 @@ describe("makeAgentTurnDrive", () => {
     }).pipe(Effect.provide(convex.layer));
   });
 
+  it.effect("saves what was written but not what was deleted when asked to keep deleted files", () => {
+    const convex = convexLayer();
+    const saved: unknown[] = [];
+    return Effect.gen(function* () {
+      const drive = yield* makeAgentTurnDrive(grant);
+      expect(yield* drive.save(mountedDrive(saved), { keepDeleted: true })).toBe(true);
+      expect(convex.calls[0]?.args).toMatchObject({ files: [{ path: "notes/today.md" }], deletes: [] });
+      expect(convex.calls[1]?.args).toMatchObject({ upserts: [{ path: "notes/today.md" }], deletes: [] });
+      expect(saved).toEqual([{ files: [expect.objectContaining({ path: "notes/today.md" })], deletes: [] }]);
+    }).pipe(Effect.provide(convex.layer));
+  });
+
   it.effect("defers deletions when an upload fails, so a rename never loses the source", () => {
     const convex = convexLayer();
     const saved: unknown[] = [];

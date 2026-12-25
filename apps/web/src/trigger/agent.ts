@@ -233,6 +233,7 @@ const MAX_HANDOVERS = 8;
 const HISTORY_MESSAGES = 50;
 const RUN_STOP_GRACE = Duration.seconds(15);
 const LOOP_STOP_GRACE = Duration.seconds(3);
+const DRIVE_STOP_GRACE = Duration.seconds(6);
 
 type Resume = NonNullable<AgentTaskPayload["resume"]>;
 
@@ -330,7 +331,8 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   ], { concurrency: "unbounded" });
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
-  const saveDrive = (machine.drive ? drive.save(machine.drive) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
+  const saveDrive = (options?: { readonly keepDeleted: boolean }) =>
+    (machine.drive ? drive.save(machine.drive, options) : Effect.succeed(true)).pipe(savingDrive.withPermits(1));
   const { inputLimit } = listing;
   const price = options.model.chatGPTSessionId ? undefined : listing.price;
   const storedUsage = getAssistantRunUsage(stored.metadata);
@@ -351,7 +353,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       sandboxId,
       subagents: options.canStartSubagents ? { path: options.subagent?.path } : undefined,
       pilot: options.pilot?.role === "pilot" ? options.pilot : undefined,
-      saveDrive,
+      saveDrive: saveDrive(),
     })),
   };
   const context = turnContext({
@@ -462,11 +464,19 @@ const runTurn = Effect.fn("runAgentTurn")(function* (options: AgentTaskOptions, 
   const saveStopped = Effect.gen(function* () {
     yield* turn.stop.pipe(Effect.interruptible, Effect.timeout(LOOP_STOP_GRACE), Effect.ignore);
     yield* Fiber.interrupt(saving);
-    yield* save(sanitizeStoppedAssistantParts(recorder.parts), {
-      usage: yield* tokens,
-      contextUsage: contextUsage(prepared, yield* turn.usage),
-      run: finishedRun(options, yield* Clock.currentTimeMillis),
-    });
+    const saveStoppedReply = Effect.gen(function* () {
+      yield* save(sanitizeStoppedAssistantParts(recorder.parts), {
+        usage: yield* tokens,
+        contextUsage: contextUsage(prepared, yield* turn.usage),
+        run: finishedRun(options, yield* Clock.currentTimeMillis),
+      });
+    }).pipe(Effect.ignore);
+    const saveWrittenDriveFiles = prepared.saveDrive({ keepDeleted: true }).pipe(
+      Effect.interruptible,
+      Effect.timeout(DRIVE_STOP_GRACE),
+      Effect.ignore,
+    );
+    yield* Effect.all([saveStoppedReply, saveWrittenDriveFiles], { concurrency: "unbounded", discard: true });
   }).pipe(Effect.timeout("10 seconds"), Effect.ignore);
 
   const deferredSource = { threadId: options.threadId, messageId: options.assistantMessageId };
@@ -518,7 +528,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
   yield* save(parts, metadata, {
     metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens }),
   });
-  yield* prepared.saveDrive;
+  yield* prepared.saveDrive();
   yield* AgentUIStream.use((stream) => stream.append({ type: "finish", messageMetadata: metadata }));
   return end.status === "failed" ? { status: "failed", error: end.error } satisfies TurnOutcome : { status: "finished" } satisfies TurnOutcome;
 }, Effect.scoped);
