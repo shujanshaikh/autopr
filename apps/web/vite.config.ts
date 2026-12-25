@@ -9,6 +9,8 @@ import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
 
+import { staticPages } from "./src/lib/static-pages";
+
 const react = () => [viteReact(), babel({ presets: [reactCompilerPreset()] })];
 
 const config = defineConfig({
@@ -35,7 +37,7 @@ const config = defineConfig({
             traceDeps: ["react", "react-dom", "scheduler"],
           }) as PluginOption,
           tailwindcss(),
-          tanstackStart(),
+          tanstackStart(staticPages),
           react(),
         ],
 });
