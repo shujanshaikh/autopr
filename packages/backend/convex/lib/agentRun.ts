@@ -119,11 +119,13 @@ const descendantsOutstanding = Effect.fnUntraced(function* (thread: Doc<"threads
 });
 
 const MAX_BATCH_CHECK_THREADS = 24;
+const QUEUED_MESSAGE_GRACE_MS = 5_000;
 
 export const nothingToBatch = Effect.fnUntraced(function* (threadId: string, authorId: string) {
   const now = yield* Clock.currentTimeMillis;
   const thread = yield* findOwnedThread(threadId, authorId);
   if (!thread || isThreadBusy(thread, now) || isGitLeaseActive(thread, now)) return false;
+  if (now - thread.updatedAt < QUEUED_MESSAGE_GRACE_MS) return false;
   const machine = yield* machineThread(thread);
   if (isGitLeaseActive(machine, now) || machine.sandboxDeletionClaim) return false;
   const descendants = yield* subagentsOf(thread);

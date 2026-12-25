@@ -1372,8 +1372,7 @@ export interface RunFinishedFromAgent {
 const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, outcome?: RunOutcome) {
   const latest = yield* dbRead((db) => db.get(thread._id));
   const wake = latest ? yield* subagentWakeTargets(latest, runId) : [];
-  const wakeNow = yield* Effect.filter(wake, (threadId) =>
-    threadId === thread.threadId ? Effect.succeed(false) : nothingToBatch(threadId, thread.authorId));
+  const wakeNow = yield* Effect.filter(wake, (threadId) => nothingToBatch(threadId, thread.authorId));
   return {
     wake,
     ...(wakeNow.length > 0 ? { wakeNow } : {}),

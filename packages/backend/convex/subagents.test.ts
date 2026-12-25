@@ -1,5 +1,5 @@
 import { fromParentMetadata, MAX_SUBAGENT_REPORT_TURNS, subagentReportMetadata, type SubagentReportEntry } from "@autopr/shared/subagent";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { Doc } from "./_generated/dataModel";
 import { initialAutopilotState } from "./lib/autopilot";
@@ -102,6 +102,10 @@ interface BatchSetup extends Pick<ReturnType<typeof context>, "ctx" | "thread"> 
   children: string[];
   finish: (index: number) => Promise<unknown>;
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("subagents", () => {
   it("drafts numbered children that inherit the parent's model and nest at most three levels", async () => {
@@ -481,6 +485,7 @@ describe("subagents", () => {
     for (const [id, gitLease] of [["free", undefined], ["leased", { operationId: "ship", action: "commit_push", startedAt: Date.now() }]] as const) {
       const nested = await startAgentTurn(ctx, await placeChild(ctx, child), id);
       await ctx.db.patch(thread("parent")._id, { gitLease });
+      await ctx.db.patch(thread(child)._id, { updatedAt: 1 });
       const ended = await nested.finish();
       expect(ended).toMatchObject({ wake: [child] });
       expect(ended.wakeNow).toEqual(gitLease ? undefined : [child]);
@@ -507,6 +512,21 @@ describe("subagents", () => {
     const ended = await late.finish();
     expect(ended).toMatchObject({ wake: ["parent"] });
     expect(ended).not.toHaveProperty("wakeNow");
+  });
+
+  it.each([
+    { seconds: 1, now: false },
+    { seconds: 60, now: true },
+  ])("lets a message queued in the parent's turn go first when a subagent ends $seconds s after that turn", async ({ seconds, now }) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    const { ctx } = context();
+    const parent = await startAgentTurn(ctx, "parent", "parent");
+    const child = await startAgentTurn(ctx, await placeChild(ctx, "parent"), "child");
+    await parent.finish("succeeded");
+    vi.setSystemTime(1_000_000 + seconds * 1_000);
+    const ended = await child.finish("succeeded");
+    expect(ended).toMatchObject({ wake: ["parent"] });
+    expect(ended.wakeNow).toEqual(now ? ["parent"] : undefined);
   });
 
   it("keeps the delay instead of walking a large tree of subagents", async () => {
