@@ -14,7 +14,7 @@ import {
 } from "@autopr/agent/sandbox";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { Effect, Exit, Layer, Option, Redacted } from "effect";
+import { Effect, Exit, Layer, Option } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
@@ -58,7 +58,7 @@ function build(save: Effect.Effect<string, SandboxError>) {
           deleted.push(sandboxId);
         }),
       }),
-      Layer.mock(GithubApp)({ repositoryTokenForFullName: () => Effect.succeed(Redacted.make("token")) }),
+      Layer.mock(GithubApp)({}),
       Layer.mock(GithubAccount)({}),
       WorkOSSession.layerTest(Option.none()),
       Layer.succeed(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request("http://autopr.test/"))),
