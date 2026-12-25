@@ -17,6 +17,7 @@ export {
   SandboxFileNotFound,
   SandboxFileTooLarge,
   SandboxNotFound,
+  SandboxPlanRequired,
   SandboxProviderFailure,
   SandboxRefused,
   SandboxRuntimeNotStartedError,

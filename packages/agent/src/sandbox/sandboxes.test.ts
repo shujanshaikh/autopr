@@ -1,9 +1,10 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { Clock, Effect, Fiber, Layer } from "effect";
+import { Clock, Effect, Fiber, Layer, Option } from "effect";
 import { vi } from "vite-plus/test";
 
 import { advance } from "../test/sandboxes";
 import { attachableBoat, BoatApi, type BoatMethod, type BoatRequest } from "./boat";
+import { withBoatCredentials } from "./boat-credentials";
 import { SandboxError, SandboxNotFound, SandboxProviderFailure } from "./errors";
 import type { SdkSandboxHandle } from "./handle";
 import { Sandboxes } from "./sandboxes";
@@ -225,6 +226,32 @@ describe("forking a Boat machine", () => {
 });
 
 describe("Boat provider for Sandbox SDK", () => {
+  it.effect("tells a plan that cannot save snapshots apart from every other failed save", () => {
+    const save = (respond: () => Promise<Response>) => Effect.acquireUseRelease(
+      Effect.sync(() => vi.spyOn(globalThis, "fetch").mockImplementation(respond)),
+      () => Sandboxes.use((sandboxes) => sandboxes.snapshot("boat-a", "setup-1")).pipe(
+        Effect.flip,
+        Effect.map((error) => error.reason._tag),
+        Effect.provide(Sandboxes.layer),
+        withBoatCredentials(Effect.succeed(Option.some({ accessToken: "token", expiresAt: Number.MAX_SAFE_INTEGER }))),
+      ),
+      (fetch) => Effect.sync(() => fetch.mockRestore()),
+    );
+    const refuse = (status: number, error: string) => save(async () => Response.json({ error, message: `Refused: ${error}.` }, { status }));
+    return Effect.gen(function* () {
+      assert.strictEqual(yield* refuse(403, "plan_required"), "SandboxPlanRequired");
+      assert.strictEqual(yield* refuse(403, "trial_saved_snapshots_not_allowed"), "SandboxPlanRequired");
+
+      assert.strictEqual(yield* refuse(403, "org_suspended"), "SandboxProviderFailure");
+      assert.strictEqual(yield* refuse(401, "unauthorized"), "SandboxProviderFailure");
+      assert.strictEqual(yield* refuse(402, "credit_required"), "SandboxRateLimited");
+      assert.strictEqual(yield* refuse(409, "save_in_progress"), "SandboxProviderFailure");
+      assert.strictEqual(yield* refuse(429, "rate_limited"), "SandboxRateLimited");
+      assert.strictEqual(yield* refuse(503, "service_unavailable"), "SandboxProviderFailure");
+      assert.strictEqual(yield* save(() => Promise.reject(new TypeError("fetch failed"))), "SandboxProviderFailure");
+    });
+  });
+
   it("attaches to sandboxes Autopr created through Boat's API, not only SDK-named ones", async () => {
     const request = vi.fn(async () => ({
       sandbox: { id: "bx_1", name: "autopr-p1", state: "idle", labels: { "autopr-project-id": "p1" }, createdAt: "2026-11-28T21:06:41.829Z" },

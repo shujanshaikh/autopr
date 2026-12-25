@@ -62,7 +62,11 @@ export const buildSetupSnapshot = Effect.fn("buildSetupSnapshot")(function* (req
       return undefined;
     }
     yield* writeSandboxEnvironment(session, {});
-    const snapshotId = yield* sandboxes.snapshot(sandboxId, `autopr-${project.projectId}-${capturedAt.toString(36)}`);
+    const snapshotId = yield* sandboxes.snapshot(sandboxId, `autopr-${project.projectId}-${capturedAt.toString(36)}`).pipe(
+      Effect.catchReason("SandboxError", "SandboxPlanRequired", (reason) =>
+        Effect.as(Effect.logWarning("The Boat plan does not include saved snapshots; not taking a setup snapshot", reason), undefined)),
+    );
+    if (!snapshotId) return undefined;
     return { snapshotId, setupHash, createdAt: capturedAt };
   }));
   if (!built) return;
