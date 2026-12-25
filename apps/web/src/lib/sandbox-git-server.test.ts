@@ -378,7 +378,7 @@ describe("push", () => {
     git(machine.path, "checkout", "-q", "--orphan", "empty");
     const unborn = yield* Effect.flip(machine.push());
     assert.strictEqual(unborn._tag, "SandboxGitError");
-    assert.include(unborn.message, "ambiguous argument 'HEAD'");
+    assert.include(unborn.message, "ambiguous argument 'refs/heads/empty'");
   }).pipe(Effect.scoped));
 
   it.effect("reports a diverged remote branch and leaves it alone", () => Effect.gen(function* () {
@@ -440,6 +440,20 @@ describe("push", () => {
     assert.deepStrictEqual(yield* machine.push(), { commitSha, remoteSha: commitSha, pushed: true, alreadyPushed: false });
     assert.strictEqual(machine.remoteHead(), commitSha);
     assert.notStrictEqual(git(machine.path, "rev-parse", "HEAD").trim(), commitSha);
+  }).pipe(Effect.scoped));
+
+  it.effect("publishes the branch it read when the machine switches to another one", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const commitSha = machine.commit("feat: this branch");
+    git(machine.path, "checkout", "-q", "-b", "other");
+    const otherSha = machine.commit("feat: other branch");
+    git(machine.path, "checkout", "-q", "autopr/fix");
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    machine.script("bin/git", `${realGit} "$@"\ncode=$?\n[ "$1" != branch ] || ${realGit} checkout -q other\nexit $code`);
+
+    assert.deepStrictEqual(yield* machine.push(), { commitSha, remoteSha: commitSha, pushed: true, alreadyPushed: false });
+    assert.strictEqual(machine.remoteHead(), commitSha);
+    assert.strictEqual(git(machine.path, "rev-parse", "HEAD").trim(), otherSha);
   }).pipe(Effect.scoped));
 
   it.effect("leaves a hook nothing but the askpass helper to read the token from", () => Effect.gen(function* () {

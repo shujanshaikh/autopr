@@ -461,9 +461,9 @@ git() {
 {
   ${step("branch", "branch --show-current")} &&
   branch=$(cat "$dir/out") &&
-  ${step("commit", "rev-parse HEAD")} &&
-  commit=$(cat "$dir/out") &&
   [ -n "$branch" ] &&
+  ${step("commit", 'rev-parse "refs/heads/$branch"')} &&
+  commit=$(cat "$dir/out") &&
   destination=${target ? shellQuote(`refs/heads/${target.remoteBranch}`) : '"refs/heads/$branch"'} &&
   ${step("before", inspectRemote)} &&
   { read -r published _ < "$dir/out" || true; } &&
@@ -502,8 +502,8 @@ export const pushBranchIfNeeded = Effect.fn("pushBranchIfNeeded")(function* (rep
     Effect.map(completed(name, "Could not inspect the remote branch."), (heads) => heads.split(/\s+/)[0] || undefined);
 
   const branch = yield* completed("branch");
-  const commitSha = yield* completed("commit");
   if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
+  const commitSha = yield* completed("commit");
   const recordPushed = options.target ? recordRemoteHead(repo, options.target, commitSha) : Effect.void;
   const remoteSha = yield* remoteHead("before");
   if (remoteSha === commitSha) {
