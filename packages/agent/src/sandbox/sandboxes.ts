@@ -57,7 +57,7 @@ export class Sandboxes extends Context.Service<Sandboxes, {
     const withApi = <A, E>(effect: Effect.Effect<A, E, BoatApi>) => Effect.provideService(effect, BoatApi, api);
 
     const handle = (sandbox: BoatSandbox) =>
-      Effect.map(api.connect(sandbox.id), (box) => boatHandle(api, box, sandbox));
+      Effect.map(api.connect(sandbox), (box) => boatHandle(api, box, sandbox));
 
     const start = (sandboxId: string) => withApi(startBoatSandbox(sandboxId)).pipe(Effect.flatMap(handle));
 

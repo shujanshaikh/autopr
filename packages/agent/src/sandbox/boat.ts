@@ -33,6 +33,7 @@ export const BoatSandbox = Schema.Struct({
   name: LenientOptional(Schema.String),
   state: LenientOptional(Schema.String),
   labels: LenientOptional(Schema.Record(Schema.String, Schema.String)),
+  createdAt: LenientOptional(Schema.String),
 });
 export type BoatSandbox = typeof BoatSandbox.Type;
 
@@ -62,27 +63,15 @@ export interface BoatRequest {
   readonly query?: Record<string, string>;
 }
 
-const decodeAttached = Schema.decodeUnknownSync(Schema.Struct({
-  sandbox: Schema.Struct({
-    id: Schema.String,
-    state: LenientOptional(Schema.String),
-    labels: LenientOptional(Schema.Record(Schema.String, Schema.String)),
-    createdAt: Schema.String,
-  }),
-}));
-
-export function attachableBoat(base: BoatProvider): BoatProvider {
+function attachableBoat(base: BoatProvider, sandbox: BoatSandbox): BoatProvider {
   return {
     ...base,
-    connect: async (sandboxId) => {
-      const { sandbox } = decodeAttached(await base.api.request("GET", "/sandboxes/{sandboxId}", { params: { sandboxId } }));
-      return {
-        id: sandbox.id,
-        labels: sandbox.labels ?? {},
-        state: isRunning(sandbox.state) ? "running" : "stopped",
-        createdAt: Date.parse(sandbox.createdAt),
-      };
-    },
+    connect: async () => ({
+      id: sandbox.id,
+      labels: sandbox.labels ?? {},
+      state: isRunning(sandbox.state) ? "running" : "stopped",
+      createdAt: Date.parse(sandbox.createdAt ?? ""),
+    }),
   };
 }
 
@@ -120,11 +109,11 @@ const notConnected = new SandboxError({
 });
 
 const ownerClient = (key: BoatApiKey) =>
-  attachableBoat(refreshingBoat(boat({ snapshots: true, get apiKey() { return key.current(); } }), key.ensureFresh));
+  refreshingBoat(boat({ snapshots: true, get apiKey() { return key.current(); } }), key.ensureFresh);
 
 export class BoatApi extends Context.Service<BoatApi, {
   request(method: BoatMethod, path: string, options?: BoatRequest): Effect.Effect<unknown, SandboxError>;
-  connect(sandboxId: string): Effect.Effect<SdkSandboxHandle, SandboxError>;
+  connect(sandbox: BoatSandbox): Effect.Effect<SdkSandboxHandle, SandboxError>;
   destroy(sandboxId: string): Effect.Effect<void, SandboxError>;
 }>()("@autopr/agent/sandbox/BoatApi") {
   static readonly layer = Layer.sync(BoatApi, () => {
@@ -153,8 +142,8 @@ export class BoatApi extends Context.Service<BoatApi, {
             query: options.query,
             body: options.body,
           }))),
-      connect: (sandboxId) => Effect.flatMap(client, (client) =>
-        sdkCall(sandboxId, () => connectSandbox(bashProvider(client), sandboxId, { recoverSecrets: false }))),
+      connect: (sandbox) => Effect.flatMap(client, (client) =>
+        sdkCall(sandbox.id, () => connectSandbox(bashProvider(attachableBoat(client, sandbox)), sandbox.id, { recoverSecrets: false }))),
       destroy: (sandboxId) => Effect.flatMap(client, (client) => sdkCall(sandboxId, () => client.destroy(sandboxId))),
     });
   });

@@ -6,7 +6,7 @@
 
 - Autopr runs on Boat alone, because one provider's semantics (desktop, Chrome, hosted ports, a persistent disk, forks, saved snapshots) beat a lowest-common-denominator driver. Daytona, E2B, Freestyle, and Instabox were removed.
 - Autopr does not use `@boatdev/sdk`: it is a generated REST client and adds nothing over the Sandbox SDK's `api.request`.
-- `attachableBoat` (`packages/agent/src/sandbox/boat.ts`) attaches with a plain `GET /sandboxes/{id}`, because the Sandbox SDK only attaches to sandboxes whose name carries its own metadata, and Autopr creates, forks, and boots sandboxes through Boat's API.
+- `attachableBoat` (`packages/agent/src/sandbox/boat.ts`) attaches with the machine record the caller has just read from `GET /sandboxes/{id}`, and asks Boat nothing itself. The Sandbox SDK only attaches to sandboxes whose name carries its own metadata, and Autopr creates, forks, and boots sandboxes through Boat's API.
 - Sandboxes are created and forked with `noEnv: true`, `visibility: "private"`, and `monitoring: false`. A Boat environment passes the account's GitHub, agent, and Boat credentials into the VM; an organization's default visibility can be shared; and the Sandbox SDK moves file contents and secrets through command output, which monitoring would keep.
 - Environment variables have two scopes, project and thread, and no personal scope, because a project belongs to one person.
 - Command output is not masked. A command that prints a value puts it in the transcript, and that is an accepted risk.
