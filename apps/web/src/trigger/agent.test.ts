@@ -39,22 +39,27 @@ vi.mock("#/lib/model-price-server", async (importOriginal) => {
   };
 });
 const signInBoatTokens = vi.hoisted(() => [] as unknown[]);
-vi.mock("#/lib/sandbox-github-signin-server", async () => {
+const github = vi.hoisted(() => ({ signIn: undefined as unknown, signOut: undefined as unknown }));
+vi.mock("#/lib/sandbox-github-signin-server", async (importOriginal) => {
   const { Effect, Option } = await import("effect");
   const { BoatCredentials } = await import("@autopr/agent/sandbox");
   return {
-    githubTurnContext: () => "GitHub: git and gh are signed in as @octocat for this turn.",
-    holdGithubLogin: ({ signIn }: { signIn: Effect.Effect<string> }) => signIn,
+    ...await importOriginal<typeof import("#/lib/sandbox-github-signin-server")>(),
     signInSandboxToGithub: () => Effect.gen(function* () {
       const boat = yield* Effect.service(BoatCredentials);
       signInBoatTokens.push(Option.isSome(boat) ? Option.getOrNull(yield* boat.value)?.accessToken : undefined);
-      return "octocat";
+      return yield* github.signIn as Effect.Effect<string | undefined, Error>;
     }),
-    signOutSandboxFromGithub: () => Effect.void,
+    signOutSandboxFromGithub: () => github.signOut,
   };
 });
+const pilotBase = vi.hoisted(() => ({ note: undefined as unknown }));
+vi.mock("#/lib/pilot-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("#/lib/pilot-server")>(),
+  pilotBaseNote: () => pilotBase.note,
+}));
 
-import { Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
+import { SandboxError, SandboxProviderFailure, Sandboxes, type SandboxSession } from "@autopr/agent/sandbox";
 import { memorySession, promptText, scriptedModel } from "@autopr/agent/testing";
 
 import { fakeWorkOSLayer } from "#/lib/workos-vault-store.fake";
@@ -324,6 +329,8 @@ const earlier = [
 
 beforeEach(() => {
   triggered.length = 0;
+  github.signIn = Effect.succeed("octocat");
+  github.signOut = Effect.void;
 });
 
 describe("streamAgentTurn", () => {
@@ -440,6 +447,144 @@ describe("streamAgentTurn", () => {
     yield* streamAgentTurn(payload(), "run-1").pipe(withAgentBoat(options), Effect.provide(services.layer));
 
     expect(signInBoatTokens).toEqual(["boat_user"]);
+  }));
+
+  it.live("prepares the turn while the machine signs in to GitHub, but holds setup, the snapshot and the model until it has", () => Effect.gen(function* () {
+    const events: string[] = [];
+    const session = yield* Effect.promise(() => machine(() => undefined, (command) => {
+      if (command.includes("autopr-setup")) {
+        const running = command.includes("timeout -k");
+        events.push(running ? "setup run" : "setup checked");
+        return running ? "ran 0 /workspace/.git/autopr-setup.log\n" : "";
+      }
+      if (command.includes("commit-tree")) events.push("snapshot");
+      if (command.includes("AGENTS.md")) events.push("instructions read");
+      return undefined;
+    }));
+    const model = scriptedModel({ text: "Done." });
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+    github.signIn = Effect.gen(function* () {
+      yield* Effect.sleep("5 millis").pipe(Effect.repeat({
+        until: () => events.includes("instructions read") && services.convexNames().includes("messages:listThreadFromAgent"),
+      }));
+      yield* Effect.sleep("50 millis");
+      expect(model.doStreamCalls).toHaveLength(0);
+      events.push("signed in");
+      return "octocat";
+    });
+
+    yield* streamAgentTurn(payload(), "run-1").pipe(Effect.provide(services.layer), Effect.timeout("5 seconds"));
+
+    expect(events.slice(0, events.indexOf("signed in"))).toEqual(expect.arrayContaining(["setup checked", "instructions read"]));
+    expect(events.slice(events.indexOf("signed in"))).toEqual(["signed in", "setup run", "snapshot"]);
+    expect(promptText(model, 0)).toContain("signed in as @octocat");
+  }));
+
+  it.live("signs the machine out again when the turn is stopped while it is still signing in", () => Effect.gen(function* () {
+    const events: string[] = [];
+    const session = yield* Effect.promise(() => machine(() => undefined, (command) => {
+      if (command.includes("timeout -k") || command.includes("commit-tree")) events.push("machine set up");
+      return undefined;
+    }));
+    const model = scriptedModel({ text: "never asked" });
+    scripted.model = model;
+    const services = turnServices(session, earlier);
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    github.signIn = Effect.gen(function* () {
+      events.push("sign in started");
+      yield* Deferred.succeed(started, undefined);
+      yield* Deferred.await(finish);
+      events.push("signed in");
+      return "octocat";
+    });
+    github.signOut = Effect.sync(() => void events.push("signed out"));
+
+    const running = yield* Effect.forkChild(
+      settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer)),
+    );
+    yield* Deferred.await(started);
+    yield* Effect.sleep("50 millis");
+    const stopping = yield* Effect.forkChild(Fiber.interrupt(running));
+    yield* Effect.sleep("50 millis");
+    expect(events).toEqual(["sign in started"]);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(stopping);
+
+    expect(events).toEqual(["sign in started", "signed in", "signed out"]);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "cancelled" } });
+  }));
+
+  it.live.each([
+    { github: "is not connected", signIn: Effect.succeed(undefined) },
+    { github: "sign-in fails", signIn: Effect.fail(new Error("Could not sign the sandbox in to GitHub.")) },
+  ])("runs the turn without a GitHub login when GitHub $github", ({ signIn }) => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    const model = scriptedModel({ text: "Done." });
+    scripted.model = model;
+    github.signIn = signIn;
+
+    expect(yield* streamAgentTurn(payload(), "run-1").pipe(Effect.provide(turnServices(session, earlier).layer))).toEqual({ status: "finished" });
+
+    expect(promptText(model, 0)).toContain("git push and gh cannot authenticate");
+  }));
+
+  it.live("connects to the machine a second time when the connection it shares with the sign-in fails", () => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ text: "Done." });
+    let connects = 0;
+    const flaky = Layer.mock(Sandboxes)({
+      session: () => Effect.suspend(() => {
+        connects += 1;
+        return connects === 1
+          ? Effect.fail(new SandboxError({ reason: new SandboxProviderFailure({ message: "Boat is unavailable" }) }))
+          : Effect.succeed(session);
+      }),
+    });
+
+    expect(yield* streamAgentTurn(payload(), "run-1").pipe(Effect.provide(Layer.merge(turnServices(session, earlier).layer, flaky)))).toEqual({ status: "finished" });
+
+    expect(connects).toBe(2);
+  }));
+
+  it.live.each([
+    { mark: "never arrives", answer: Effect.never },
+    { mark: "is refused", answer: Effect.fail(new AgentConvexError({ message: "Convex is down" })) },
+  ])("answers when the note that the machine is awake $mark", ({ answer }) => Effect.gen(function* () {
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ text: "Done." });
+    const { layer } = turnServices(session, earlier);
+    const convex = yield* AgentConvex.pipe(Effect.provide(layer));
+    const unmarked = Layer.succeed(AgentConvex, AgentConvex.of({
+      action: (ref, args) => getFunctionName(ref) === "threads:markSandboxAwakeFromAgent" ? answer : convex.action(ref, args),
+    }));
+
+    expect(yield* streamAgentTurn(payload(), "run-1").pipe(Effect.provide(Layer.merge(layer, unmarked)), Effect.timeout("5 seconds")))
+      .toEqual({ status: "finished" });
+  }));
+
+  it.live("checks a Pilot's base branch only after the sign-in and before anything else uses its machine", () => Effect.gen(function* () {
+    const events: string[] = [];
+    const session = yield* Effect.promise(() => machine());
+    scripted.model = scriptedModel({ text: "Done." });
+    const { layer } = turnServices(session, earlier);
+    const connecting = Layer.mock(Sandboxes)({ session: () => Effect.sync(() => {
+      events.push("machine opened");
+      return session;
+    }) });
+    github.signIn = Effect.as(Effect.andThen(Effect.sleep("50 millis"), Effect.sync(() => events.push("signed in"))), "octocat");
+    pilotBase.note = Effect.sync(() => {
+      events.push("base checked");
+      return "origin/main was fetched just now.";
+    });
+    const turn = payload();
+    const pilot = { ...turn, options: { ...turn.options, pilot: { role: "pilot", threadId: "thread-1", name: "Mobile" } } } as AgentTaskPayload;
+
+    yield* streamAgentTurn(pilot, "run-1").pipe(Effect.provide(Layer.merge(layer, connecting)));
+
+    expect(events).toEqual(["signed in", "base checked", "machine opened"]);
   }));
 
   it.live("saves what the turn did and records the provider's error when the model call fails", () => Effect.gen(function* () {

@@ -11,6 +11,7 @@ export const prepareTurnMachine = Effect.fn("prepareTurnMachine")(function* <E>(
   session: SandboxSession,
   turn: TurnSnapshot | "resumed",
   drive?: Effect.Effect<DriveMount, E>,
+  signedIn: Effect.Effect<unknown> = Effect.void,
 ) {
   const [mounted, settledSetup] = drive
     ? yield* Effect.all([
@@ -26,7 +27,7 @@ export const prepareTurnMachine = Effect.fn("prepareTurnMachine")(function* <E>(
     Effect.orElseSucceed(loadProjectInstructions(session), () => []),
     mount ? Effect.orElseSucceed(loadDriveInstructions(session, mount), () => []) : Effect.succeed([]),
     Effect.orElseSucceed(discoverSkills(session, mount?.root, mount?.pilotRole !== undefined), () => []),
-    (settledSetup ? Effect.succeed(settledSetup) : runWorkspaceSetup(session)).pipe(Effect.tap(() => turn === "resumed" ? Effect.void : Effect.ignore(snapshotTurn(session, turn), { log: "Warn" }))),
+    Effect.andThen(signedIn, settledSetup ? Effect.succeed(settledSetup) : runWorkspaceSetup(session)).pipe(Effect.tap(() => turn === "resumed" ? Effect.void : Effect.ignore(snapshotTurn(session, turn), { log: "Warn" }))),
   ], { concurrency: "unbounded" });
   return { drive: Option.getOrUndefined(mounted), projectInstructions, driveInstructions, skills, workspaceSetup };
 });

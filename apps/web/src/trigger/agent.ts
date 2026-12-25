@@ -305,25 +305,35 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
   const { options, prompt } = payload;
   const convex = yield* AgentConvex;
   const resumed = payload.resume !== undefined;
-  const github = githubTurnContext(yield* signInForTurn({ sandboxId, holder: runId, userId: options.userId }));
-  const pilotNote = options.pilot?.role === "pilot" && !resumed
-    ? yield* pilotBaseNote(
-        { authorId: options.userId, organizationId: options.pilot.organizationId },
-        { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
-      )
-    : undefined;
-  const session = yield* Sandboxes.use((sandboxes) => sandboxes.session({
-    cacheKey: options.sandboxCacheKey,
-    sandboxId,
-    workDir: options.sandboxWorkDir,
-  }));
-  yield* keepSandboxAwake(session.sandbox);
-  yield* convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
+  const login = yield* Effect.forkScoped(
+    signInForTurn({ sandboxId, holder: runId, userId: options.userId }),
+    { startImmediately: true },
   );
-  const drive = yield* makeAgentTurnDrive(grantArgs(options));
-  const [machine, selected, stored, attachments, listing] = yield* Effect.all([
-    prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load),
+  const prepareMachine = Effect.gen(function* () {
+    const pilotNote = options.pilot?.role === "pilot" && !resumed
+      ? yield* Effect.andThen(Fiber.join(login), pilotBaseNote(
+          { authorId: options.userId, organizationId: options.pilot.organizationId },
+          { projectId: options.projectId, threadId: options.threadId, name: options.pilot.name },
+        ))
+      : undefined;
+    const session = yield* Sandboxes.use((sandboxes) => sandboxes.session({
+      cacheKey: options.sandboxCacheKey,
+      sandboxId,
+      workDir: options.sandboxWorkDir,
+    })).pipe(Effect.retry({ times: 1 }));
+    yield* keepSandboxAwake(session.sandbox);
+    yield* Effect.forkScoped(convex.action(api.threads.markSandboxAwakeFromAgent, grantArgs(options)).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not record that the sandbox is awake", error)),
+    ));
+    const drive = yield* makeAgentTurnDrive(grantArgs(options));
+    const [machine, attachments] = yield* Effect.all([
+      prepareTurnMachine(session, resumed ? "resumed" : { threadId: options.threadId, label: prompt.text }, drive.load, Fiber.join(login)),
+      writeAttachments(session, options, prompt.files, resumed),
+    ], { concurrency: "unbounded" });
+    return { pilotNote, session, drive, machine, attachments };
+  });
+  const [{ pilotNote, session, drive, machine, attachments }, selected, stored, listing] = yield* Effect.all([
+    prepareMachine,
     userModel(options.userId, {
       provider: options.model.provider,
       chatGPTSessionId: options.model.chatGPTSessionId,
@@ -332,9 +342,9 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       cacheKey: options.threadId,
     }),
     loadConversation(options),
-    writeAttachments(session, options, prompt.files, resumed),
     modelListing(options.model.provider, options.model.modelId),
   ], { concurrency: "unbounded" });
+  const github = githubTurnContext(yield* Fiber.join(login));
   yield* Effect.forkScoped(drive.recordSkills(machine.skills));
   const savingDrive = yield* Semaphore.make(1);
   const saveDrive = (options?: { readonly keepDeleted: boolean }) =>
