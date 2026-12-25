@@ -9,14 +9,15 @@ import { join } from "node:path";
 
 import { BoatApi, Sandboxes, type SandboxHandle, type SdkSandboxHandle } from "@autopr/agent/sandbox";
 import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { GitWorkflowAction } from "@autopr/backend/convex/lib/gitWorkflow";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 import { ConvexServer } from "./convex-server";
-import { GithubApi } from "./github-api";
-import { GithubAccount, GithubApp } from "./github-oauth-server";
+import { GithubApi, GithubConnectionError } from "./github-api";
+import { GithubAccount } from "./github-oauth-server";
 import { threadGitLock } from "./thread-git-mutation-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
 import { WorkOSClient } from "./workos-client";
@@ -115,17 +116,20 @@ const workflowLayer = (convex: Layer.Layer<ConvexServer>, user: Option.Option<{ 
       accessToken: Redacted.make("access-token"),
       sessionId: "session-1",
     }))),
-    Layer.mock(GithubApi)({}),
-    Layer.mock(GithubApp)({}),
-    Layer.mock(GithubAccount)({}),
+    Layer.mock(GithubApi)({
+      userIdentity: () => Effect.succeed({ username: "ada-gh", name: "Ada", email: "ada@example.com" }),
+      requireWriteAccess: (_token, owner, repo) =>
+        Effect.fail(new GithubConnectionError({ message: `Your GitHub account cannot push to ${owner}/${repo}.` })),
+    }),
+    Layer.mock(GithubAccount)({ oauthToken: () => Effect.succeed(Redacted.make("user-token")) }),
   );
 
-const commitThread = (thread: Doc<"threads">) => runThreadGitWorkflow({
+const runAction = (thread: Doc<"threads">, action: GitWorkflowAction) => runThreadGitWorkflow({
   request: new Request("http://autopr.test/api/project/project-1/thread/thread-1", { method: "POST" }),
   project,
   thread,
   sandbox: { sandboxId: "sandbox-1" },
-  input: { operationId: "operation-1", action: "commit" },
+  input: { operationId: "operation-1", action },
 }).pipe(
   Effect.provideService(HttpServerRequest.HttpServerRequest, request),
   Effect.provide(Layer.mergeAll(
@@ -134,6 +138,7 @@ const commitThread = (thread: Doc<"threads">) => runThreadGitWorkflow({
   )),
 );
 
+const commitThread = (thread: Doc<"threads">) => runAction(thread, "commit");
 const runCommit = commitThread(thread);
 
 const git = (cwd: string, ...args: string[]) =>
@@ -227,6 +232,26 @@ describe("runThreadGitWorkflow", () => {
       assert.deepStrictEqual(convex.calls.slice(1, 4).map(({ args }) => args.attempt), [2, 2, 2]);
     }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandboxOnBranch("main"))));
   });
+
+  it.effect.each(["push", "create_pr", "commit_push", "push_create_pr", "commit_push_create_pr"] as const)(
+    "refuses %s before touching the machine when the user cannot push",
+    (action) => {
+      const failures: unknown[] = [];
+      const convex = fakeConvex({
+        "threads:beginGitOperation": () => ({ acquired: true, operation: { ...operation, requestedAction: action } }),
+        "threads:failGitOperation": ({ failure }) => {
+          failures.push(failure);
+          return null;
+        },
+        "threads:releaseGitOperationLease": () => null,
+      });
+      return Effect.gen(function* () {
+        const response = yield* runAction(thread, action);
+        assert.strictEqual(response.status, 500);
+        expect(failures).toMatchObject([{ phase: "validate", message: "Your GitHub account cannot push to acme/widget." }]);
+      }).pipe(Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), Layer.mock(Sandboxes)({}))));
+    },
+  );
 
   const commitWorktree = Effect.fnUntraced(function* (path: string, beforeValidate: () => void) {
     const failures: unknown[] = [];

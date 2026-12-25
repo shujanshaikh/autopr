@@ -16,12 +16,12 @@ import { ConvexServer } from "#/lib/convex-server";
 import { generateThreadNames } from "#/lib/generated-git-metadata";
 import { userGitConventions } from "#/lib/git-conventions-server";
 import { GithubApi } from "#/lib/github-api";
-import { GithubApp } from "#/lib/github-oauth-server";
+import { currentUserGithubToken } from "#/lib/github-oauth-server";
 import { openSandboxRepo, renameBranch } from "#/lib/sandbox-git-server";
 import { threadGitLock } from "#/lib/thread-git-mutation-server";
 
 const claimBranchBeforeCheckout = Effect.fnUntraced(function* (project: ProjectRecord, threadId: string, preferredBranch: string) {
-  const token = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+  const token = yield* currentUserGithubToken;
   const takenBranches = yield* GithubApi.use((github) =>
     github.branchNamesStartingWith(token, project.repoOwner, project.repoName, preferredBranch));
   return yield* ConvexServer.use((convex) =>
@@ -38,7 +38,7 @@ const renameCheckedOutBranch = Effect.fnUntraced(function* (project: ProjectReco
     || !isTemporaryThreadFeatureBranch(workspace.featureBranch, threadId)
   ) return thread?.featureBranch;
 
-  const githubToken = yield* GithubApp.use((app) => app.repositoryToken(project.repoOwner, project.repoName));
+  const githubToken = yield* currentUserGithubToken;
   yield* convex.mutation(api.threads.reserveThreadSandbox, { threadId, sandboxId: thread.sandboxId });
   const repo = yield* openSandboxRepo({ sandboxId: thread.sandboxId, path: workspace.worktreePath });
   const takenBranches = yield* convex.query(api.threads.listFeatureBranchesByProject, {

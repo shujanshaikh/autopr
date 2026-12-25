@@ -34,7 +34,7 @@ import {
   type GitWorkflowPhaseHandlers,
 } from "#/lib/git-workflow-runner";
 import { GithubApi, GithubConnectionError } from "#/lib/github-api";
-import { currentUserGithubToken, GithubAccount, GithubApp, safeErrorMessage } from "#/lib/github-oauth-server";
+import { currentUserGithubToken, GithubAccount, safeErrorMessage } from "#/lib/github-oauth-server";
 import {
   commitStagedChanges,
   inspectRepo,
@@ -166,8 +166,6 @@ function threadRemote(project: ProjectRecord, thread: Doc<"threads">) {
 interface GitAccess {
   readonly author: { readonly name: string; readonly email: string };
   readonly token?: Redacted.Redacted<string>;
-  readonly repositoryToken?: Redacted.Redacted<string>;
-  readonly pushToken?: Redacted.Redacted<string>;
 }
 
 const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
@@ -178,40 +176,20 @@ const resolveGitAccess = Effect.fn("resolveGitAccess")(function* (
   const auth = yield* WorkOSSession.use((session) => session.requireAuth);
   const email = auth.user.email?.trim();
   if (!email) return yield* new GitWorkflowError({ message: "Could not determine your commit author email." });
-  const workosAuthor = {
-    name: [auth.user.firstName, auth.user.lastName].filter(Boolean).join(" ").trim() || email,
-    email,
-  };
-  if (action === "commit") return { author: workosAuthor } satisfies GitAccess;
+  if (action === "commit") {
+    const name = [auth.user.firstName, auth.user.lastName].filter(Boolean).join(" ").trim() || email;
+    return { author: { name, email } } satisfies GitAccess;
+  }
 
   const github = yield* GithubApi;
-  const app = yield* GithubApp;
-  const pushes = action !== "create_pr" && phasesForGitWorkflowAction(action).includes("push");
   const token = yield* GithubAccount.use((account) => account.oauthToken(auth.user.id));
-  const remote = threadRemote(project, thread);
-  let author: GitAccess["author"];
-  if (pushes) {
-    const identity = yield* github.userIdentity(auth.user, token);
-    const [owner, repo, ...extra] = remote.repository.split("/");
-    if (!owner || !repo || extra.length > 0) {
-      return yield* new GithubConnectionError({ message: "Invalid GitHub push repository." });
-    }
-    yield* github.requireWriteAccess(token, owner, repo, identity.username);
-    author = identity;
-  } else {
-    author = yield* github.userIdentity(auth.user, token).pipe(
-      Effect.catchTag("GithubConnectionError", () => Effect.succeed(workosAuthor)),
-    );
+  const identity = yield* github.userIdentity(auth.user, token);
+  const [owner, repo, ...extra] = threadRemote(project, thread).repository.split("/");
+  if (!owner || !repo || extra.length > 0) {
+    return yield* new GithubConnectionError({ message: "Invalid GitHub push repository." });
   }
-  const repositoryToken = yield* app.repositoryTokenForFullName(`${project.repoOwner}/${project.repoName}`);
-  return {
-    author,
-    token,
-    repositoryToken,
-    pushToken: thread.pullRequest?.imported
-      ? yield* app.repositoryTokenForFullName(thread.pullRequest.imported.headRepository)
-      : repositoryToken,
-  } satisfies GitAccess;
+  yield* github.requireWriteAccess(token, owner, repo, identity.username);
+  return { author: identity, token } satisfies GitAccess;
 });
 
 export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* (options: {
@@ -328,10 +306,10 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         };
       }),
       push: Effect.fnUntraced(function* (checkpoint) {
-        if (!access.pushToken) return yield* new GithubConnectionError({ message: "GitHub credentials are required to push changes." });
+        if (!access.token) return yield* new GithubConnectionError({ message: "GitHub credentials are required to push changes." });
         const { target } = threadRemote(project, thread);
         const pushResult = yield* pushBranchIfNeeded(repo, {
-          githubToken: access.pushToken,
+          githubToken: access.token,
           target,
         });
         yield* convex.mutation(api.threads.markChangesCommitted, {
@@ -350,12 +328,12 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         };
       }),
       pull_request: Effect.fnUntraced(function* (checkpoint) {
-        const { token, repositoryToken } = access;
-        if (!token || !repositoryToken) {
+        const { token } = access;
+        if (!token) {
           return yield* new GithubConnectionError({ message: "GitHub credentials are required to create a pull request." });
         }
         const prBaseBranch = checkpoint.baseBranch ?? baseBranch;
-        const context = yield* readPullRequestContext(repo, { baseBranch: prBaseBranch, githubToken: repositoryToken });
+        const context = yield* readPullRequestContext(repo, { baseBranch: prBaseBranch, githubToken: token });
         if (context.commitsAhead < 1) {
           return yield* new GitWorkflowPhaseError({
             code: "NO_BRANCH_COMMITS",
@@ -489,14 +467,12 @@ export const pullThreadBranch = Effect.fn("pullThreadBranch")(function* (options
 }) {
   const { project, thread } = options;
   yield* threadGitLock(thread.threadId, "pull");
-  const [workspace] = yield* Effect.all([
+  const [workspace, githubToken] = yield* Effect.all([
     resolveThreadWorkspace(thread),
     currentUserGithubToken,
   ], { concurrency: "unbounded" });
-  const remote = threadRemote(project, thread);
-  const githubToken = yield* GithubApp.use((app) => app.repositoryTokenForFullName(remote.repository));
   const repo = yield* openSandboxRepo({ ...options.sandbox, path: workspace.worktreePath });
-  const result = yield* pullBranch(repo, { branch: workspace.featureBranch, githubToken, target: remote.target });
+  const result = yield* pullBranch(repo, { branch: workspace.featureBranch, githubToken, target: threadRemote(project, thread).target });
   yield* ConvexServer.use((convex) => convex.mutation(api.threads.invalidateGitStatus, { threadId: thread.threadId, reason: "pull_rebase" }));
   return result;
 }, Effect.scoped);

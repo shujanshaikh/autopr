@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect";
 
 import { ApiError, decodeBody, runRoute } from "#/lib/api-route-server";
 import { ConvexServer } from "#/lib/convex-server";
-import { GithubApi } from "#/lib/github-api";
+import { GithubApi, GithubConnectionError } from "#/lib/github-api";
 import { currentUserGithubToken, GithubApp } from "#/lib/github-oauth-server";
 
 const CreateProjectRequest = Schema.Struct({
@@ -36,7 +36,10 @@ const createProject = Effect.gen(function* () {
   if (!verifiedBranch || verifiedBranch.name !== branch) {
     return yield* new ApiError({ status: 404, code: "BRANCH_NOT_FOUND", message: "That branch no longer exists on GitHub." });
   }
-  yield* GithubApp.use((app) => app.repositoryToken(verifiedRepo.owner, verifiedRepo.name));
+  const { installed } = yield* GithubApp.use((app) => app.installationStatus(verifiedRepo.owner, verifiedRepo.name));
+  if (!installed) {
+    return yield* new GithubConnectionError({ message: "Install the Autopr GitHub App on this repository before opening it in a sandbox." });
+  }
 
   const project = yield* ConvexServer.use((convex) => convex.mutation(api.projects.ensureForGithubSelection, {
     githubRepositoryId: verifiedRepo.id,
