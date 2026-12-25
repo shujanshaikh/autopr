@@ -25,7 +25,18 @@ import { MAX_PILOT_AUTOMATIC_TURNS } from "@autopr/shared/pilot";
 import { MAX_CREW_THREADS } from "./lib/pilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { createTurn } from "./messages";
-import { beginGitOperation, createSideThread, markRunFinished, markRunStarted, recordAgentRunIssue, removeInternal, stopActiveTurn } from "./threads";
+import {
+  beginGitOperation,
+  createSideThread,
+  handOverRunFromAgentInternal,
+  markRunFinished,
+  markRunFinishedFromAgentInternal,
+  markRunStarted,
+  recordAgentRunIssue,
+  recordAgentRunIssueFromAgentInternal,
+  removeInternal,
+  stopActiveTurn,
+} from "./threads";
 
 const createHandler = handlerOf(create);
 const createPilot = async (ctx: unknown, args: Parameters<typeof createHandler>[1]) => String(await createHandler(ctx, args));
@@ -83,7 +94,81 @@ const runTurn = async (ctx: Ctx, threadId: string, runId: string) => {
   return await finished(ctx, { threadId, runId });
 };
 
+const agentTurn = async (ctx: Ctx, threadId: string, id: string) => {
+  const assistantMessageId = `assistant-${id}`;
+  const grant = { threadId, assistantMessageId, tokenHash: "hash" };
+  await turn(ctx, {
+    projectId: "p1", threadId, assistantMessageId, agentPersistenceTokenHash: grant.tokenHash,
+    userMessage: { messageId: `user-${id}`, parts: [] },
+  });
+  await markStarted(ctx, { threadId, runId: `run-${id}`, assistantMessageId });
+  return {
+    grant,
+    finish: (outcome: "succeeded" | "cancelled" = "succeeded", runId = `run-${id}`) =>
+      handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...grant, runId, outcome }),
+    fail: () => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, {
+      ...grant, issue: { runId: `run-${id}`, message: "Worker died", occurredAt: 1 },
+    }),
+  };
+};
+
 describe("pilots", () => {
+  it.each(["finish", "fail"] as const)("tells the worker of a Pilot turn that ends by %s whether a crew report is waiting", async (end) => {
+    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
+    const quiet = await agentTurn(ctx, pilotId, "quiet");
+    expect(await quiet[end]()).toMatchObject({ crewReportsWaiting: false });
+
+    const busy = await agentTurn(ctx, pilotId, "busy");
+    const crew = await agentTurn(ctx, crewId, "crew");
+    expect(await crew.finish()).not.toHaveProperty("crewReportsWaiting");
+    const { crewReportAt } = thread(crewId);
+    await expect(deliver(ctx, pilotId, [{ threadId: crewId, reportedAt: Number(crewReportAt) }])).rejects.toThrow();
+    expect(await busy[end]()).toMatchObject({ crewReportsWaiting: true });
+
+    await deliver(ctx, pilotId, [{ threadId: crewId, reportedAt: Number(crewReportAt) }], "delivered");
+    expect(thread(crewId).crewReportAt).toBeUndefined();
+  });
+
+  it("still sees a waiting report when the Pilot's run was already settled, replaced, or handed over", async () => {
+    const { ctx, pilotId, crewId } = await pilotWithCrew();
+    await runTurn(ctx, crewId, "run-crew");
+
+    const settledRun = await agentTurn(ctx, pilotId, "settled");
+    await finished(ctx, { threadId: pilotId, runId: "run-settled" });
+    expect(await settledRun.finish()).toMatchObject({ crewReportsWaiting: true });
+
+    const replaced = await agentTurn(ctx, pilotId, "replaced");
+    await finished(ctx, { threadId: pilotId, runId: "run-replaced" });
+    const next = await agentTurn(ctx, pilotId, "next");
+    expect(await replaced.finish()).toMatchObject({ crewReportsWaiting: true });
+
+    await handlerOf(handOverRunFromAgentInternal)(ctx, { ...next.grant, fromRunId: "run-next", toRunId: "run-later" });
+    expect(await next.finish("succeeded", "run-later")).toMatchObject({ crewReportsWaiting: true });
+  });
+
+  it("still sees reports that wait for a paused Pilot, and reads no crew for a stopped one", async () => {
+    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
+    await runTurn(ctx, crewId, "run-crew");
+    const paused = await agentTurn(ctx, pilotId, "paused");
+    await ctx.db.patch(thread(pilotId)._id, { pilot: { ...thread(pilotId).pilot as object, automaticTurns: MAX_PILOT_AUTOMATIC_TURNS } });
+    expect(await paused.finish()).toMatchObject({ crewReportsWaiting: true });
+
+    const stopped = await agentTurn(ctx, pilotId, "stopped");
+    expect(await stopped.finish("cancelled")).not.toHaveProperty("crewReportsWaiting");
+    expect(thread(crewId).crewReportAt).toEqual(expect.any(Number));
+  });
+
+  it("sees a report that was put back while the Pilot was busy", async () => {
+    const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
+    await runTurn(ctx, crewId, "run-crew");
+    const reports = [{ threadId: crewId, reportedAt: Number(thread(crewId).crewReportAt) }];
+    await deliver(ctx, pilotId, reports);
+    await ctx.db.patch(thread(pilotId)._id, { run: undefined });
+    const busy = await agentTurn(ctx, pilotId, "busy");
+    await handlerOf(restoreReports)(ctx, { pilotThreadId: pilotId, messageId: "user-report", reports });
+    expect(await busy.finish()).toMatchObject({ crewReportsWaiting: true });
+  });
+
   it("reports a finished crew turn to the Pilot once, and pauses after too many turns without the user", async () => {
     const { ctx, thread, pilotId, crewId } = await pilotWithCrew();
     await runTurn(ctx, crewId, "run-1");

@@ -64,6 +64,10 @@ export const crewOf = Effect.fnUntraced(function* (pilot: Pick<Doc<"threads">, "
   return threads.filter((thread) => thread.authorId === pilot.authorId);
 });
 
+export const crewReportsWaiting = Effect.fnUntraced(function* (pilot: Pick<Doc<"threads">, "threadId" | "authorId">) {
+  return (yield* crewOf(pilot)).some((member) => member.crewReportAt !== undefined);
+});
+
 export const pilotDriveOwner = Effect.fnUntraced(function* (thread: Doc<"threads">) {
   if (thread.pilot) return { pilotThreadId: thread.threadId, role: "pilot" as const };
   if (!thread.pilotThreadId) return null;

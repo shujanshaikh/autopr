@@ -98,9 +98,12 @@ const wakeSubagentThreads = ({ userId, organizationId }: AgentTaskOptions, threa
 
 type RunFinishedFromAgent = FunctionReturnType<typeof api.threads.markRunFinishedFromAgent>;
 
+const pilotHasNothingToHear = (options: AgentTaskOptions, outcome: RunOutcome, finished: RunFinishedFromAgent) =>
+  options.pilot?.role === "pilot" && (outcome === "cancelled" || finished.crewReportsWaiting === false);
+
 const afterRun = (options: AgentTaskOptions, outcome: RunOutcome) => (finished: RunFinishedFromAgent) =>
   continueAutopilot(finished.autopilot).pipe(
-    Effect.andThen(outcome === "cancelled" && options.pilot?.role === "pilot" ? Effect.void : wakePilot(options)),
+    Effect.andThen(pilotHasNothingToHear(options, outcome, finished) ? Effect.void : wakePilot(options)),
     Effect.andThen(wakeSubagentThreads(options, finished.wake)),
   );
 
