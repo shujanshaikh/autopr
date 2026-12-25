@@ -39,6 +39,7 @@ export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError
 export const COMMAND_TIMEOUT_SECONDS = 120;
 const SCRIPT_TIMEOUT_SECONDS = 300;
 const HELPER_TIMEOUT_SECONDS = 30;
+const COMMIT_TIMEOUT_SECONDS = 8 * COMMAND_TIMEOUT_SECONDS + HELPER_TIMEOUT_SECONDS;
 const PUSH_TIMEOUT_SECONDS = 5 * COMMAND_TIMEOUT_SECONDS + HELPER_TIMEOUT_SECONDS;
 const CONFLICT_OUTPUT = /local changes|would be overwritten|Please commit your changes|Your local changes|not possible to fast-forward|non-fast-forward/i;
 const GIT_ENV = { GIT_TERMINAL_PROMPT: "0" };
@@ -261,12 +262,6 @@ const currentBranch = (repo: SandboxRepo) =>
 const headSha = (repo: SandboxRepo) =>
   Effect.map(repo.git("rev-parse HEAD"), (result) => result.output.trim());
 
-const namedBranch = Effect.fnUntraced(function* (repo: SandboxRepo) {
-  const branch = yield* currentBranch(repo);
-  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
-  return branch;
-});
-
 const availableBranchName = Effect.fnUntraced(function* (
   repo: SandboxRepo,
   preferred: string,
@@ -287,7 +282,6 @@ const availableBranchName = Effect.fnUntraced(function* (
 
 const STAGE_ALL = `add --all -- . ${shellQuote(`:(exclude)${WORKSPACE_ARTIFACTS_DIR}`)}`;
 const UNSTAGE_ARTIFACTS = `reset -q -- ${shellQuote(WORKSPACE_ARTIFACTS_DIR)}`;
-const stageChanges = (repo: SandboxRepo) => Effect.andThen(repo.git(STAGE_ALL), repo.git(UNSTAGE_ARTIFACTS));
 
 const RECENT_SUBJECTS = "log -n 15 --no-merges --format=%s";
 const subjectsFrom = (result: GitResult) => result.exitCode === 0 ? result.stdout.trim() : "";
@@ -308,6 +302,13 @@ step() {
     head -c ${MAX_STEP_OUTPUT_BYTES} "$dir/err" | tr -d '\\000'
     printf '\\0'
   } >> "$dir/steps"
+  return "$code"
+}`;
+
+const TIME_LIMITED_GIT = `git() {
+  timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} git "$@" > "$dir/raw"
+  code=$?
+  cat "$dir/raw"
   return "$code"
 }`;
 
@@ -397,31 +398,58 @@ export const renameBranch = Effect.fn("renameBranch")(function* (repo: SandboxRe
   return { branch };
 });
 
-export const commitStagedChanges = Effect.fn("commitStagedChanges")(function* (repo: SandboxRepo, options: {
-  commitMessage: string;
-  authorName: string;
-  authorEmail: string;
-}) {
-  const branch = yield* namedBranch(repo);
+type CommitChangesStep = "branch" | "head" | "status" | "stage" | "unstage" | "staged" | "commit" | "after";
 
-  yield* stageChanges(repo);
+interface CommitOptions {
+  readonly commitMessage: string;
+  readonly authorName: string;
+  readonly authorEmail: string;
+}
 
-  const stagedFiles = (yield* repo.git("diff --cached --name-only")).output.trim();
-  if (!stagedFiles) return yield* new SandboxNoChangesError({ message: "There are no staged sandbox changes to commit." });
+const commitScript = ({ commitMessage, authorName, authorEmail }: CommitOptions) => {
+  const step = (name: CommitChangesStep, args: string) => `step ${name} ${args}`;
+  const author = `-c user.name=${shellQuote(authorName)} -c user.email=${shellQuote(authorEmail)}`;
+  return `${RECORD_STEPS}
+${TIME_LIMITED_GIT}
+{
+  ${step("branch", "branch --show-current")} &&
+  branch=$(cat "$dir/out") &&
+  ${step("head", "rev-parse HEAD")} &&
+  ${step("status", "status --porcelain")} &&
+  [ -s "$dir/out" ] &&
+  [ -n "$branch" ] &&
+  ${step("stage", STAGE_ALL)} &&
+  ${step("unstage", UNSTAGE_ARTIFACTS)} &&
+  ${step("staged", "diff --cached --name-only")} &&
+  [ -s "$dir/out" ] &&
+  ${step("commit", `${author} commit -m ${shellQuote(commitMessage)}`)} &&
+  ${step("after", "rev-parse HEAD")}
+} || true
+cat "$dir/steps"`;
+};
 
-  const commit = yield* repo.git(
-    [
-      "-c", `user.name=${shellQuote(options.authorName)}`,
-      "-c", `user.email=${shellQuote(options.authorEmail)}`,
-      "commit", "-m", shellQuote(options.commitMessage),
-    ].join(" "),
-    { allowFailure: true },
+export const commitChanges = Effect.fn("commitChanges")(function* (repo: SandboxRepo, options: CommitOptions) {
+  const step = parseSteps<CommitChangesStep>(
+    yield* repo.script(`cd ${shellQuote(repo.path)}`, commitScript(options), undefined, COMMIT_TIMEOUT_SECONDS),
   );
+  const completed = Effect.fnUntraced(function* (name: CommitChangesStep) {
+    const result = step(name);
+    if (!result) return yield* gitFailure("", repo.redact);
+    return (yield* requireSuccess(result, repo.redact)).stdout.trim();
+  });
+  const branch = yield* completed("branch");
+  const head = yield* completed("head");
+  if (!(yield* completed("status"))) return { committed: false, commitSha: head, diagnostics: undefined };
+  if (!branch) return yield* new SandboxGitError({ message: "The sandbox repository is not on a named branch." });
+  for (const name of ["stage", "unstage", "staged"] as const) yield* completed(name);
+
+  const commit = step("commit");
+  if (!commit) return yield* new SandboxNoChangesError({ message: "There are no staged sandbox changes to commit." });
   const diagnostics = repo.redact(commit.output);
   if (commit.exitCode !== 0) {
     return yield* new SandboxGitCommandError({ message: "Git validation or commit hooks rejected the commit.", diagnostics });
   }
-  return { branch, commitSha: yield* headSha(repo), diagnostics: diagnostics || undefined };
+  return { committed: true, commitSha: yield* completed("after"), diagnostics: diagnostics || undefined };
 });
 
 export const inspectRepo = Effect.fn("inspectRepo")(function* (repo: SandboxRepo) {
@@ -452,12 +480,7 @@ const pushScript = (path: string, target?: PushTarget) => {
   return `(
 cd ${shellQuote(path)}
 ${RECORD_STEPS}
-git() {
-  timeout -k 5 ${COMMAND_TIMEOUT_SECONDS} git "$@" > "$dir/raw"
-  code=$?
-  cat "$dir/raw"
-  return "$code"
-}
+${TIME_LIMITED_GIT}
 {
   ${step("branch", "branch --show-current")} &&
   branch=$(cat "$dir/out") &&
