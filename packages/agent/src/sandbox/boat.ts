@@ -53,6 +53,7 @@ const StreamResponse = Schema.Struct({
 export type SandboxStreamSurface = "desktop" | "browser";
 const HostResponse = Schema.Struct({ url: Schema.String });
 const FileResponse = Schema.Struct({ content: Schema.String });
+const WholeFileResponse = Schema.Struct({ encoding: Schema.Literal("base64"), size: Schema.Number, content: Schema.String });
 
 export type BoatMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -104,12 +105,43 @@ function refreshingBoat(base: BoatProvider, ensureFresh: () => Promise<void>): B
   };
 }
 
+const WHOLE_FILE_PATH = /^\/(?:home\/user\/(?!\.autopr\/)|tmp\/)/;
+const FIRST_PIECE_BYTES = 16_384;
+
+function wholeFileBytes(response: unknown) {
+  const file = Option.getOrUndefined(Schema.decodeUnknownOption(WholeFileResponse)(response));
+  if (!file) return undefined;
+  const bytes = Buffer.from(file.content, "base64");
+  return bytes.byteLength === file.size && bytes.toString("base64") === file.content ? new Uint8Array(bytes) : undefined;
+}
+
+function wholeFileBoat(base: BoatProvider): BoatProvider {
+  const { read, readRange } = base.files;
+  if (!readRange) return base;
+  return {
+    ...base,
+    files: {
+      ...base.files,
+      read: async (sandboxId, path) => {
+        if (!WHOLE_FILE_PATH.test(path)) return read(sandboxId, path);
+        const start = await readRange(sandboxId, path, { offset: 0, length: FIRST_PIECE_BYTES });
+        if (start.byteLength < FIRST_PIECE_BYTES) return start;
+        const response = await base.api.request("GET", "/sandboxes/{sandboxId}/files", {
+          params: { sandboxId },
+          query: { path, encoding: "base64" },
+        }).catch(() => undefined);
+        return wholeFileBytes(response) ?? read(sandboxId, path);
+      },
+    },
+  };
+}
+
 const notConnected = new SandboxError({
   reason: new SandboxRefused({ message: "Connect your Boat account in Settings to use Boat sandboxes." }),
 });
 
 const ownerClient = (key: BoatApiKey) =>
-  refreshingBoat(boat({ snapshots: true, get apiKey() { return key.current(); } }), key.ensureFresh);
+  wholeFileBoat(refreshingBoat(boat({ snapshots: true, get apiKey() { return key.current(); } }), key.ensureFresh));
 
 export class BoatApi extends Context.Service<BoatApi, {
   request(method: BoatMethod, path: string, options?: BoatRequest): Effect.Effect<unknown, SandboxError>;
