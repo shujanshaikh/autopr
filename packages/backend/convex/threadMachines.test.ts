@@ -1,6 +1,8 @@
+import { getFunctionName } from "convex/server";
 import { Effect } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import crons from "./crons";
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { AUTOPR_SERVER_ISSUER, AUTOPR_SERVER_SUBJECT } from "./lib/serverIdentity";
@@ -19,6 +21,7 @@ import {
   releaseThreadMachineDeletionInternal,
   reserveThreadSandbox,
   reserveWorktreeInternal,
+  startIdleThreadMachineCleanupInternal,
   touchThreadMachineInternal,
 } from "./threads";
 
@@ -184,6 +187,8 @@ describe("thread machine state", () => {
     expect(thread()).toMatchObject({ sandboxId: "machine-1", sandboxLastActiveAt: idleSince - 1 });
     expect(await handlerOf(listIdleThreadMachinesInternal)(ctx, { now: idleSince + THREAD_MACHINE_IDLE_DELETE_MS, limit: 1 })).toHaveLength(1);
     expect(await claim(ctx, { ...retry, idleSince })).toBe(false);
+    await handlerOf(deferIdleThreadMachineDeletionInternal)(ctx, { ...machine, idleSince, activeAt: idleSince - 1 });
+    expect(thread()).toMatchObject({ sandboxDeletionClaim: { attemptId: "cleanup-1" } });
     expect(await handlerOf(touchThreadMachineInternal)(ctx, machine)).toBe(false);
     await expect(handlerOf(reserveThreadSandbox)(ctx, machine)).rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
 
@@ -238,6 +243,44 @@ describe("thread machine state", () => {
     })).toBe(false);
     await expect(handlerOf(beginGitMutation)(ctx, { threadId: "thread-1", mutationId: "m", action: "commit" }))
       .rejects.toMatchObject({ data: { code: "THREAD_MACHINE_DELETING" } });
+  });
+});
+
+describe("hourly idle machine check", () => {
+  const asleep = (days: number, thread: Record<string, unknown> = {}) =>
+    ({ ...machineThread, sandboxLastActiveAt: Date.now() - days * DAY_MS - 1, ...thread });
+
+  const started = async (...seed: Parameters<typeof context>) => {
+    const { ctx } = await context(...seed);
+    const runAfter = vi.fn(async (_delay: number, _action: Parameters<typeof getFunctionName>[0], _args: Record<string, unknown>) => null);
+    await handlerOf(startIdleThreadMachineCleanupInternal)({ ...ctx, scheduler: { runAfter } }, {});
+    return runAfter.mock.calls.map(([delay, action, args]) => [delay, getFunctionName(action), args]);
+  };
+  const once = [[0, "threadMachineActions:deleteIdleThreadMachines", {}]];
+
+  it("is what the cron runs", () => {
+    expect(crons.crons["delete idle thread machines"]).toMatchObject({
+      name: "threads:startIdleThreadMachineCleanupInternal", schedule: { type: "interval", hours: 1 },
+    });
+  });
+
+  it("starts nothing when no machine is due", async () => {
+    expect(await started([])).toEqual([]);
+    expect(await started(
+      [asleep(29), asleep(6, { threadId: "week", authorId: "week" }), { ...machineThread, threadId: "no-activity" }],
+      [{ authorId: "week", sandboxRetentionDays: 7 }],
+    )).toEqual([]);
+  });
+
+  it("starts the cleanup once, whether one machine is due or many are", async () => {
+    expect(await started([asleep(31)])).toEqual(once);
+    expect(await started([asleep(8)], [{ authorId: "owner", sandboxRetentionDays: 7 }])).toEqual(once);
+    expect(await started([asleep(15)], [{ authorId: "owner", sandboxRetentionDays: 14 }])).toEqual(once);
+    expect(await started(Array.from({ length: 60 }, (_, index) => asleep(31, { threadId: `thread-${index}` })))).toEqual(once);
+  });
+
+  it("starts the cleanup for an entry without a machine, which only the cleanup can clear", async () => {
+    expect(await started([asleep(31, { sandboxId: undefined })])).toEqual(once);
   });
 });
 
