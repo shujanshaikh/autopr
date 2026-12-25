@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
-import { describe, expect, it } from "vite-plus/test";
+import { Effect } from "effect";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   ASSISTANT_PARTS_INLINE_MAX_BYTES,
@@ -8,8 +9,12 @@ import {
   planAssistantSave,
   toolCallHash,
 } from "./lib/assistantPieces";
+import { hashAgentPersistenceToken } from "./lib/agentPersistence";
+import { fakeActionCtx } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { patchAssistantInternal } from "./messages";
+import { r2 } from "./lib/r2";
+import { getAssistantAgentPatchTargetInternal, patchAssistantFromAgent, patchAssistantInternal } from "./messages";
+import { markRunFinishedFromAgentInternal } from "./threads";
 
 type Parts = UIMessage["parts"];
 
@@ -180,10 +185,89 @@ describe("saving an assistant reply", () => {
     ["another thread's reply", { threadId: "thread-2" }, {}, "NOT_FOUND"],
     ["another author's reply", { authorId: "someone-else" }, {}, "NOT_FOUND"],
     ["a user's message", { role: "user" }, {}, "NOT_FOUND"],
+    ["no author", {}, { authorId: undefined }, "NOT_FOUND"],
   ])("without a token is refused for %s", async (_, assistant, args, code) => {
     const { ctx, message } = seeded(assistant);
     await expect(handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], parts: [done(1)], ...args }))
       .rejects.toMatchObject({ data: { code } });
     expect(message().parts).toEqual([]);
+  });
+});
+
+describe("a worker saving its reply", () => {
+  const owner = { authorId: "author-1", projectId: "project-1" };
+  const small = [streaming(100)];
+  const large = [done(ASSISTANT_PARTS_INLINE_MAX_BYTES), streaming(100)];
+  const args = { threadId: "thread-1", assistantMessageId: "assistant-1", persistenceToken: "token", pieces: [] as string[] };
+
+  async function worker(assistant: Record<string, unknown> = {}) {
+    const store = vi.spyOn(r2, "store").mockReset().mockImplementation(async (_ctx, _body, options) => (options as { key: string }).key);
+    const tokenHash = await Effect.runPromise(hashAgentPersistenceToken("token"));
+    const reply = { ...owner, threadId: "thread-1", role: "assistant", parts: [] };
+    const { db, rows } = fakeDb({
+      projects: [owner],
+      threads: [
+        { ...owner, threadId: "thread-1", run: { status: "running", runId: "run-1", assistantMessageId: "assistant-1" } },
+        { ...owner, threadId: "thread-2" },
+      ],
+      messages: [
+        { ...reply, messageId: "assistant-1", agentPersistenceTokenHash: tokenHash, ...assistant },
+        { ...reply, messageId: "assistant-2", agentPersistenceTokenHash: "a-later-turn" },
+      ],
+    });
+    const ctx = fakeActionCtx((name, input) => {
+      if (name === "messages:getAssistantAgentPatchTargetInternal") return handlerOf(getAssistantAgentPatchTargetInternal)({ db }, input as never);
+      if (name === "messages:patchAssistantInternal") return handlerOf(patchAssistantInternal)({ db }, input as never);
+      throw new Error(`Unexpected call to ${name}`);
+    }, null);
+    const send = (input: Partial<typeof args> & { parts: Parts }) => handlerOf(patchAssistantFromAgent)(ctx, { ...args, ...input });
+    const finish = () => handlerOf(markRunFinishedFromAgentInternal)({ db }, {
+      threadId: "thread-1", assistantMessageId: "assistant-1", tokenHash, runId: "run-1", outcome: "succeeded",
+    });
+    return { ctx, rows, send, store, finish };
+  }
+
+  it("looks the author up only when a piece goes to storage", async () => {
+    const { ctx, rows, send, store } = await worker();
+
+    expect(await send({ parts: small })).toEqual({ status: "saved", pieces: [], flushed: 0 });
+    expect(ctx.runQuery).not.toHaveBeenCalled();
+    expect(store).not.toHaveBeenCalled();
+    expect(rows("messages")[0]!.parts).toEqual(small);
+
+    const { pieces } = await send({ parts: large }) as { pieces: string[] };
+    expect(ctx.runQuery).toHaveBeenCalledTimes(1);
+    expect(store.mock.calls.map(([, , options]) => options)).toMatchObject([
+      { key: `assistant-message-parts/author-1/thread-1/assistant-1/${pieces[0]}.json` },
+    ]);
+
+    expect(await send({ pieces, parts: small })).toEqual({ status: "saved", pieces, flushed: 0 });
+    expect(ctx.runQuery).toHaveBeenCalledTimes(1);
+    expect(rows("messages")[0]).toMatchObject({ partsPieces: pieces, parts: small });
+  });
+
+  type Worker = Awaited<ReturnType<typeof worker>>;
+  const refused: Array<[string, { assistant?: Record<string, unknown>; input?: Partial<typeof args>; before?: (worker: Worker) => unknown }]> = [
+    ["a forged token", { input: { persistenceToken: "forged" } }],
+    ["another thread", { input: { threadId: "thread-2" } }],
+    ["a later turn's reply", { input: { assistantMessageId: "assistant-2" } }],
+    ["a reply that does not exist", { input: { assistantMessageId: "missing" } }],
+    ["a user's message", { assistant: { role: "user" } }],
+    ["another author's reply", { assistant: { authorId: "someone-else" } }],
+    ["another project's reply", { assistant: { projectId: "project-2" } }],
+    ["a deleted thread", { before: ({ rows }) => rows("threads").splice(0, 1) }],
+    ["a run that already finished", { before: ({ finish }) => finish() }],
+  ];
+
+  describe.each([["inline", small], ["stored", large]])("with %s parts", (_, parts) => {
+    it.each(refused)("is refused for %s", async (_, { assistant, input, before }) => {
+      const saving = await worker(assistant);
+      await before?.(saving);
+      const messages = structuredClone(saving.rows("messages"));
+
+      await expect(saving.send({ parts, ...input })).rejects.toMatchObject({ data: { code: "AGENT_PERSISTENCE_GRANT_INVALID" } });
+      expect(saving.rows("messages")).toEqual(messages);
+      expect(saving.store).not.toHaveBeenCalled();
+    });
   });
 });
