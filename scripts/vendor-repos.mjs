@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = join(import.meta.dirname, "..");
 
@@ -32,12 +33,19 @@ const vendor = (repo) => {
   if (readVersion(join(dir, repo.vendored)) === version) return;
 
   rmSync(dir, { recursive: true, force: true });
-  console.log(`vendor-repos: cloning ${repo.url} at ${repo.tag(version)} into ${repo.dir}`);
-  execFileSync(
-    "git",
-    ["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", repo.tag(version), repo.url, dir],
-    { stdio: "inherit" },
-  );
+  const tag = repo.tag(version);
+  const clone = ["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag, repo.url, dir];
+  const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root, encoding: "utf8" });
+  if (common.status === 0) {
+    const source = join(common.stdout.trimEnd(), "..", repo.dir);
+    if (source !== dir && readVersion(join(source, repo.vendored)) === version) {
+      const redirect = `url.${pathToFileURL(source).href}.insteadOf=${repo.url}`;
+      if (spawnSync("git", ["-c", redirect, ...clone], { stdio: "ignore" }).status === 0) return;
+    }
+  }
+
+  console.log(`vendor-repos: cloning ${repo.url} at ${tag} into ${repo.dir}`);
+  execFileSync("git", clone, { stdio: "inherit" });
 };
 
 if (process.env.CI || process.env.AUTOPR_SKIP_VENDOR_REPOS) process.exit(0);
