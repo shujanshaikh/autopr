@@ -633,7 +633,7 @@ export const touchThreadMachineInternal = internalMutation({
   })),
 });
 
-const idleMachinesOfOwnersKeeping = Effect.fnUntraced(function* (days: (typeof SHORTER_SANDBOX_RETENTION_DAYS)[number], now: number) {
+const idleMachinesOfOwnersKeeping = Effect.fnUntraced(function* (days: (typeof SHORTER_SANDBOX_RETENTION_DAYS)[number], now: number, limit: number) {
   const idleSince = sandboxIdleSince(now, days);
   const owners = yield* dbRead((db) => db
     .query("userSettings")
@@ -643,28 +643,42 @@ const idleMachinesOfOwnersKeeping = Effect.fnUntraced(function* (days: (typeof S
     .query("threads")
     .withIndex("by_author_sandbox_last_active", (q) =>
       q.eq("authorId", authorId).gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", idleSince))
-    .take(IDLE_MACHINES_PER_OWNER)), { concurrency: "unbounded" });
+    .take(Math.min(limit, IDLE_MACHINES_PER_OWNER))), { concurrency: "unbounded" });
   return threads.flat().map((thread) => ({ thread, idleSince }));
+});
+
+const listIdleThreadMachines = Effect.fnUntraced(function* (now: number, limit: number) {
+  const longest = sandboxIdleSince(now, LONGEST_SANDBOX_RETENTION_DAYS);
+  const pastLongest = yield* dbRead((db) => db
+    .query("threads")
+    .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", longest))
+    .take(limit));
+  const pastShorter = yield* Effect.forEach(SHORTER_SANDBOX_RETENTION_DAYS, (days) => idleMachinesOfOwnersKeeping(days, now, limit));
+  const idle = new Map([...pastLongest.map((thread) => ({ thread, idleSince: longest })), ...pastShorter.flat()]
+    .map((machine) => [machine.thread.threadId, machine]));
+  const overdue = ({ thread, idleSince }: { thread: Doc<"threads">; idleSince: number }) => idleSince - (thread.sandboxLastActiveAt ?? 0);
+  return [...idle.values()]
+    .sort((left, right) => overdue(right) - overdue(left))
+    .slice(0, limit)
+    .map(({ thread, idleSince }) => thread.sandboxId
+      ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, idleSince }
+      : { threadId: thread.threadId, sandboxId: null, idleSince });
 });
 
 export const listIdleThreadMachinesInternal = internalQuery({
   args: { now: v.number(), limit: v.number() },
-  handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    const longest = sandboxIdleSince(args.now, LONGEST_SANDBOX_RETENTION_DAYS);
-    const pastLongest = yield* dbRead((db) => db
-      .query("threads")
-      .withIndex("by_sandbox_last_active", (q) => q.gt("sandboxLastActiveAt", 0).lt("sandboxLastActiveAt", longest))
-      .take(args.limit));
-    const pastShorter = yield* Effect.forEach(SHORTER_SANDBOX_RETENTION_DAYS, (days) => idleMachinesOfOwnersKeeping(days, args.now));
-    const idle = new Map([...pastLongest.map((thread) => ({ thread, idleSince: longest })), ...pastShorter.flat()]
-      .map((machine) => [machine.thread.threadId, machine]));
-    const overdue = ({ thread, idleSince }: { thread: Doc<"threads">; idleSince: number }) => idleSince - (thread.sandboxLastActiveAt ?? 0);
-    return [...idle.values()]
-      .sort((left, right) => overdue(right) - overdue(left))
-      .slice(0, args.limit)
-      .map(({ thread, idleSince }) => thread.sandboxId
-        ? { authorId: thread.authorId, projectId: thread.projectId, threadId: thread.threadId, sandboxId: thread.sandboxId, idleSince }
-        : { threadId: thread.threadId, sandboxId: null, idleSince });
+  handler: (ctx, args) => runQueryHandler(ctx, listIdleThreadMachines(args.now, args.limit)),
+});
+
+export const startIdleThreadMachineCleanupInternal = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: (ctx) => runMutationHandler(ctx, Effect.gen(function* () {
+    const due = yield* listIdleThreadMachines(yield* Clock.currentTimeMillis, 1);
+    if (due.length > 0) {
+      yield* withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.threadMachineActions.deleteIdleThreadMachines, {}));
+    }
+    return null;
   })),
 });
 
