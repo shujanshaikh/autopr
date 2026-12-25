@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useMatches } from '@tanstack/react-router'
 import { AuthKitProvider, useAccessToken, useAuth } from '@workos/authkit-tanstack-react-start/client'
 import { ConvexProviderWithAuth, ConvexReactClient } from 'convex/react'
 import { ThemeProvider } from 'next-themes'
@@ -13,6 +14,13 @@ if (!convexUrl) {
 const convex = new ConvexReactClient(convexUrl)
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  const initialAuth = useMatches({
+    select: (matches) => {
+      for (const { loaderData } of matches) {
+        if (loaderData && 'initialAuth' in loaderData) return loaderData.initialAuth
+      }
+    },
+  })
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -27,6 +35,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthKitProvider
+      initialAuth={initialAuth}
       onSessionExpired={false}
     >
       <ThemeProvider

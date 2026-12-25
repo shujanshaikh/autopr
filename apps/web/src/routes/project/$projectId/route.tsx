@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { PierreDiffWorkerPoolProvider } from "#/components/ai-elements/pierre-diff-view";
 import { AuthGate } from "#/components/auth-gate";
 import { WorkspaceShell } from "#/components/workspace-shell";
+import { signedInPage } from "#/lib/signed-in-page";
 
 function ProjectLayout() {
   const { projectId } = Route.useParams();
@@ -32,4 +33,4 @@ function ProjectLayout() {
   );
 }
 
-export const Route = createFileRoute("/project/$projectId")({ component: ProjectLayout });
+export const Route = createFileRoute("/project/$projectId")({ ...signedInPage, component: ProjectLayout });
