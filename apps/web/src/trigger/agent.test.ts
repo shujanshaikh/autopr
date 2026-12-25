@@ -20,8 +20,6 @@ vi.mock("@trigger.dev/sdk", () => ({
 }));
 const wakes = vi.hoisted(() => [] as unknown[]);
 vi.mock("#/lib/pilot-trigger", () => ({ triggerPilotWake: async (wake: unknown) => void wakes.push(wake) }));
-const subagentWakes = vi.hoisted(() => [] as unknown[]);
-vi.mock("#/lib/subagent-trigger", () => ({ triggerSubagentWake: async (wake: unknown) => void subagentWakes.push(wake) }));
 const scripted = vi.hoisted(() => ({ model: undefined as unknown, selection: undefined as unknown }));
 vi.mock("#/lib/agent-model-server", async () => {
   const { Effect } = await import("effect");
@@ -76,8 +74,8 @@ const finishedTurn = Effect.succeed({ status: "finished" as const });
 type ConvexAnswer = (name: string, args: Record<string, unknown>) => Effect.Effect<unknown, AgentConvexError | PersistenceGrantInvalid>;
 
 const RUN_ENDS = new Set(["threads:markRunFinishedFromAgent", "threads:recordAgentRunIssueFromAgent"]);
-const settled = (wake: string[] = [], crewReports: { crewReportsWaiting?: boolean } = {}): ConvexAnswer => (name) =>
-  Effect.succeed(RUN_ENDS.has(name) ? { autopilot: null, wake, ...crewReports } : null);
+const settled = (wake: string[] = [], reports: { crewReportsWaiting?: boolean; wakeNow?: string[] } = {}): ConvexAnswer => (name) =>
+  Effect.succeed(RUN_ENDS.has(name) ? { autopilot: null, wake, ...reports } : null);
 
 function runServices(answer: ConvexAnswer = settled()) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -173,15 +171,25 @@ describe("settleAgentRun", () => {
     });
   });
 
-  it.effect("wakes every thread the finished turn owes a subagent report", () => {
+  it.effect.each([
+    { deployed: "says which reports have nothing to wait for", wakeNow: ["parent-1"] },
+    { deployed: "is older and does not say", wakeNow: undefined },
+  ])("wakes every thread the turn owes a subagent report when Convex $deployed", ({ wakeNow }) => {
     const owner = { ...options, userId: "owner", organizationId: "org-1" } as AgentTaskOptions;
+    const wake = (threadId: string, now: boolean) => ({
+      id: "autopr-subagent-wake",
+      payload: { threadId, authorId: "owner", organizationId: "org-1" },
+      options: {
+        concurrencyKey: threadId,
+        ...(now ? {} : { debounce: { key: `subagents-${threadId}`, delay: "5s", maxDelay: "30s" } }),
+      },
+    });
     return Effect.gen(function* () {
-      yield* settleAgentRun(owner, run, finishedTurn).pipe(Effect.provide(runServices(settled(["parent-1", "thread-1"])).layer));
-      expect(subagentWakes).toEqual([
-        { threadId: "parent-1", authorId: "owner", organizationId: "org-1" },
-        { threadId: "thread-1", authorId: "owner", organizationId: "org-1" },
-      ]);
-      subagentWakes.length = 0;
+      for (const turn of [finishedTurn, Effect.succeed({ status: "failed" as const, error: failure })]) {
+        triggered.length = 0;
+        yield* settleAgentRun(owner, run, turn).pipe(Effect.provide(runServices(settled(["parent-1", "parent-2"], { wakeNow })).layer));
+        expect(triggered).toEqual([wake("parent-1", wakeNow !== undefined), wake("parent-2", false)]);
+      }
     });
   });
 
