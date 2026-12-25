@@ -386,6 +386,7 @@ const prepareTurn = Effect.fn("prepareAgentTurn")(function* (payload: AgentTaskP
       files: attachments.flatMap(({ image }) => image ? [{ type: "file" as const, mediaType: image.mediaType, data: image.data }] : []),
     },
     partial: stored.partial,
+    questionOptions: model.questionOptions,
     historyOptions: model.historyOptions,
   });
   const instructions = harnessSystemPrompt({

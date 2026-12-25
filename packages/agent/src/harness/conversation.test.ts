@@ -100,6 +100,57 @@ describe("buildConversation", () => {
     expect(sent).toContain("Before.");
     expect(sent).not.toContain("old");
   });
+
+  describe("marking earlier questions for the provider's cache", () => {
+    const questionOptions = { openai: { promptCacheBreakpoint: { mode: "explicit" } } };
+    const sent = (history: UIMessage[], partial: Part[] = [], options: { questionOptions?: typeof questionOptions } = { questionOptions }) => conversationMessages(buildConversation({
+      preamble: "The workspace.",
+      history,
+      request: { text: "Now add a test", context: "Today is Monday.", files: [{ type: "file", mediaType: "image/png", data: "aGk=" }] },
+      partial,
+      ...options,
+    }));
+    const marked = (value: string) => ({ role: "user", content: [{ type: "text", text: value, providerOptions: questionOptions }] });
+    const withMarks = (sentMessages: ReturnType<typeof sent>) => sentMessages.filter((message) => JSON.stringify(message).includes("promptCacheBreakpoint"));
+    const unmarked = (sentMessages: ReturnType<typeof sent>) => sentMessages.map((message) =>
+      message.role === "user" && typeof message.content !== "string" && message.content[0]?.type === "text" && message.content[0].providerOptions
+        ? { role: "user", content: message.content[0].text }
+        : message);
+    const turn = (n: number, steps = 1) => [
+      said(`u${n}`, "user", text(`Question ${n}`)),
+      said(`a${n}`, "assistant", ...Array.from({ length: steps }, (_, index) => step(bash(`c${n}-${index}`, "ls"))).flat(), ...step(text(`Answer ${n}`))),
+    ];
+
+    it("marks the last two earlier questions and nothing else", () => {
+      expect(withMarks(sent([...turn(1), ...turn(2), ...turn(3)]))).toEqual([marked("Question 2"), marked("Question 3")]);
+      expect(withMarks(sent([...turn(1), ...turn(2), ...turn(3)], step(bash("now", "ls"))))).toEqual([marked("Question 2"), marked("Question 3")]);
+    });
+
+    it("marks the only earlier question, and nothing on a thread's first turn", () => {
+      expect(withMarks(sent(turn(1)))).toEqual([marked("Question 1")]);
+      expect(withMarks(sent([]))).toEqual([]);
+    });
+
+    it("marks only questions a summary kept", () => {
+      const summarized = [...turn(1), said("u2", "user", text("Question 2")), said("a2", "assistant", ...step(bash("c2", "ls")), summary({ kept: 1 }), ...step(text("Answer 2")))];
+      expect(withMarks(sent(summarized))).toEqual([]);
+      expect(withMarks(sent([...summarized, ...turn(3)]))).toEqual([marked("Question 3")]);
+      expect(withMarks(sent(turn(1), [...step(bash("now", "ls")), summary({ kept: 1 })]))).toEqual([]);
+    });
+
+    it("marks a question with images and several texts once, at its end", () => {
+      const history = [said("u1", "user", text("Look at this"), { type: "file", mediaType: "image/png", filename: "bug.png", url: "https://r2.test/bug.png" }, text("and fix it"))];
+      expect(withMarks(sent(history))).toEqual([marked("Look at this\n\n[Attached file: bug.png]\n\nand fix it")]);
+    });
+
+    it("changes nothing else in the history, from one turn to the next and after a long turn", () => {
+      const before = [...turn(1), ...turn(2)];
+      const after = [...before, ...turn(3, 22)];
+      expect(unmarked(sent(after))).toEqual(sent(after, [], {}));
+      expect(unmarked(sent(after)).slice(0, sent(before).length - 1)).toEqual(unmarked(sent(before)).slice(0, -1));
+      expect(withMarks(sent(before)).at(-1)).toEqual(withMarks(sent(after))[0]);
+    });
+  });
 });
 
 describe("resuming a turn on a new worker", () => {

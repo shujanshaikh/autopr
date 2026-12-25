@@ -228,13 +228,13 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/v1`;
   const request = globalThis.fetch;
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input);
+    const url = new URL(String(input instanceof Request ? input.url : input).replace("https://api.openai.com/v1", baseUrl));
     if (url.origin !== new URL(baseUrl).origin) throw new Error("Expected the local provider server");
-    return request(input, init);
+    return request(input instanceof Request ? input : url, init);
   });
   vi.stubEnv("ANTHROPIC_BASE_URL", baseUrl);
   vi.stubEnv("AUTOPR_ANTHROPIC_GZIP", "true");
-  vi.stubEnv("OPENAI_BASE_URL", baseUrl);
+  vi.stubEnv("OPENAI_BASE_URL", undefined);
 });
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -243,6 +243,21 @@ afterAll(() => {
 });
 
 const fix = { path: "src/sum.js", edits: [{ oldText: "a - b", newText: "a + b" }] };
+
+const earlierTurn = (n: number, steps = 1) => [
+  { messageId: `user-old-${n}`, role: "user", parts: [{ type: "text", text: `Question ${n}` }] },
+  { messageId: `assistant-old-${n}`, role: "assistant", parts: [
+    ...Array.from({ length: steps }, (_, index) => [
+      { type: "step-start" },
+      { type: "tool-bash", toolCallId: `call_${n}_${index}`, state: "output-available", input: { command: "ls" }, output: { ok: true, text: `listing ${n} ${index}` } },
+    ]).flat(),
+    { type: "step-start" },
+    { type: "text", text: `Answer ${n}` },
+  ] },
+];
+const BREAKPOINT = "prompt_cache_breakpoint";
+const markedQuestion = (text: string) => ({ role: "user", content: [{ type: "input_text", text, [BREAKPOINT]: { mode: "explicit" } }] });
+const withoutBreakpoints = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field: unknown) => key === BREAKPOINT ? undefined : field)) as unknown[];
 
 describe("a turn against each provider's API", () => {
   it.live("calls Anthropic with the vault key, and its tools change a real checkout", () => Effect.gen(function* () {
@@ -410,11 +425,13 @@ describe("a turn against each provider's API", () => {
       });
       try {
         scripts.openai = [openaiTool("call_1", "bash", { command: "echo plan-run" }), openaiText("Done.")];
-        const run = services(session, rows);
+        const run = services(session, [...earlierTurn(1), ...earlierTurn(2), ...rows]);
         const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra", chatGPTSessionId: "plan" });
         yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(run.layer));
         expect(seen).toHaveLength(2);
         for (const { headers, body } of seen) {
+          expect(JSON.stringify(body.input)).toContain("Question 2");
+          expect(JSON.stringify(body)).not.toContain(BREAKPOINT);
           expect(headers.authorization).toBe("Bearer plan-token");
           expect(body).toMatchObject({ stream: true, store: false, tools: [{ type: "namespace", name: "autopr" }] });
           expect(body.input).toContainEqual(expect.objectContaining({ role: "developer" }));
@@ -483,6 +500,70 @@ describe("a turn against each provider's API", () => {
       { type: "apply_patch_call_output", call_id: "call_0", status: "completed", output: "Updated src/sum.js." },
       { role: "assistant", content: "Renamed." },
     ]));
+  }), 60_000);
+
+  it.live("lets the next turn read OpenAI's cache up to the question before last, also after 22 steps", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-test-openai-0008").pipe(Effect.provide(fakeWorkOSLayer));
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra" });
+    const before = [...earlierTurn(1), ...earlierTurn(2)];
+    scripts.openai = [openaiTool("call_now", "bash", { command: "ls" }), openaiText("Done."), openaiText("Done.")];
+
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...before, ...rows]).layer));
+    yield* streamAgentTurn(turn, "run-2").pipe(Effect.provide(services(session, [...before, ...earlierTurn(3, 22), ...rows]).layer));
+
+    expect(seen).toHaveLength(3);
+    const [first, second, next] = seen.map((request) => request.body.input as Array<Record<string, unknown>>);
+    const marked = (input: unknown[] | undefined) => input?.filter((item) => JSON.stringify(item).includes(BREAKPOINT));
+    expect(marked(first)).toEqual([markedQuestion("Question 1"), markedQuestion("Question 2")]);
+    expect(marked(second)).toEqual(marked(first));
+    expect(marked(next)).toEqual([markedQuestion("Question 2"), markedQuestion("Question 3")]);
+    expect(JSON.stringify(first!.at(-1))).toContain("sum() subtracts");
+    const history = withoutBreakpoints(first).slice(0, -1);
+    expect(withoutBreakpoints(second).slice(0, history.length)).toEqual(history);
+    expect(withoutBreakpoints(next).slice(0, history.length)).toEqual(history);
+  }), 60_000);
+
+  it.live("sends GPT-5.5 no cache breakpoint, which it would refuse", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-test-openai-0009").pipe(Effect.provide(fakeWorkOSLayer));
+    scripts.openai = [openaiText("Done.")];
+
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.5" });
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...earlierTurn(1), ...earlierTurn(2), ...rows]).layer));
+
+    expect(seen).toHaveLength(1);
+    expect(JSON.stringify(seen[0]!.body.input)).toContain("Question 2");
+    expect(JSON.stringify(seen[0]!.body)).not.toContain(BREAKPOINT);
+  }), 60_000);
+
+  it.live("asks GPT for a summary without a cache breakpoint, and marks only the questions it kept", () => Effect.gen(function* () {
+    resetFakeVault();
+    seen.length = 0;
+    const repo = repository();
+    const session = yield* Effect.promise(() => hostSession(repo));
+    yield* saveHarnessKey("owner", "openai", "sk-test-openai-0010").pipe(Effect.provide(fakeWorkOSLayer));
+    const long = Array.from({ length: 12 }, (_, index) => [
+      { messageId: `user-long-${index}`, role: "user", parts: [{ type: "text", text: `Read log ${index}. ${"x".repeat(80_000)}` }] },
+      { messageId: `assistant-long-${index}`, role: "assistant", parts: [{ type: "step-start" }, { type: "text", text: "Read it." }] },
+    ]).flat();
+    scripts.openai = [openaiText("## Goal\nFix sum()."), openaiText("Done.")];
+
+    const turn = payload(repo, { provider: "openai", modelId: "gpt-5.6-terra" });
+    yield* streamAgentTurn(turn, "run-1").pipe(Effect.provide(services(session, [...long, ...earlierTurn(1), ...rows]).layer));
+
+    expect(seen).toHaveLength(2);
+    const [summary, reply] = seen.map((request) => request.body);
+    expect(JSON.stringify(summary)).toContain("You are a context summarization assistant");
+    expect(JSON.stringify(summary)).not.toContain(BREAKPOINT);
+    expect(JSON.stringify(reply!.input)).toContain("Fix sum().");
+    expect((reply!.input as unknown[]).filter((item) => JSON.stringify(item).includes(BREAKPOINT))).toEqual([markedQuestion("Question 1")]);
   }), 60_000);
 
   it.live("ends the turn on a rejected key with the provider's message as the run issue", () => Effect.gen(function* () {
