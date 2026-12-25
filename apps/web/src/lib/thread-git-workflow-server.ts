@@ -36,7 +36,7 @@ import {
 import { GithubApi, GithubConnectionError } from "#/lib/github-api";
 import { currentUserGithubToken, GithubAccount, safeErrorMessage } from "#/lib/github-oauth-server";
 import {
-  commitStagedChanges,
+  commitChanges,
   inspectRepo,
   openSandboxRepo,
   prepareCommit,
@@ -279,30 +279,21 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
         return { commitMessage, diagnostics, summary: "Validation and Git checks passed" };
       }),
       commit: Effect.fnUntraced(function* (checkpoint) {
-        const inspected = yield* inspectRepo(repo);
         const branch = checkpoint.branch ?? expectedBranch;
         const commitMessage = checkpoint.commitMessage ?? operation.commitMessage ?? fallbackTitle;
-        let commitSha = inspected.commitSha;
-        let diagnostics: string | undefined;
-        let status: "succeeded" | "skipped" = "skipped";
-        if (inspected.hasChanges) {
-          const result = yield* commitStagedChanges(repo, {
-            commitMessage,
-            authorName: access.author.name,
-            authorEmail: access.author.email,
-          });
-          commitSha = result.commitSha;
-          diagnostics = result.diagnostics;
-          status = "succeeded";
-        }
+        const { committed, commitSha, diagnostics } = yield* commitChanges(repo, {
+          commitMessage,
+          authorName: access.author.name,
+          authorEmail: access.author.email,
+        });
         yield* convex.mutation(api.threads.markChangesCommitted, { threadId, status: "committed", branch, commitSha });
         return {
-          status,
+          status: committed ? "succeeded" : "skipped",
           branch,
           commitSha,
           commitMessage,
           diagnostics,
-          summary: status === "skipped" ? `Reused commit ${commitSha.slice(0, 7)}` : `Committed files as ${commitSha.slice(0, 7)}`,
+          summary: committed ? `Committed files as ${commitSha.slice(0, 7)}` : `Reused commit ${commitSha.slice(0, 7)}`,
         };
       }),
       push: Effect.fnUntraced(function* (checkpoint) {

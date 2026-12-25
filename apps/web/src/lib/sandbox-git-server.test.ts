@@ -18,7 +18,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitStagedChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch, type SandboxRepo } from "./sandbox-git-server";
+import { commitChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch, type SandboxRepo } from "./sandbox-git-server";
 import { readThreadGitStatus } from "./thread-git-status-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
@@ -87,30 +87,6 @@ function fakeSandbox(reply: (command: string, options: { cwd: string; stdin?: st
 
 const openWorktree = openSandboxRepo({ sandboxId: "sandbox-1", path: worktree });
 
-describe("sandbox commits", () => {
-  it.effect("never stages the workspace artifacts directory, even after an agent force-added it", () => {
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "autopr/fix-git-actions\n" };
-      if (command === "git diff --cached --name-only") return { stdout: "apps/web/src/app.tsx\n" };
-      if (command === "git rev-parse HEAD") return { stdout: `${"b".repeat(40)}\n` };
-      return {};
-    });
-    return Effect.gen(function* () {
-      yield* commitStagedChanges(yield* openWorktree, {
-        commitMessage: "fix(web): repair worktree commits",
-        authorName: "Ada Lovelace",
-        authorEmail: "ada@example.com",
-      });
-      const commands = sandbox.commands.map(({ command }) => command);
-      const add = commands.indexOf("git add --all -- . ':(exclude).autopr/artifacts'");
-      const reset = commands.indexOf("git reset -q -- '.autopr/artifacts'");
-      assert.isAtLeast(add, 0);
-      assert.isAbove(reset, add);
-      assert.isBelow(reset, commands.findIndex((command) => command.startsWith("git -c")));
-    }).pipe(Effect.provide(sandbox.layer()));
-  });
-});
-
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8" });
 
@@ -142,6 +118,167 @@ function prepare(path: string, env: Record<string, string> = {}) {
     Effect.provide(sandbox.layer()),
   );
 }
+
+const commitMachine = Effect.map(committedRepo, (path) => {
+  const at = (name: string) => join(path, ".git", name);
+  mkdirSync(at("bin"));
+  const script = (name: string, body: string) => writeFileSync(at(name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const write = (name: string, contents: string) => writeFileSync(join(path, name), contents);
+  const read = (...args: string[]) => git(path, ...args).trim();
+  const commit = (options: { env?: Record<string, string>; loseReply?: boolean } = {}) => {
+    const sandbox = fakeSandbox((command, { cwd }) => {
+      const result = spawnSync("sh", ["-c", command], {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${at("bin")}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...options.env },
+      });
+      if (options.loseReply) throw new Error("connection lost");
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+    });
+    const sentOne = () => Effect.sync(() => assert.strictEqual(sandbox.commands.length, 1));
+    return openSandboxRepo({ sandboxId: "sandbox-1", path }).pipe(
+      Effect.flatMap((repo) => commitChanges(repo, {
+        commitMessage: "fix: it's $(id) \"quoted\" `x`\n\nbody",
+        authorName: "Ada O'Neil",
+        authorEmail: "ada@example.com",
+      })),
+      Effect.tap(sentOne),
+      Effect.tapError(sentOne),
+      Effect.provide(sandbox.layer()),
+    );
+  };
+  return { path, at, script, write, read, commit, commits: () => Number(read("rev-list", "--count", "HEAD")) };
+});
+
+describe("commitChanges", () => {
+  it.effect("commits every change but the artifacts with one command, whatever the files are called", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    const names = ["-dash.txt", "line\nbreak.txt", "quote's \"two\".txt", "späce ü.txt"];
+    machine.write("app.ts", "two\n");
+    for (const name of names) machine.write(name, "new\n");
+    mkdirSync(join(machine.path, ".autopr/artifacts"), { recursive: true });
+    machine.write(".autopr/artifacts/shot.txt", "shot\n");
+    git(machine.path, "add", "-f", ".autopr/artifacts/shot.txt");
+
+    const result = yield* machine.commit();
+
+    assert.isTrue(result.committed);
+    assert.strictEqual(result.commitSha, machine.read("rev-parse", "HEAD"));
+    assert.include(result.diagnostics, "5 files changed");
+    assert.sameMembers(git(machine.path, "show", "--format=", "--name-only", "-z").split("\0").filter(Boolean), ["app.ts", ...names]);
+    assert.strictEqual(
+      machine.read("log", "-1", "--format=%an <%ae> %cn <%ce>%n%B"),
+      "Ada O'Neil <ada@example.com> Ada O'Neil <ada@example.com>\nfix: it's $(id) \"quoted\" `x`\n\nbody",
+    );
+    assert.strictEqual(machine.read("status", "--porcelain"), "?? .autopr/");
+  }).pipe(Effect.scoped));
+
+  it.effect("commits a file whose whole name is a space", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write(" ", "new\n");
+    assert.isTrue((yield* machine.commit()).committed);
+    assert.strictEqual(git(machine.path, "show", "--format=", "--name-only", "-z"), " \0");
+  }).pipe(Effect.scoped));
+
+  it.effect("fails when the artifacts are the only change", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    mkdirSync(join(machine.path, ".autopr/artifacts"), { recursive: true });
+    machine.write(".autopr/artifacts/shot.txt", "shot\n");
+    const failure = yield* Effect.flip(machine.commit());
+    assert.strictEqual(failure._tag, "SandboxNoChangesError");
+    assert.strictEqual(machine.commits(), 1);
+  }).pipe(Effect.scoped));
+
+  it.effect("reuses the current commit of a clean repository, even when Git prints warnings", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    const reused = { committed: false, commitSha: machine.read("rev-parse", "HEAD"), diagnostics: undefined };
+    assert.deepStrictEqual(yield* machine.commit(), reused);
+    assert.deepStrictEqual(yield* machine.commit({ env: { GIT_TRACE: "1" } }), reused);
+    git(machine.path, "checkout", "-q", "--detach");
+    assert.deepStrictEqual(yield* machine.commit(), reused);
+  }).pipe(Effect.scoped));
+
+  it.effect("refuses a detached HEAD with changes and stages nothing", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    git(machine.path, "checkout", "-q", "--detach");
+    const failure = yield* Effect.flip(machine.commit());
+    assert.strictEqual(failure._tag, "SandboxGitError");
+    assert.strictEqual(failure.message, "The sandbox repository is not on a named branch.");
+    assert.deepStrictEqual(staged(machine.path), []);
+  }).pipe(Effect.scoped));
+
+  it.effect("commits on whichever branch is checked out", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    git(machine.path, "checkout", "-qb", "other");
+    const { commitSha } = yield* machine.commit();
+    assert.strictEqual(machine.read("rev-parse", "refs/heads/other"), commitSha);
+    assert.notStrictEqual(machine.read("rev-parse", "refs/heads/autopr/fix"), commitSha);
+  }).pipe(Effect.scoped));
+
+  it.effect("reports a hook that refuses, with a secret it prints redacted", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    machine.script("hooks/pre-commit", "echo API_TOKEN=abcdef123; echo 'lint failed' >&2; exit 3");
+    const failure = yield* Effect.flip(machine.commit());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Git validation or commit hooks rejected the commit.");
+    assert.strictEqual(failure._tag === "SandboxGitCommandError" && failure.diagnostics, "API_TOKEN=[REDACTED]\nlint failed");
+    assert.strictEqual(machine.commits(), 1);
+  }).pipe(Effect.scoped));
+
+  it.effect("returns the commit that the hooks leave behind", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    machine.script("hooks/pre-commit", "echo formatted > app.ts; git add app.ts");
+    machine.script("hooks/post-commit", "[ -e .git/amended ] || { touch .git/amended; git commit -q --amend --no-verify -m amended; }");
+    const { commitSha } = yield* machine.commit();
+    assert.strictEqual(machine.read("rev-parse", "HEAD"), commitSha);
+    assert.strictEqual(machine.read("log", "-1", "--format=%s"), "amended");
+    assert.strictEqual(machine.read("show", "HEAD:app.ts"), "formatted");
+    assert.strictEqual(machine.read("status", "--porcelain"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("stops a hook at the time limit, reports what it printed, and can commit afterwards", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    const realTimeout = execFileSync("which", ["timeout"], { encoding: "utf8" }).trim();
+    machine.write("app.ts", "two\n");
+    machine.script("bin/timeout", `echo "$1 $2 $3" >> .git/limits\nshift 3\ncase " $* " in *" commit "*) set -- ${realTimeout} -k 5 2 "$@" ;; esac\nexec "$@"`);
+    machine.script("hooks/pre-commit", "echo started; sleep 30");
+    const failure = yield* Effect.flip(machine.commit());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure._tag === "SandboxGitCommandError" && failure.diagnostics, "started");
+    assert.deepStrictEqual(readFileSync(machine.at("limits"), "utf8").trim().split("\n"), Array(7).fill("-k 5 120"));
+    assert.strictEqual(machine.commits(), 1);
+
+    rmSync(machine.at("hooks/pre-commit"));
+    assert.isTrue((yield* machine.commit()).committed);
+  }).pipe(Effect.scoped));
+
+  it.effect("fails with only the message of the Git command that failed", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    machine.write(".git/index.lock", "");
+    const failure = yield* Effect.flip(machine.commit());
+    assert.strictEqual(failure._tag, "SandboxGitError");
+    assert.match(failure.message, /^fatal: Unable to create '.*index\.lock': File exists\./);
+    assert.strictEqual(machine.commits(), 1);
+  }).pipe(Effect.scoped));
+
+  it.effect("reuses the commit when the connection was lost after it was made", () => Effect.gen(function* () {
+    const machine = yield* commitMachine;
+    machine.write("app.ts", "two\n");
+    assert.strictEqual((yield* Effect.flip(machine.commit({ loseReply: true })))._tag, "SandboxError");
+    assert.strictEqual(machine.commits(), 2);
+    assert.deepStrictEqual(yield* machine.commit(), {
+      committed: false,
+      commitSha: machine.read("rev-parse", "HEAD"),
+      diagnostics: undefined,
+    });
+    assert.strictEqual(machine.commits(), 2);
+  }).pipe(Effect.scoped));
+});
 
 describe("prepareCommit", () => {
   it.effect("stages everything but the artifacts and reads the change in one sandbox command, whatever the files are called", () => Effect.gen(function* () {

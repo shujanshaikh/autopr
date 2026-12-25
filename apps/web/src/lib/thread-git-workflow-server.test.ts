@@ -156,11 +156,12 @@ const worktree = Effect.acquireRelease(
   (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 );
 
-const localSandbox = Layer.mock(Sandboxes)({
+const localSandbox = (onCommand: () => void) => Layer.mock(Sandboxes)({
   connect: () => Effect.succeed({
     sandbox: { id: "sandbox-1" } as SandboxHandle,
     sdk: {
       run: async (command: string, options: { cwd: string }) => {
+        onCommand();
         const result = spawnSync("sh", ["-c", command], { cwd: options.cwd, encoding: "utf8" });
         return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
       },
@@ -253,15 +254,21 @@ describe("runThreadGitWorkflow", () => {
     },
   );
 
-  const commitWorktree = Effect.fnUntraced(function* (path: string, beforeValidate: () => void) {
+  const commitWorktree = Effect.fnUntraced(function* (path: string, beforeValidate: () => void, phaseResults: unknown[] = []) {
     const failures: unknown[] = [];
+    const commit: { commands: number; result?: unknown } = { commands: 0 };
+    let running: unknown;
     const convex = fakeConvex({
-      "threads:beginGitOperation": () => ({ acquired: true, operation: { ...operation, commitMessage: "fix: widget" } }),
+      "threads:beginGitOperation": () => ({ acquired: true, operation: { ...operation, phaseResults, commitMessage: "fix: widget" } }),
       "threads:startGitOperationPhase": ({ phase }) => {
+        running = phase;
         if (phase === "validate") beforeValidate();
         return null;
       },
-      "threads:completeGitOperationPhase": () => null,
+      "threads:completeGitOperationPhase": ({ result }) => {
+        if (running === "commit") commit.result = result;
+        return null;
+      },
       "threads:markChangesCommitted": () => null,
       "threads:completeGitOperation": () => null,
       "threads:failGitOperation": ({ failure }) => {
@@ -272,17 +279,34 @@ describe("runThreadGitWorkflow", () => {
       "threads:getGitOperation": () => operation,
     });
     const response = yield* commitThread({ ...thread, worktreePath: path }).pipe(
-      Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), localSandbox)),
+      Effect.provide(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), localSandbox(() => {
+        if (running === "commit") commit.commands += 1;
+      }))),
     );
-    return { status: response.status, failures };
+    return { status: response.status, failures, commit };
   });
 
   it.effect("commits the validated changes", () => Effect.gen(function* () {
     const path = yield* worktree;
     const result = yield* commitWorktree(path, () => writeFileSync(join(path, "widget.ts"), "two\n"));
-    assert.deepStrictEqual(result, { status: 200, failures: [] });
+    expect(result).toMatchObject({
+      status: 200,
+      failures: [],
+      commit: { commands: 1, result: { status: "succeeded", summary: `Committed files as ${git(path, "rev-parse", "HEAD").slice(0, 7)}` } },
+    });
     assert.strictEqual(git(path, "log", "--format=%s"), "fix: widget\nbase\n");
     assert.strictEqual(git(path, "status", "--porcelain"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("reuses the commit when a retry finds the changes already committed", () => Effect.gen(function* () {
+    const path = yield* worktree;
+    const done = [{ phase: "branch", status: "succeeded" }, { phase: "validate", status: "succeeded" }];
+    expect(yield* commitWorktree(path, () => {}, done)).toMatchObject({
+      status: 200,
+      failures: [],
+      commit: { commands: 1, result: { status: "skipped", summary: `Reused commit ${git(path, "rev-parse", "HEAD").slice(0, 7)}` } },
+    });
+    assert.strictEqual(git(path, "log", "--format=%s"), "base\n");
   }).pipe(Effect.scoped));
 
   it.effect("refuses in the validate phase with a code and message for each problem", () => Effect.gen(function* () {
