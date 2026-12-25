@@ -1,6 +1,7 @@
 import { vi } from "vite-plus/test";
 
 vi.mock("@tanstack/react-start/server-only", () => ({}));
+vi.mock("#/lib/harness-text-server", () => ({ generateHarnessText: vi.fn() }));
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,10 +15,12 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from "effect";
 import { HttpServerRequest } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { ConvexServer } from "./convex-server";
 import { GithubApi, GithubConnectionError } from "./github-api";
 import { GithubAccount } from "./github-oauth-server";
+import { generateHarnessText } from "./harness-text-server";
 import { threadGitLock } from "./thread-git-mutation-server";
 import { runThreadGitWorkflow } from "./thread-git-workflow-server";
 import { WorkOSClient } from "./workos-client";
@@ -329,4 +332,170 @@ describe("runThreadGitWorkflow", () => {
       failures: [{ phase: "validate", code: "BRANCH_CHANGED", message: "The thread branch changed during the operation." }],
     });
   }).pipe(Effect.scoped));
+});
+
+describe("creating the pull request", () => {
+  const settings = { commitStyle: "auto", commitInstructions: "", branchNaming: "auto", branchInstructions: "" };
+  const generated = JSON.stringify({ title: "Fix the widget", body: "It works again." });
+  const uploaded = [{ fileName: "home.png", url: "https://autopr.test/home.png" }];
+  const pictures = "\n\n## Screenshots\n\n![home.png](https://autopr.test/home.png)";
+
+  const sandbox = Layer.mock(Sandboxes)({
+    connect: () => Effect.succeed({
+      sandbox: { id: "sandbox-1" } as SandboxHandle,
+      sdk: {
+        run: async (command: string) => ({
+          exitCode: 0,
+          stdout: command.includes("rev-list --count") ? "1\n" : command.includes("%h %s") ? "abc1234 fix: repair the widget\n" : "",
+        }),
+        files: { write: async () => {}, remove: async () => {} },
+      } as unknown as SdkSandboxHandle,
+    }),
+  });
+
+  function ship(options: {
+    text?: Effect.Effect<string, Error>;
+    upload?: Effect.Effect<typeof uploaded, Error>;
+    settings?: Effect.Effect<typeof settings, Error>;
+    supplied?: { pullRequestTitle: string; pullRequestBody: string };
+  }) {
+    const events: string[] = [];
+    const created: Array<{ title: string; body: string | undefined }> = [];
+    const failures: unknown[] = [];
+    const tracked = <A>(name: string, effect: Effect.Effect<A, Error>) => Effect.suspend(() => {
+      events.push(`${name} started`);
+      return Effect.onExit(effect, (exit) => Effect.sync(() => {
+        events.push(`${name} ${Exit.isSuccess(exit) ? "finished" : Exit.hasInterrupts(exit) ? "stopped" : "failed"}`);
+      }));
+    });
+    vi.mocked(generateHarnessText).mockImplementation(() =>
+      tracked("text", options.text ?? Effect.succeed(generated)) as unknown as ReturnType<typeof generateHarnessText>);
+    const pending = {
+      ...operation,
+      requestedAction: "create_pr",
+      phaseResults: ["branch", "validate", "push"].map((phase) => ({ phase, status: "succeeded" })),
+      ...options.supplied,
+    };
+    const convex = fakeConvex({
+      "threads:beginGitOperation": () => ({ acquired: true, operation: pending }),
+      "threads:startGitOperationPhase": () => null,
+      "threads:completeGitOperationPhase": () => null,
+      "threads:completeGitOperation": () => null,
+      "threads:markPullRequestCreated": () => null,
+      "threads:getGitOperation": () => pending,
+      "threads:releaseGitOperationLease": () => null,
+      "threads:failGitOperation": ({ failure }) => {
+        failures.push(failure);
+        return null;
+      },
+      "userSettings:get": () => tracked("settings", options.settings ?? Effect.succeed(settings)),
+      "recordingArtifactActions:uploadScreenshots": () => tracked("upload", options.upload ?? Effect.succeed(uploaded)),
+    });
+    const github = Layer.mock(GithubApi)({
+      userIdentity: () => Effect.succeed({ username: "ada-gh", name: "Ada", email: "ada@example.com" }),
+      requireWriteAccess: () => Effect.void,
+      pullRequestForBranch: () => Effect.succeed(undefined),
+      createPullRequest: (_token, _owner, _repo, { title, body, head, base }) => Effect.sync(() => {
+        events.push("pull request created");
+        created.push({ title, body });
+        return { id: 1, number: 7, title, htmlUrl: "https://github.test/acme/widget/pull/7", headRef: head, baseRef: base };
+      }),
+    });
+    const run = runAction(thread, "create_pr").pipe(
+      Effect.provide(Layer.mergeAll(workflowLayer(convex.layer, Option.some({ email: "ada@example.com" }), sandbox), github)),
+    );
+    return { run, events, created, failures, names: convex.names };
+  }
+
+  it.effect.each(["text", "upload"] as const)(
+    "writes the text while the screenshots upload, and waits for both when the %s ends last",
+    (last) => Effect.gen(function* () {
+      const started = { text: yield* Deferred.make<void>(), upload: yield* Deferred.make<void>() };
+      const release = { text: yield* Deferred.make<void>(), upload: yield* Deferred.make<void>() };
+      const held = (name: "text" | "upload") =>
+        Deferred.succeed(started[name], undefined).pipe(Effect.andThen(Deferred.await(release[name])));
+      const { run, events, created } = ship({
+        text: Effect.as(held("text"), generated),
+        upload: Effect.as(held("upload"), uploaded),
+      });
+      const running = yield* Effect.forkChild(run);
+      yield* Deferred.await(started.text);
+      yield* Deferred.await(started.upload);
+      const first = last === "text" ? "upload" : "text";
+      yield* Deferred.succeed(release[first], undefined);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(events, ["settings started", "settings finished", "text started", "upload started", `${first} finished`]);
+      yield* Deferred.succeed(release[last], undefined);
+      assert.strictEqual((yield* Fiber.join(running)).status, 200);
+      assert.deepStrictEqual(events.slice(5), [`${last} finished`, "pull request created"]);
+      assert.deepStrictEqual(created, [{ title: "Fix the widget", body: `It works again.${pictures}` }]);
+    }),
+  );
+
+  it.effect("opens the pull request without pictures when the upload fails", () => Effect.gen(function* () {
+    const { run, events, created } = ship({ upload: Effect.fail(new Error("The upload failed.")) });
+    assert.strictEqual((yield* run).status, 200);
+    assert.include(events, "upload failed");
+    assert.deepStrictEqual(created, [{ title: "Fix the widget", body: "It works again." }]);
+  }));
+
+  it.effect("opens the pull request without pictures when the upload takes 30 seconds", () => Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const { run, events, created } = ship({ upload: Effect.andThen(Deferred.succeed(started, undefined), Effect.never) });
+    const running = yield* Effect.forkChild(run);
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("29 seconds");
+    assert.deepStrictEqual(created, []);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* Fiber.join(running)).status, 200);
+    assert.deepStrictEqual(events.slice(-2), ["upload stopped", "pull request created"]);
+    assert.deepStrictEqual(created, [{ title: "Fix the widget", body: "It works again." }]);
+  }));
+
+  it.effect("keeps the pictures and falls back to the commits when the text model fails during the upload", () => Effect.gen(function* () {
+    const uploading = yield* Deferred.make<void>();
+    const { run, events, created } = ship({
+      text: Effect.andThen(Deferred.await(uploading), Effect.fail(new Error("The model is overloaded."))),
+      upload: Deferred.succeed(uploading, undefined).pipe(Effect.andThen(Effect.sleep("1 second")), Effect.as(uploaded)),
+    });
+    const running = yield* Effect.forkChild(run);
+    yield* Deferred.await(uploading);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* Fiber.join(running)).status, 200);
+    assert.deepStrictEqual(events.slice(-3), ["text failed", "upload finished", "pull request created"]);
+    assert.deepStrictEqual(created, [{
+      title: "fix: repair the widget",
+      body: `## Summary\n- fix: repair the widget\n\n## Testing\n- Not run (not provided)${pictures}`,
+    }]);
+  }));
+
+  it.effect("uploads and opens nothing when the Git conventions cannot be read", () => Effect.gen(function* () {
+    const { run, events, failures } = ship({ settings: Effect.andThen(Effect.yieldNow, Effect.fail(new Error("Could not read your settings."))) });
+    assert.strictEqual((yield* run).status, 500);
+    assert.deepStrictEqual(events, ["settings started", "settings failed"]);
+    expect(failures).toMatchObject([{ phase: "pull_request", message: "Could not read your settings." }]);
+  }));
+
+  it.effect("uses supplied text without reading the conventions or calling the model", () => Effect.gen(function* () {
+    const { run, events, created } = ship({ supplied: { pullRequestTitle: "My title", pullRequestBody: "My text." } });
+    assert.strictEqual((yield* run).status, 200);
+    assert.deepStrictEqual(events, ["upload started", "upload finished", "pull request created"]);
+    assert.deepStrictEqual(created, [{ title: "My title", body: `My text.${pictures}` }]);
+  }));
+
+  it.effect("stops the text and the upload when the workflow is stopped", () => Effect.gen(function* () {
+    const writing = yield* Deferred.make<void>();
+    const uploading = yield* Deferred.make<void>();
+    const { run, events, created, names } = ship({
+      text: Effect.andThen(Deferred.succeed(writing, undefined), Effect.never),
+      upload: Effect.andThen(Deferred.succeed(uploading, undefined), Effect.never),
+    });
+    const running = yield* Effect.forkChild(run);
+    yield* Deferred.await(writing);
+    yield* Deferred.await(uploading);
+    yield* Fiber.interrupt(running);
+    assert.sameMembers(events.slice(-2), ["text stopped", "upload stopped"]);
+    assert.deepStrictEqual(created, []);
+    assert.strictEqual(names().at(-1), "threads:releaseGitOperationLease");
+  }));
 });

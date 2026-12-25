@@ -351,9 +351,9 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
           : yield* findOpenPullRequest;
         let status: "succeeded" | "skipped" = "skipped";
         if (!pull) {
-          const content = operation.pullRequestTitle && operation.pullRequestBody
-            ? { title: operation.pullRequestTitle, body: operation.pullRequestBody }
-            : yield* generatePullRequestContent({
+          const writeContent = operation.pullRequestTitle && operation.pullRequestBody
+            ? Effect.succeed({ title: operation.pullRequestTitle, body: operation.pullRequestBody })
+            : generatePullRequestContent({
                 ...metadataContext,
                 conventions: yield* userGitConventions,
                 baseBranch: prBaseBranch,
@@ -364,11 +364,12 @@ export const runThreadGitWorkflow = Effect.fn("runThreadGitWorkflow")(function* 
                 template: context.template,
                 baseSubjects: context.baseSubjects,
               });
-          const screenshots = yield* convex.action(api.recordingArtifactActions.uploadScreenshots, { projectId, threadId }).pipe(
+          const uploadScreenshots = convex.action(api.recordingArtifactActions.uploadScreenshots, { projectId, threadId }).pipe(
             Effect.timeout(SCREENSHOT_UPLOAD_TIMEOUT),
             Effect.catch((error) =>
               Effect.logWarning("Could not attach screenshots to the pull request", error).pipe(Effect.as([]))),
           );
+          const [content, screenshots] = yield* Effect.all([writeContent, uploadScreenshots], { concurrency: "unbounded" });
           const created = yield* Effect.result(github.createPullRequest(token, project.repoOwner, project.repoName, {
             title: operation.pullRequestTitle ?? content.title,
             head: head.reference,
