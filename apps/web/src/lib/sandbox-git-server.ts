@@ -36,7 +36,7 @@ export class SandboxGitError extends Schema.TaggedError<SandboxGitError>()("Sand
 
 export type GitCommandFailure = SandboxGitConflictError | SandboxGitCommandError | SandboxGitError | SandboxError;
 
-const COMMAND_TIMEOUT_SECONDS = 120;
+export const COMMAND_TIMEOUT_SECONDS = 120;
 const SCRIPT_TIMEOUT_SECONDS = 300;
 const HELPER_TIMEOUT_SECONDS = 30;
 const PUSH_TIMEOUT_SECONDS = 5 * COMMAND_TIMEOUT_SECONDS + HELPER_TIMEOUT_SECONDS;
@@ -174,7 +174,7 @@ export interface SandboxRepo {
   redact(output: string): string;
 }
 
-function gitFailure(output: string, redact: (output: string) => string) {
+export function gitFailure(output: string, redact: (output: string) => string) {
   if (CONFLICT_OUTPUT.test(output)) {
     return new SandboxGitConflictError({
       message: /fast-forward/i.test(output)
@@ -292,7 +292,7 @@ const stageChanges = (repo: SandboxRepo) => Effect.andThen(repo.git(STAGE_ALL), 
 const RECENT_SUBJECTS = "log -n 15 --no-merges --format=%s";
 const subjectsFrom = (result: GitResult) => result.exitCode === 0 ? result.stdout.trim() : "";
 
-const MAX_STEP_OUTPUT_BYTES = 200_000;
+export const MAX_STEP_OUTPUT_BYTES = 200_000;
 const RECORD_STEPS = `
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

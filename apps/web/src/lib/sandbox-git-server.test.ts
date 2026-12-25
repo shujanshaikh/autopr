@@ -18,7 +18,8 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitStagedChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch } from "./sandbox-git-server";
+import { commitStagedChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch, type SandboxRepo } from "./sandbox-git-server";
+import { readThreadGitStatus } from "./thread-git-status-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
 
@@ -263,6 +264,29 @@ const token = "ghs_madeUpTokenForLocalTestsOnly";
 const ASK_FOR_TOKEN = `"$GIT_ASKPASS" "Password for 'https://x-access-token@github.com': "`;
 const CREDENTIAL_DIRECTORY = /\/tmp\/autopr-git-auth-[0-9a-f-]+/;
 
+const READ_TOKEN_EVERYWHERE = `
+cd "$(git rev-parse --absolute-git-dir)"
+${ASK_FOR_TOKEN} > askpass-answer
+stat -c '%a %n' "\${GIT_ASKPASS%/*}" "\${GIT_ASKPASS%/*}"/* > modes
+cat > hook-input
+env > hook-env
+pid=$$
+while [ "$pid" -gt 1 ] && [ "$pid" != ${process.pid} ]; do
+  echo "$pid" >> ancestors
+  cat "/proc/$pid/cmdline" "/proc/$pid/environ" >> ancestor-text 2>/dev/null
+  if [ "$pid" != $$ ] && [ -f "/proc/$pid/fd/0" ]; then cat "/proc/$pid/fd/0" >> ancestor-input; echo read >> ancestor-reads; fi
+  pid=$(awk '/^PPid/{print $2}' "/proc/$pid/status")
+done`;
+
+function assertOnlyAskpassAnswers(at: (name: string) => string) {
+  const read = (name: string) => readFileSync(at(name), "utf8");
+  assert.strictEqual(read("askpass-answer").trim(), token);
+  assert.deepStrictEqual(read("modes").trim().split("\n").map((line) => line.replace(CREDENTIAL_DIRECTORY, "")), ["700 ", "700 /askpass", "600 /credential"]);
+  assert.include(read("ancestor-reads"), "read");
+  assert.isAbove(read("ancestors").split("\n").length, 4);
+  for (const name of ["hook-input", "hook-env", "ancestor-text", "ancestor-input"]) assert.notInclude(read(name), token, name);
+}
+
 const pushMachine = (branch = "autopr/fix") => Effect.map(committedRepo, (path) => {
   const at = (name: string) => join(path, ".git", name);
   const remote = at("remote.git");
@@ -293,14 +317,24 @@ const pushMachine = (branch = "autopr/fix") => Effect.map(committedRepo, (path) 
     if (directory && existsSync(directory)) leftovers.push(directory);
     return { exitCode: result.status ?? 124, stdout: result.stdout, stderr: result.stderr };
   });
-  const push = (target?: Parameters<typeof pushBranchIfNeeded>[1]["target"]) =>
+  const onMachine = <A, E>(use: (repo: SandboxRepo) => Effect.Effect<A, E>) =>
     openSandboxRepo({ sandboxId: "sandbox-1", path }).pipe(
-      Effect.flatMap((repo) => pushBranchIfNeeded(repo, { githubToken: Redacted.make(token), target })),
+      Effect.flatMap(use),
       Effect.tap(() => Effect.sync(() => assert.deepStrictEqual(leftovers, []))),
       Effect.tapError(() => Effect.sync(() => assert.deepStrictEqual(leftovers, []))),
       Effect.provide(sandbox.layer()),
     );
-  return { path, at, remote, script, commit, remoteHead, config, sandbox, push };
+  const push = (target?: Parameters<typeof pushBranchIfNeeded>[1]["target"]) =>
+    onMachine((repo) => pushBranchIfNeeded(repo, { githubToken: Redacted.make(token), target }));
+  const status = (options: Partial<Parameters<typeof readThreadGitStatus>[1]> = {}) =>
+    onMachine((repo) => readThreadGitStatus(repo, {
+      baseBranch: branch,
+      repositoryUrl: remote,
+      refreshRemote: true,
+      githubToken: Redacted.make(token),
+      ...options,
+    }));
+  return { path, at, remote, script, commit, remoteHead, config, sandbox, push, status };
 });
 
 const target = (remoteUrl: string, remoteBranch: string) => ({ remoteUrl, remoteBranch, canPush: true, isFork: true });
@@ -458,26 +492,9 @@ describe("push", () => {
 
   it.effect("leaves a hook nothing but the askpass helper to read the token from", () => Effect.gen(function* () {
     const machine = yield* pushMachine();
-    machine.script("hooks/pre-push", `
-cd "$(git rev-parse --absolute-git-dir)"
-${ASK_FOR_TOKEN} > askpass-answer
-stat -c '%a %n' "\${GIT_ASKPASS%/*}" "\${GIT_ASKPASS%/*}"/* > modes
-cat > hook-input
-env > hook-env
-pid=$$
-while [ "$pid" -gt 1 ] && [ "$pid" != ${process.pid} ]; do
-  echo "$pid" >> ancestors
-  cat "/proc/$pid/cmdline" "/proc/$pid/environ" >> ancestor-text 2>/dev/null
-  if [ "$pid" != $$ ] && [ -f "/proc/$pid/fd/0" ]; then cat "/proc/$pid/fd/0" >> ancestor-input; echo read >> ancestor-reads; fi
-  pid=$(awk '/^PPid/{print $2}' "/proc/$pid/status")
-done`);
+    machine.script("hooks/pre-push", READ_TOKEN_EVERYWHERE);
     yield* machine.push();
-    const read = (name: string) => readFileSync(machine.at(name), "utf8");
-    assert.strictEqual(read("askpass-answer").trim(), token);
-    assert.deepStrictEqual(read("modes").trim().split("\n").map((line) => line.replace(CREDENTIAL_DIRECTORY, "")), ["700 ", "700 /askpass", "600 /credential"]);
-    assert.include(read("ancestor-reads"), "read");
-    assert.isAbove(read("ancestors").split("\n").length, 4);
-    for (const name of ["hook-input", "hook-env", "ancestor-text", "ancestor-input"]) assert.notInclude(read(name), token, name);
+    assertOnlyAskpassAnswers(machine.at);
   }).pipe(Effect.scoped));
 
   it.effect("does not wait for a program that a hook left running", () => Effect.gen(function* () {
@@ -515,6 +532,140 @@ done`);
       assert.deepStrictEqual(sandbox.removed, [{ path: directory!, recursive: true }]);
     }).pipe(Effect.provide(sandbox.layer()));
   });
+});
+
+describe("thread Git status", () => {
+  const behindMachine = Effect.map(pushMachine(), (machine) => {
+    const ours = git(machine.path, "rev-parse", "HEAD").trim();
+    const theirs = machine.commit("feat: theirs");
+    git(machine.path, "push", "-q", "-u", "origin", "HEAD");
+    git(machine.path, "reset", "-q", "--hard", ours);
+    git(machine.path, "update-ref", "refs/remotes/origin/autopr/fix", ours);
+    writeFileSync(join(machine.path, "app.ts"), "one\ntwo\n");
+    return { ...machine, ours, theirs };
+  });
+
+  it.effect("fetches and reads everything with one command that never names the token", () => Effect.gen(function* () {
+    const machine = yield* behindMachine;
+    const names = ["-dash.txt", "line\nbreak.txt", "quote's \"two\".txt", "\x1espäce ü "];
+    for (const name of names) writeFileSync(join(machine.path, name), "new\n");
+    git(machine.path, "remote", "set-url", "origin", "/nowhere");
+
+    const status = yield* machine.status();
+
+    assert.deepInclude(status, {
+      kind: "uncommitted",
+      currentBranch: "autopr/fix",
+      remoteStatus: "available",
+      remoteError: undefined,
+      aheadCount: 0,
+      behindCount: 1,
+      aheadOfBaseCount: 0,
+      localHeadSha: machine.ours,
+      remoteHeadSha: machine.theirs,
+    });
+    assert.sameMembers(status.changedFiles.map((file) => file.path), ["app.ts", ...names]);
+    assert.deepInclude(status.changedFiles.find((file) => file.path === "app.ts"), { additions: 1, deletions: 0 });
+    assert.strictEqual(machine.config("remote.origin.url"), machine.remote);
+    assert.strictEqual(machine.sandbox.commands.length, 1);
+    assert.notInclude(machine.sandbox.commands[0]!.command, token);
+    assert.strictEqual(machine.sandbox.uploaded.size, 0);
+  }).pipe(Effect.scoped));
+
+  it.effect("still reports local changes when the fetch fails, with a token it prints redacted", () => Effect.gen(function* () {
+    const machine = yield* behindMachine;
+    machine.script("upload-pack", `echo "refused $(${ASK_FOR_TOKEN})" >&2; exit 1`);
+    git(machine.path, "config", "remote.origin.uploadpack", `'${machine.at("upload-pack").replaceAll("'", "'\\''")}'`);
+
+    const status = yield* machine.status();
+
+    assert.deepInclude(status, { kind: "remote_unavailable", remoteStatus: "unavailable", behindCount: null, aheadOfBaseCount: null });
+    assert.deepStrictEqual(status.changedFiles.map((file) => file.path), ["app.ts"]);
+    assert.strictEqual(status.remoteError?.code, "GIT_REMOTE_FETCH_FAILED");
+    assert.match(status.remoteError?.message ?? "", /^refused \[REDACTED\]\n/);
+    assert.strictEqual(machine.sandbox.commands.length, 1);
+  }).pipe(Effect.scoped));
+
+  it.effect("reads the working tree again without the token when the script dies during the fetch", () => Effect.gen(function* () {
+    const path = yield* committedRepo;
+    git(path, "remote", "add", "origin", "/nowhere");
+    writeFileSync(join(path, "app.ts"), "two\n");
+    const inputs: Array<string | undefined> = [];
+    const sandbox = fakeSandbox((command, { cwd, stdin }) => {
+      inputs.push(stdin);
+      if (inputs.length === 1) return { exitCode: 124 };
+      const result = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8" });
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+    });
+    const status = yield* openSandboxRepo({ sandboxId: "sandbox-1", path }).pipe(
+      Effect.flatMap((repo) => readThreadGitStatus(repo, {
+        baseBranch: "main", repositoryUrl: "/nowhere", refreshRemote: true, githubToken: Redacted.make(token),
+      })),
+      Effect.provide(sandbox.layer()),
+    );
+    assert.deepInclude(status, {
+      kind: "remote_unavailable",
+      remoteError: { code: "GIT_REMOTE_FETCH_FAILED", message: "Sandbox Git command failed." },
+    });
+    assert.deepStrictEqual(status.changedFiles.map((file) => file.path), ["app.ts"]);
+    assert.deepStrictEqual(inputs, [token, undefined]);
+    const directory = CREDENTIAL_DIRECTORY.exec(sandbox.commands[0]!.command)?.[0];
+    assert.deepStrictEqual(sandbox.removed, [{ path: directory!, recursive: true }]);
+    assert.notMatch(sandbox.commands[1]!.command, CREDENTIAL_DIRECTORY);
+  }).pipe(Effect.scoped));
+
+  it.effect("leaves a program the fetch starts nothing but the askpass helper, and one the status starts nothing at all", () => Effect.gen(function* () {
+    const machine = yield* behindMachine;
+    machine.script("hooks/reference-transaction", `[ ! -e "$(git rev-parse --absolute-git-dir)/ancestors" ] || exit 0\n${READ_TOKEN_EVERYWHERE}`);
+    machine.script("filter", 'echo "askpass=$GIT_ASKPASS" >> "$(git rev-parse --absolute-git-dir)/filter-env"\nls -d /tmp/autopr-git-auth-* >> "$(git rev-parse --absolute-git-dir)/filter-env" 2>/dev/null\ncat');
+    git(machine.path, "config", "filter.spy.clean", `'${machine.at("filter").replaceAll("'", "'\\''")}'`);
+    writeFileSync(machine.at("info/attributes"), "*.ts filter=spy\n");
+
+    assert.strictEqual((yield* machine.status()).behindCount, 1);
+
+    assertOnlyAskpassAnswers(machine.at);
+    const directory = CREDENTIAL_DIRECTORY.exec(machine.sandbox.commands[0]!.command)![0];
+    const seen = readFileSync(machine.at("filter-env"), "utf8");
+    assert.match(seen, /^askpass=$/m);
+    assert.notInclude(seen, directory);
+  }).pipe(Effect.scoped));
+
+  it.effect("does not wait for a program that a hook left running during the fetch", () => Effect.gen(function* () {
+    const machine = yield* behindMachine;
+    machine.script("hooks/reference-transaction", `(cd /; while [ -e "$OLDPWD/.git/config" ] && [ ! -e "$OLDPWD/.git/finished" ]; do sleep 0.1; done) &`);
+    assert.strictEqual((yield* machine.status()).remoteStatus, "available");
+    writeFileSync(machine.at("finished"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("fetches the remote the branch tracks, and leaves origin's address alone", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const fork = machine.at("fork.git");
+    git(machine.path, "init", "-q", "--bare", fork);
+    git(machine.path, "remote", "add", "fork", fork);
+    git(machine.path, "push", "-q", "-u", "fork", "HEAD");
+    machine.commit("feat: second");
+    const status = yield* machine.status({ repositoryUrl: "/nowhere" });
+    assert.deepInclude(status, { kind: "ahead", remoteStatus: "available", aheadCount: 1, aheadOfBaseCount: 1 });
+    assert.strictEqual(machine.config("remote.origin.url"), machine.remote);
+  }).pipe(Effect.scoped));
+
+  it.effect("needs no token to fetch, and fetches nothing unless asked", () => Effect.gen(function* () {
+    const machine = yield* behindMachine;
+    assert.deepInclude(yield* machine.status({ refreshRemote: false }), { remoteStatus: "not_requested", behindCount: 0, remoteCheckedAt: undefined });
+    assert.deepInclude(yield* machine.status({ githubToken: undefined }), { remoteStatus: "available", behindCount: 1 });
+    for (const { command } of machine.sandbox.commands) assert.notMatch(command, CREDENTIAL_DIRECTORY);
+  }).pipe(Effect.scoped));
+
+  it.effect("reports a folder that is missing or holds no repository, and fails on one Git cannot read", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    writeFileSync(machine.at("index"), "junk");
+    const failure = yield* Effect.flip(machine.status());
+    assert.include(failure.message, "index file");
+    rmSync(join(machine.path, ".git"), { recursive: true });
+    assert.deepInclude(yield* machine.status(), { kind: "not_repository", isRepo: false });
+    rmSync(machine.path, { recursive: true });
+    assert.deepInclude(yield* machine.status(), { kind: "not_repository", isRepo: false });
+  }).pipe(Effect.scoped));
 });
 
 describe("ephemeral Git credentials", () => {
