@@ -13,7 +13,7 @@ import {
   requireAgentPersistenceGrant,
 } from "./lib/agentPersistence";
 import { completedCiOutcome } from "./lib/modelScorecard";
-import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, runIssueValidator, type RunIssue } from "./lib/agentRun";
+import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, nothingToBatch, runIssueValidator, type RunIssue } from "./lib/agentRun";
 import {
   findOwnedProject,
   findOwnedThread,
@@ -1365,13 +1365,18 @@ export const recordAgentRunIssue = mutation({
 export interface RunFinishedFromAgent {
   readonly autopilot: AutopilotFollowUp;
   readonly wake: string[];
+  readonly wakeNow?: string[];
   readonly crewReportsWaiting?: boolean;
 }
 
 const wakeAfterRun = Effect.fnUntraced(function* (thread: Doc<"threads">, runId: string, outcome?: RunOutcome) {
   const latest = yield* dbRead((db) => db.get(thread._id));
+  const wake = latest ? yield* subagentWakeTargets(latest, runId) : [];
+  const wakeNow = yield* Effect.filter(wake, (threadId) =>
+    threadId === thread.threadId ? Effect.succeed(false) : nothingToBatch(threadId, thread.authorId));
   return {
-    wake: latest ? yield* subagentWakeTargets(latest, runId) : [],
+    wake,
+    ...(wakeNow.length > 0 ? { wakeNow } : {}),
     ...(thread.pilot && outcome !== "cancelled" ? { crewReportsWaiting: yield* crewReportsWaiting(thread) } : {}),
   };
 });

@@ -6,11 +6,11 @@ import type { subagentWakeTask } from "#/trigger/subagents";
 
 const RETRY_DELAY = "2m";
 
-export async function triggerSubagentWake(wake: SubagentWake) {
+export async function triggerSubagentWake(wake: SubagentWake, { now = false } = {}) {
   return await tasks.trigger<typeof subagentWakeTask>(SUBAGENT_WAKE_TASK_ID, wake, {
     concurrencyKey: wake.threadId,
     ...(wake.retry
       ? { delay: RETRY_DELAY }
-      : { debounce: { key: `subagents-${wake.threadId}`, delay: "5s", maxDelay: "30s" } }),
+      : now ? {} : { debounce: { key: `subagents-${wake.threadId}`, delay: "5s", maxDelay: "30s" } }),
   });
 }

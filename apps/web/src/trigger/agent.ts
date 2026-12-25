@@ -86,12 +86,12 @@ const wakePilot = ({ pilot, userId }: AgentTaskOptions) =>
       )
     : Effect.void;
 
-const wakeSubagentThreads = ({ userId, organizationId }: AgentTaskOptions, threadIds: ReadonlyArray<string>) =>
-  Effect.forEach(threadIds, (threadId) => Effect.tryPromise(() => triggerSubagentWake({
+const wakeSubagentThreads = ({ userId, organizationId }: AgentTaskOptions, { wake, wakeNow }: RunFinishedFromAgent) =>
+  Effect.forEach(wake, (threadId) => Effect.tryPromise(() => triggerSubagentWake({
     threadId,
     authorId: userId,
     ...(organizationId ? { organizationId } : {}),
-  })).pipe(
+  }, { now: wakeNow?.includes(threadId) })).pipe(
     Effect.retry({ times: 3, schedule: Schedule.exponential("1 second") }),
     Effect.catch((error) => Effect.logError("Failed to wake a thread for its subagent reports", error)),
   ), { discard: true });
@@ -104,7 +104,7 @@ const pilotHasNothingToHear = (options: AgentTaskOptions, outcome: RunOutcome, f
 const afterRun = (options: AgentTaskOptions, outcome: RunOutcome) => (finished: RunFinishedFromAgent) =>
   continueAutopilot(finished.autopilot).pipe(
     Effect.andThen(pilotHasNothingToHear(options, outcome, finished) ? Effect.void : wakePilot(options)),
-    Effect.andThen(wakeSubagentThreads(options, finished.wake)),
+    Effect.andThen(wakeSubagentThreads(options, finished)),
   );
 
 const continueAutopilot = (followUp: AutopilotRunFinished | null) =>

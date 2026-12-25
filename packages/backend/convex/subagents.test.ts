@@ -2,6 +2,7 @@ import { fromParentMetadata, MAX_SUBAGENT_REPORT_TURNS, subagentReportMetadata, 
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Doc } from "./_generated/dataModel";
+import { initialAutopilotState } from "./lib/autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
@@ -16,6 +17,7 @@ import {
   markTaskTurnStartedInternal,
   recordAgentRunIssueFromAgentInternal,
   removeInternal,
+  type RunFinishedFromAgent,
   stopActiveTurn,
 } from "./threads";
 
@@ -90,10 +92,16 @@ const startAgentTurn = async (ctx: unknown, threadId: string, id: string) => {
     stop: () => handlerOf(stopActiveTurn)(ctx, { threadId, runId }),
     reconcile: () => finished(ctx, { threadId, runId, cancelledAssistantMessageId: assistantMessageId }),
     targets: () => handlerOf(wakeTargets)(ctx, { threadId, runId }),
-    finish: (outcome?: "cancelled") => handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...grant, runId, outcome }),
+    finish: async (outcome?: "succeeded" | "cancelled") =>
+      await handlerOf(markRunFinishedFromAgentInternal)(ctx, { ...grant, runId, outcome }) as RunFinishedFromAgent,
     fail: () => handlerOf(recordAgentRunIssueFromAgentInternal)(ctx, { ...grant, issue: { runId, message: "Worker died", occurredAt: Date.now() } }),
   };
 };
+
+interface BatchSetup extends Pick<ReturnType<typeof context>, "ctx" | "thread"> {
+  children: string[];
+  finish: (index: number) => Promise<unknown>;
+}
 
 describe("subagents", () => {
   it("drafts numbered children that inherit the parent's model and nest at most three levels", async () => {
@@ -423,6 +431,93 @@ describe("subagents", () => {
     await ctx.db.patch(thread(child.threadId)._id, { subagentReportTurns: MAX_SUBAGENT_REPORT_TURNS });
     await message(ctx, child.threadId, "from-parent", fromParentMetadata("1"));
     expect(thread(child.threadId).subagentReportTurns).toBe(0);
+  });
+
+  it.each<[string, number, (setup: BatchSetup) => Promise<unknown>, boolean]>([
+    ["is the only one", 1, async () => undefined, true],
+    ["is the last of several", 3, async ({ finish }) => { await finish(1); await finish(2); }, true],
+    ["has a sibling that is still running", 2, async () => undefined, false],
+    ["has a sibling whose turn is queued", 1, async ({ ctx }) => message(ctx, await placeChild(ctx, "parent"), "queued"), false],
+    ["has a sibling whose own subagent is running", 2, async ({ ctx, children, finish }) => {
+      await startAgentTurn(ctx, await placeChild(ctx, children[1]!), "nested");
+      await finish(1);
+    }, false],
+    ["has a sibling with an unread nested report", 2, async ({ ctx, children, finish }) => {
+      await runTurn(ctx, await placeChild(ctx, children[1]!), "nested");
+      await finish(1);
+    }, false],
+    ["has a sibling whose nested report was read", 2, async ({ ctx, children, finish }) => {
+      const nested = await placeChild(ctx, children[1]!);
+      await runTurn(ctx, nested, "nested");
+      await finish(1);
+      const { reports } = await handlerOf(pendingReports)(ctx, { threadId: children[1]! }) as { reports: Array<SubagentReportEntry & { reportedAt: number }> };
+      await runTurn(ctx, children[1]!, "read", subagentReportMetadata(reports));
+    }, true],
+    ["reports to a busy parent", 1, async ({ ctx }) => startAgentTurn(ctx, "parent", "parent"), false],
+    ["reports to a parent that holds a Git lease", 1, async ({ ctx, thread }) =>
+      ctx.db.patch(thread("parent")._id, { gitLease: { operationId: "ship", action: "commit_push", startedAt: Date.now() } }), false],
+    ["reports to a parent whose Git lease ran out", 1, async ({ ctx, thread }) =>
+      ctx.db.patch(thread("parent")._id, { gitLease: { operationId: "ship", action: "commit_push", startedAt: 1 } }), true],
+    ["reports to a parent whose machine is being deleted", 1, async ({ ctx, thread }) =>
+      ctx.db.patch(thread("parent")._id, { sandboxDeletionClaim: { attemptId: "delete-1", expiresAt: 1 } }), false],
+  ])("decides whether the parent wakes at once when a subagent that ends %s", async (_case, count, arrange, now) => {
+    const { ctx, thread } = context();
+    const children: string[] = [];
+    const turns: Array<Awaited<ReturnType<typeof startAgentTurn>>> = [];
+    for (let index = 0; index < count; index += 1) {
+      children.push(await placeChild(ctx, "parent"));
+      turns.push(await startAgentTurn(ctx, children[index]!, `child-${index}`));
+    }
+    await arrange({ ctx, thread, children, finish: (index) => turns[index]!.finish() });
+    const ended = await turns[0]!.finish();
+    expect(ended).toMatchObject({ wake: ["parent"] });
+    expect(ended.wakeNow).toEqual(now ? ["parent"] : undefined);
+  });
+
+  it("does not wake a shared subagent at once while its machine's thread holds a Git lease", async () => {
+    const { ctx, thread } = context();
+    const child = await placeChild(ctx, "parent");
+    await runTurn(ctx, child, "child");
+    for (const [id, gitLease] of [["free", undefined], ["leased", { operationId: "ship", action: "commit_push", startedAt: Date.now() }]] as const) {
+      const nested = await startAgentTurn(ctx, await placeChild(ctx, child), id);
+      await ctx.db.patch(thread("parent")._id, { gitLease });
+      const ended = await nested.finish();
+      expect(ended).toMatchObject({ wake: [child] });
+      expect(ended.wakeNow).toEqual(gitLease ? undefined : [child]);
+    }
+  });
+
+  it("keeps the delay for a thread whose own turn just ended, also while it publishes", async () => {
+    const { ctx, thread } = context();
+    const user = await startAgentTurn(ctx, "parent", "user");
+    const child = await placeChild(ctx, "parent");
+    await runTurn(ctx, child, "early");
+    expect(await user.finish()).toEqual({ autopilot: null, wake: ["parent"] });
+
+    const late = await startAgentTurn(ctx, await placeChild(ctx, "parent"), "late");
+    const automatic = await startAgentTurn(ctx, "parent", "automatic");
+    await ctx.db.patch(thread("parent")._id, {
+      autopilot: { ...initialAutopilotState({ enabled: true, repository: "acme/app", pullRequestNumber: 7, now: 1 }), automaticAssistantMessageId: "assistant-automatic" },
+    });
+    const published = await automatic.finish("succeeded");
+    expect(published).toMatchObject({ autopilot: { automatic: true }, wake: ["parent"] });
+    expect(published).not.toHaveProperty("wakeNow");
+    expect(thread("parent").gitLease).toMatchObject({ action: "commit_push" });
+
+    const ended = await late.finish();
+    expect(ended).toMatchObject({ wake: ["parent"] });
+    expect(ended).not.toHaveProperty("wakeNow");
+  });
+
+  it("keeps the delay instead of walking a large tree of subagents", async () => {
+    const { ctx } = context();
+    const children = await Promise.all(Array.from({ length: 5 }, () => placeChild(ctx, "parent")));
+    for (const child of children.slice(1)) {
+      for (let index = 0; index < 6; index += 1) await draftChild(ctx, child);
+    }
+    const ended = await (await startAgentTurn(ctx, children[0]!, "child")).finish();
+    expect(ended).toMatchObject({ wake: ["parent"] });
+    expect(ended).not.toHaveProperty("wakeNow");
   });
 
   it("removes a thread's subagents with it", async () => {
