@@ -38,6 +38,12 @@ export interface GithubPullRequestListItem {
   mergedAt?: string;
 }
 
+export interface GithubOpenPullRequests {
+  pulls: GithubPullRequestListItem[];
+  totals: { open: number; merged: number; closed: number };
+  latestNumber?: number;
+}
+
 export interface GithubOAuthPullRequest extends GithubPullRequestListItem {
   createdAt: string;
   headSha?: string;
@@ -435,23 +441,25 @@ const REVIEW_THREADS_QUERY = `query($owner: String!, $repo: String!, $number: In
   }
 }`;
 
+const PullRequestListNode = Schema.Struct({
+  databaseId: Schema.NullOr(Schema.Number),
+  number: Schema.Number,
+  title: Schema.String,
+  state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+  isDraft: Schema.Boolean,
+  url: Schema.String,
+  updatedAt: Schema.String,
+  mergedAt: Schema.NullOr(Schema.String),
+  headRefName: Schema.String,
+  baseRefName: Schema.String,
+  author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
+});
+
 const PullRequestListBody = Schema.Struct({
   data: Schema.NullOr(Schema.Struct({
     repository: Schema.NullOr(Schema.Struct({
       pullRequests: Schema.Struct({
-        nodes: Schema.Array(Schema.Struct({
-          databaseId: Schema.NullOr(Schema.Number),
-          number: Schema.Number,
-          title: Schema.String,
-          state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
-          isDraft: Schema.Boolean,
-          url: Schema.String,
-          updatedAt: Schema.String,
-          mergedAt: Schema.NullOr(Schema.String),
-          headRefName: Schema.String,
-          baseRefName: Schema.String,
-          author: Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
-        })),
+        nodes: Schema.Array(PullRequestListNode),
         pageInfo: Schema.Struct({ hasNextPage: Schema.Boolean, endCursor: Schema.NullOr(Schema.String) }),
       }),
     })),
@@ -459,17 +467,62 @@ const PullRequestListBody = Schema.Struct({
   errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
 });
 
+const PULL_REQUEST_LIST_NODES = `nodes {
+        databaseId number title state isDraft url updatedAt mergedAt
+        headRefName baseRefName author { login avatarUrl }
+      }`;
+
 const PULL_REQUEST_LIST_QUERY = `query($owner: String!, $repo: String!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(first: 100, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes {
-        databaseId number title state isDraft url updatedAt mergedAt
-        headRefName baseRefName author { login avatarUrl }
-      }
+      ${PULL_REQUEST_LIST_NODES}
       pageInfo { hasNextPage endCursor }
     }
   }
 }`;
+
+const PullRequestTotal = Schema.Struct({ totalCount: Schema.Number });
+
+const OpenPullRequestsBody = Schema.Struct({
+  data: Schema.NullOr(Schema.Struct({
+    repository: Schema.NullOr(Schema.Struct({
+      open: Schema.Struct({ totalCount: Schema.Number, nodes: Schema.Array(PullRequestListNode) }),
+      merged: PullRequestTotal,
+      closed: PullRequestTotal,
+      latest: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ number: Schema.Number })) }),
+    })),
+  })),
+  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
+});
+
+const OPEN_PULL_REQUESTS_QUERY = `query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    open: pullRequests(first: 100, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      ${PULL_REQUEST_LIST_NODES}
+    }
+    merged: pullRequests(states: MERGED) { totalCount }
+    closed: pullRequests(states: CLOSED) { totalCount }
+    latest: pullRequests(first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number } }
+  }
+}`;
+
+function pullRequestListItem(pull: typeof PullRequestListNode.Type): GithubPullRequestListItem {
+  return {
+    id: pull.databaseId ?? pull.number,
+    number: pull.number,
+    title: pull.title,
+    state: pull.state === "OPEN" ? "open" : "closed",
+    htmlUrl: pull.url,
+    user: pull.author?.login ?? "unknown",
+    ...(pull.author?.avatarUrl ? { userAvatarUrl: pull.author.avatarUrl } : {}),
+    updatedAt: pull.updatedAt,
+    draft: pull.isDraft,
+    headRef: pull.headRefName,
+    baseRef: pull.baseRefName,
+    ...(pull.mergedAt ? { mergedAt: pull.mergedAt } : {}),
+  };
+}
 
 const RepositoryListBody = Schema.Struct({
   data: Schema.NullOr(Schema.Struct({
@@ -633,6 +686,7 @@ export class GithubApi extends Context.Service<GithubApi, {
   branchNamesStartingWith(token: Token, owner: string, repo: string, prefix: string): Effect.Effect<string[], GithubApiError | GithubRequestError>;
   resolvePullRequest(token: Token, owner: string, repo: string, number: number): Effect.Effect<ResolvedGithubPullRequest, GithubApiError | GithubRequestError>;
   pullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubPullRequestListItem[], GithubApiError | GithubRequestError>;
+  openPullRequests(token: Token, owner: string, repo: string): Effect.Effect<GithubOpenPullRequests, GithubApiError | GithubRequestError>;
   pullRequestDetail(token: Token, owner: string, repo: string, number: number): Effect.Effect<GithubPullRequestDetail, GithubApiError | GithubRequestError>;
   pullRequestChecks(token: Token, owner: string, repo: string, headSha: string): Effect.Effect<GithubPullRequestChecks, GithubApiError | GithubRequestError>;
   checkRunAnnotations(token: Token, owner: string, repo: string, checkRunId: number): Effect.Effect<GithubCheckAnnotation[], GithubApiError | GithubRequestError>;
@@ -881,27 +935,36 @@ export class GithubApi extends Context.Service<GithubApi, {
             message: response.data.errors?.[0]?.message ?? "GitHub request failed.",
           });
         }
-        for (const pull of repository.pullRequests.nodes) {
-          pulls.push({
-            id: pull.databaseId ?? pull.number,
-            number: pull.number,
-            title: pull.title,
-            state: pull.state === "OPEN" ? "open" : "closed",
-            htmlUrl: pull.url,
-            user: pull.author?.login ?? "unknown",
-            ...(pull.author?.avatarUrl ? { userAvatarUrl: pull.author.avatarUrl } : {}),
-            updatedAt: pull.updatedAt,
-            draft: pull.isDraft,
-            headRef: pull.headRefName,
-            baseRef: pull.baseRefName,
-            ...(pull.mergedAt ? { mergedAt: pull.mergedAt } : {}),
-          });
-        }
+        pulls.push(...repository.pullRequests.nodes.map(pullRequestListItem));
         const { hasNextPage, endCursor } = repository.pullRequests.pageInfo;
         if (!hasNextPage || !endCursor) break;
         cursor = endCursor;
       }
       return pulls;
+    });
+
+    const openPullRequests = Effect.fn("GithubApi.openPullRequests")(function* (token: Token, owner: string, repo: string) {
+      const { data: body } = yield* json(
+        token,
+        HttpClientRequest.post(`${GITHUB_API}/graphql`).pipe(HttpClientRequest.bodyJsonUnsafe({
+          query: OPEN_PULL_REQUESTS_QUERY,
+          variables: { owner, repo },
+        })),
+        OpenPullRequestsBody,
+      );
+      const repository = body.data?.repository;
+      if (!repository) {
+        return yield* new GithubApiError({
+          status: body.data ? 404 : 502,
+          message: body.errors?.[0]?.message ?? "GitHub request failed.",
+        });
+      }
+      const { open, merged, closed, latest } = repository;
+      return {
+        pulls: open.nodes.map(pullRequestListItem),
+        totals: { open: open.totalCount, merged: merged.totalCount, closed: closed.totalCount },
+        ...(latest.nodes[0] ? { latestNumber: latest.nodes[0].number } : {}),
+      };
     });
 
     const pullRequestDetail = Effect.fn("GithubApi.pullRequestDetail")(function* (
@@ -1353,6 +1416,7 @@ export class GithubApi extends Context.Service<GithubApi, {
       branchNamesStartingWith,
       resolvePullRequest,
       pullRequests,
+      openPullRequests,
       pullRequestDetail,
       pullRequestChecks,
       checkRunAnnotations,

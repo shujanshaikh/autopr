@@ -41,14 +41,16 @@ const readPullRequests = Effect.fn("readPullRequests")(function* (projectId: str
   const project = yield* loadProject(projectId);
   const token = yield* currentUserGithubToken;
   const github = yield* GithubApi;
-  const query = yield* searchParams("number", "view", "headSha");
+  const query = yield* searchParams("number", "view", "headSha", "state");
   const { repoOwner: owner, repoName: repo } = project;
 
   if (query.number === undefined) {
-    const pulls = yield* github.pullRequests(token, owner, repo);
+    const list = query.state === "open"
+      ? yield* github.openPullRequests(token, owner, repo)
+      : { pulls: yield* github.pullRequests(token, owner, repo) };
     return Response.json({
       project: { projectId: project.projectId, repoFullName: project.repoFullName, githubUrl: project.githubUrl },
-      pulls,
+      ...list,
     });
   }
 
