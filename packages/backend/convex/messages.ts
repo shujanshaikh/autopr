@@ -788,17 +788,18 @@ export const patchAssistantInternal = internalMutation({
     metrics: v.optional(v.array(agentRunMetricValidator)),
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const thread = args.agentPersistenceTokenHash
-      ? (yield* requireAgentPersistenceGrant({
+    const grant = args.agentPersistenceTokenHash
+      ? yield* requireAgentPersistenceGrant({
           threadId: args.threadId,
           assistantMessageId: args.assistantMessageId,
           tokenHash: args.agentPersistenceTokenHash,
-        })).thread
-      : yield* requireMessageAccess(args.threadId, args.authorId);
-    const assistant = yield* dbRead((db) => db
+        })
+      : undefined;
+    const thread = grant?.thread ?? (yield* requireMessageAccess(args.threadId, args.authorId));
+    const assistant = grant?.assistant ?? (yield* dbRead((db) => db
       .query("messages")
       .withIndex("by_message_id", (q) => q.eq("messageId", args.assistantMessageId))
-      .first());
+      .first()));
 
     if (
       !assistant ||
