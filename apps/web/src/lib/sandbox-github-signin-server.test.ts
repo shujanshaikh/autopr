@@ -19,14 +19,14 @@ beforeEach(() => {
 const user = { id: "user-1", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" };
 
 function harness() {
-  const written: Record<string, string> = {};
+  const inputs: string[] = [];
   const commands: string[] = [];
   const sdk = {
-    run: async (command: string) => {
+    run: async (command: string, options: { stdin?: string }) => {
       commands.push(command);
+      if (options.stdin) inputs.push(options.stdin);
       return { exitCode: 0, stdout: "", stderr: "", output: "", timedOut: false };
     },
-    files: { write: async (files: Record<string, string>) => void Object.assign(written, files) },
   } as unknown as SdkSandboxHandle;
   const layer = Layer.mergeAll(
     fakeWorkOSLayer,
@@ -44,29 +44,29 @@ function harness() {
     })),
     Layer.mock(GithubApi)({ userIdentity: () => Effect.succeed({ username: "ada", name: "Ada Lovelace", email: "ada@users.noreply.github.com" }) }),
   );
-  const tokenFile = () => Object.entries(written).find(([path]) => path.endsWith("/token"))?.[1];
+  const sentToken = () => inputs.map((input) => Buffer.from(input.split("\n")[0] ?? "", "base64").toString())[0];
   const signIn = signInSandboxToGithub({ sandboxId: "sandbox-1", holder: "run-1", userId: user.id });
-  return { layer, tokenFile, commands, signIn };
+  return { layer, sentToken, commands, signIn };
 }
 
 describe("signing a thread machine in to GitHub", () => {
   it.effect("signs the machine in as the user's connected GitHub account", () => {
-    const { layer, tokenFile, signIn } = harness();
+    const { layer, sentToken, signIn } = harness();
     return Effect.gen(function* () {
       const url = yield* startGithubAppUserAuthorization(user.id, "https://autopr.app/cb", "https://autopr.app/dashboard");
       yield* completeGithubAppUserAuthorization(user, { code: "code", state: new URL(url).searchParams.get("state")!, redirectUri: "https://autopr.app/cb" });
 
       assert.strictEqual(yield* signIn, "ada");
-      assert.strictEqual(tokenFile(), "ghu_ada");
+      assert.strictEqual(sentToken(), "ghu_ada");
       assert.include(githubTurnContext("ada"), "signed in as @ada");
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("writes nothing when the user has not connected GitHub, and tells the agent why", () => {
-    const { layer, tokenFile, commands, signIn } = harness();
+    const { layer, sentToken, commands, signIn } = harness();
     return Effect.gen(function* () {
       assert.isUndefined(yield* signIn);
-      assert.isUndefined(tokenFile());
+      assert.isUndefined(sentToken());
       assert.deepStrictEqual(commands, []);
       assert.include(githubTurnContext(undefined), "connect GitHub in Settings");
     }).pipe(Effect.provide(layer));
