@@ -139,4 +139,51 @@ describe("saving an assistant reply", () => {
     expect(result).toEqual({ status: "saved", pieces: ["c"], removedKeys: [key("a"), key("b"), key("open")] });
     expect(message()).toMatchObject({ partsPieces: ["c"], partsOpenPiece: undefined, partsToolCallHashes: [[]] });
   });
+
+  describe("from a worker with a token", () => {
+    const agentSave = { ...save, agentPersistenceTokenHash: "token-hash", base: [], parts: [done(1)] };
+    const worker = (assistant: Record<string, unknown> = {}) => {
+      const { ctx, message } = seeded({ agentPersistenceTokenHash: "token-hash", ...assistant });
+      const reads: string[] = [];
+      const query = (table: string) => { reads.push(table); return ctx.db.query(table); };
+      const patch = (args: Record<string, unknown> = {}) =>
+        handlerOf(patchAssistantInternal)({ db: { ...ctx.db, query } }, { ...agentSave, ...args });
+      return { patch, message, reads };
+    };
+
+    it("looks the reply up once", async () => {
+      const { patch, message, reads } = worker();
+      expect(await patch()).toMatchObject({ status: "saved" });
+      expect(message().parts).toEqual([done(1)]);
+      expect(reads.filter((table) => table === "messages")).toHaveLength(1);
+    });
+
+    it.each([
+      ["another author", {}, { authorId: "someone-else" }, "NOT_FOUND"],
+      ["another thread", {}, { threadId: "thread-2" }, "AGENT_PERSISTENCE_GRANT_INVALID"],
+      ["a user's message", { role: "user" }, {}, "AGENT_PERSISTENCE_GRANT_INVALID"],
+    ])("is refused for %s", async (_, assistant, args, code) => {
+      const { patch, message } = worker(assistant);
+      await expect(patch(args)).rejects.toMatchObject({ data: { code } });
+      expect(message().parts).toEqual([]);
+    });
+
+    it("still reports a conflict", async () => {
+      const { patch, message } = worker({ partsPieces: ["a", "b"] });
+      expect(await patch({ base: ["a"] })).toEqual({ status: "conflict" });
+      expect(message()).toMatchObject({ partsPieces: ["a", "b"], parts: [] });
+    });
+  });
+
+  it.each([
+    ["another author", {}, { authorId: "someone-else" }, "UNAUTHORIZED"],
+    ["another thread's reply", { threadId: "thread-2" }, {}, "NOT_FOUND"],
+    ["another author's reply", { authorId: "someone-else" }, {}, "NOT_FOUND"],
+    ["a user's message", { role: "user" }, {}, "NOT_FOUND"],
+  ])("without a token is refused for %s", async (_, assistant, args, code) => {
+    const { ctx, message } = seeded(assistant);
+    await expect(handlerOf(patchAssistantInternal)(ctx, { ...save, base: [], parts: [done(1)], ...args }))
+      .rejects.toMatchObject({ data: { code } });
+    expect(message().parts).toEqual([]);
+  });
 });
