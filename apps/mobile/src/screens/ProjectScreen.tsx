@@ -1,10 +1,9 @@
 import { activeRun } from "@autopr/shared/thread-run";
 import { api } from "@autopr/backend/convex/_generated/api";
-import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   Archive,
@@ -39,11 +38,12 @@ import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { EmptyState, ErrorNotice, LoadingState, SecondaryButton, StatusPill } from "../components/ui";
 import { useAppTheme } from "../hooks/useAppTheme";
 import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
+import { usePhotoUploads } from "../hooks/usePhotoUploads";
+import type { PendingPhoto } from "../lib/photoUploads";
 import { useAppRuntime } from "../runtime";
 import { ThreadStorage } from "../storage/ThreadStorage";
 import { formatReasoningEffort } from "@autopr/backend/convex/lib/agentModels";
 import type { RootStackParamList } from "../types";
-import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
 import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
 import { DEFAULT_THREAD_TITLE, projectCheckedOutBranch } from "@autopr/backend/convex/lib/threadWorktree";
@@ -51,13 +51,6 @@ import { autopilotStatus } from "@autopr/backend/convex/lib/autopilot";
 import type { ThreadListRow } from "@autopr/backend/convex/lib/threadListRow";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Project">;
-
-type PendingImage = {
-  id: string;
-  uri: string;
-  fileName: string;
-  mediaType: string;
-};
 
 const QUICK_ACTIONS = [
   "Summarize latest changes",
@@ -77,7 +70,7 @@ const PromptImageItem = memo(function PromptImageItem({
   image,
   onRemove,
 }: {
-  image: PendingImage;
+  image: PendingPhoto;
   onRemove: (imageId: string) => void;
 }) {
   const theme = useAppTheme();
@@ -124,29 +117,15 @@ function threadMatches(thread: ProjectThread, threadFilter: ThreadFilter, query:
   return matchesFilter && matchesSearch;
 }
 
-function pendingImagesFromAssets(assets: ImagePicker.ImagePickerAsset[]) {
-  return assets.map((asset, index) => ({
-    id: `${Date.now()}:${index}:${asset.assetId ?? asset.uri}`,
-    uri: asset.uri,
-    fileName: asset.fileName ?? `image-${Date.now()}-${index + 1}.jpg`,
-    mediaType: asset.mimeType ?? "image/jpeg",
-  }));
-}
-
 function promptPlaceholderFor(modelIssue: AgentModelChoice["issue"], repoName: string) {
   return modelIssue ? MODEL_ISSUE_COPY[modelIssue] : `Ask ${repoName || "the agent"} anything…`;
 }
 
 function usePromptImages() {
-  const uploadImage = useUploadFile(api.imageUploads);
-  const convex = useConvex();
-  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
-  const removePromptImage = useCallback((imageId: string) => {
-    setPendingImages((current) => current.filter((image) => image.id !== imageId));
-  }, []);
+  const { uploads, photos: pendingImages, photoError } = usePhotoUploads();
   const renderPromptImage = useCallback(
-    ({ item }: { item: PendingImage }) => <PromptImageItem image={item} onRemove={removePromptImage} />,
-    [removePromptImage],
+    ({ item }: { item: PendingPhoto }) => <PromptImageItem image={item} onRemove={uploads.remove} />,
+    [uploads],
   );
 
   const chooseImages = async () => {
@@ -157,23 +136,10 @@ function usePromptImages() {
       selectionLimit: 6,
     });
     if (result.canceled) return;
-    setPendingImages((current) => [
-      ...current,
-      ...pendingImagesFromAssets(result.assets),
-    ].slice(0, 6));
+    uploads.add(result.assets);
   };
 
-  const uploadPendingImages = async (): Promise<PromptFilePart[]> => await Promise.all(pendingImages.map(async (image) => {
-    const imageResponse = await fetch(image.uri);
-    if (!imageResponse.ok) throw new Error(`Could not read ${image.fileName}.`);
-    const blob = await imageResponse.blob();
-    const file = Object.assign(blob, { name: image.fileName, lastModified: Date.now() }) as File;
-    const key = await uploadImage(file);
-    const url = await convex.query(api.imageUploads.getUrl, { key });
-    return promptFilePart({ filename: image.fileName, mediaType: image.mediaType, url, r2Key: key });
-  }));
-
-  return { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages };
+  return { uploads, pendingImages, photoError, renderPromptImage, chooseImages };
 }
 
 export function ProjectScreen({ navigation, route }: Props) {
@@ -187,7 +153,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   const markOpened = useMutation(api.projects.markOpened);
   const removeProject = useAction(api.projectActions.removeWithSandbox);
   const removeThread = useAction(api.projectActions.removeThreadWithWorktree);
-  const { pendingImages, setPendingImages, renderPromptImage, chooseImages, uploadPendingImages } = usePromptImages();
+  const { uploads, pendingImages, photoError, renderPromptImage, chooseImages } = usePromptImages();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -225,6 +191,7 @@ export function ProjectScreen({ navigation, route }: Props) {
   if (!project) {
     return <EmptyState icon={GitBranch} title="Project not found" body="This workspace may have been removed." />;
   }
+  const notice = error ?? photoError;
   const branch = route.params.baseBranch ?? projectCheckedOutBranch(project) ?? "main";
 
   const newThread = async (initialPrompt?: string) => {
@@ -232,7 +199,7 @@ export function ProjectScreen({ navigation, route }: Props) {
     setCreating(true);
     setError(null);
     try {
-      const initialFiles = await uploadPendingImages();
+      const initialFiles = await uploads.toFileParts(pendingImages);
       const threadId = await createThread({
         projectId,
         title: DEFAULT_THREAD_TITLE,
@@ -249,7 +216,7 @@ export function ProjectScreen({ navigation, route }: Props) {
         ...(initialFiles.length > 0 ? { initialFiles } : {}),
       });
       setPrompt("");
-      setPendingImages([]);
+      uploads.clear();
     } catch (nextError) {
       setError(errorMessage(nextError, "Could not create a thread."));
     } finally {
@@ -322,7 +289,7 @@ export function ProjectScreen({ navigation, route }: Props) {
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
       >
-        {error ? <ErrorNotice message={error} /> : null}
+        {notice ? <ErrorNotice message={notice} /> : null}
 
         <View style={styles.promptSection}>
           <Text style={[styles.promptTitle, { color: theme.ink }]}>What do you want to work on?</Text>
@@ -472,11 +439,11 @@ function PromptComposer({
   onPressModel: (anchor: MenuAnchor) => void;
   onPressReasoning: (anchor: MenuAnchor) => void;
   onSend: () => void;
-  pendingImages: PendingImage[];
+  pendingImages: PendingPhoto[];
   prompt: string;
   provider: AgentModelChoice["provider"];
   reasoningEffort: AgentModelChoice["reasoningEffort"];
-  renderPromptImage: ({ item }: { item: PendingImage }) => ReactElement;
+  renderPromptImage: ({ item }: { item: PendingPhoto }) => ReactElement;
   repoName: string;
 }) {
   const promptReady = modelConnected === true;

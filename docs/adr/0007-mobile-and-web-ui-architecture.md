@@ -8,6 +8,7 @@
 - A failed keychain write during token refresh only warns, because the refreshed session is already live in memory.
 - Concurrent token refreshes share one `Deferred`, so one caller's unmount cannot abort a refresh the others are waiting on.
 - Mobile pins `expo/fetch` for the HTTP client, because React Native's own `fetch` buffers SSE streams (`apps/mobile/src/runtime.tsx`).
+- Mobile uploads a photo when it is picked, not when the message is sent, so Send waits only for what is left. The signed link is requested at Send, because it expires after an hour (`apps/mobile/src/lib/photoUploads.ts`).
 - Links in agent messages open behind a confirm alert that shows the raw URL, because agent text can carry lookalike hosts (`confirmOpenExternalUrl`).
 - `TerminalScreen` checks the `RNCWebViewModule` TurboModule before requiring `react-native-webview` and falls back to the system browser, because an older dev-client binary can lack the native module.
 - The composer renders one tree for its collapsed and expanded states, so React never unmounts the `TextInput` and dismisses the keyboard.

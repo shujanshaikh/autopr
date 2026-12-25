@@ -1,15 +1,14 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
-import { promptFilePart, type PromptFilePart } from "@autopr/shared/prompt-file-part";
+import type { PromptFilePart } from "@autopr/shared/prompt-file-part";
 import type { RunStreamError } from "@autopr/shared/run-stream";
 import { createThreadDiffExtractor } from "@autopr/shared/thread-diff";
 import { activeRun } from "@autopr/shared/thread-run";
-import { useUploadFile } from "@convex-dev/r2/react";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { UIMessage } from "ai";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Cause, Effect, Exit, Option, Schema, Stream, type Fiber } from "effect";
 import { FileDiff, MoreHorizontal, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +35,7 @@ import type { MenuAnchor } from "../components/MenuSheet";
 import { ModelMenu, ReasoningMenu } from "../components/ModelMenu";
 import { ThreadMessage } from "../components/thread/ThreadMessage";
 import { useAppTheme } from "../hooks/useAppTheme";
+import { usePhotoUploads } from "../hooks/usePhotoUploads";
 import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
 import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
@@ -62,13 +62,6 @@ import {
 } from "./ThreadScreenParts";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Thread">;
-
-type PendingImage = {
-  id: string;
-  uri: string;
-  fileName: string;
-  mediaType: string;
-};
 
 type OptimisticMessage = {
   messageId: string;
@@ -246,10 +239,8 @@ export function ThreadScreen({ navigation, route }: Props) {
   const refetchGit = git.refetch;
   const updateTitle = useMutation(api.threads.updateTitle);
   const latestGitOperation = useQuery(api.threads.getLatestGitOperation, { threadId });
-  const uploadImage = useUploadFile(api.imageUploads);
-  const convex = useConvex();
+  const { uploads, photos: pendingImages, photoError } = usePhotoUploads();
   const [prompt, setPrompt] = useState(() => route.params.initialPrompt ?? "");
-  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [handoffFiles, setHandoffFiles] = useState<PromptFilePart[]>(() => route.params.initialFiles ?? []);
   const [optimisticMessage, setOptimisticMessage] = useState<OptimisticMessage | null>(null);
   const [streamingAssistant, setStreamingAssistant] = useState<StreamingAssistantMessage | null>(null);
@@ -353,13 +344,13 @@ export function ThreadScreen({ navigation, route }: Props) {
     identity: string,
   ) => {
     if (source === "pending") {
-      setPendingImages((current) => current.filter((image) => image.id !== identity));
+      uploads.remove(identity);
     } else {
       setHandoffFiles((current) => current.filter(
         (file) => file.providerMetadata.autopr.r2Key !== identity,
       ));
     }
-  }, []);
+  }, [uploads]);
   const renderComposerAttachment = useCallback(
     ({ item }: { item: ComposerAttachment }) => (
       <ComposerAttachmentItem attachment={item} onRemove={removeComposerAttachment} />
@@ -712,15 +703,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       selectionLimit: Math.max(1, 6 - pendingImages.length),
     });
     if (result.canceled) return;
-    setPendingImages((current) => [
-      ...current,
-      ...result.assets.map((asset, index) => ({
-        id: `${Date.now()}:${index}:${asset.assetId ?? asset.uri}`,
-        uri: asset.uri,
-        fileName: asset.fileName ?? `image-${Date.now()}-${index + 1}.jpg`,
-        mediaType: asset.mimeType ?? "image/jpeg",
-      })),
-    ].slice(0, 6));
+    uploads.add(result.assets);
   };
 
   const send = async (initial?: {
@@ -746,7 +729,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     }
     sentAnyMessageRef.current = true;
     setPrompt("");
-    setPendingImages([]);
+    uploads.clear();
     setHandoffFiles([]);
     runtime.runFork(ThreadStorage.use((storage) => storage.saveDraft(threadId, "")).pipe(Effect.ignore));
     try {
@@ -754,19 +737,7 @@ export function ThreadScreen({ navigation, route }: Props) {
         ...(text ? [{ type: "text" as const, text }] : []),
         ...initialFiles,
       ];
-      const uploadedImages = await Promise.all(attachedImages.map(async (image) => {
-        const imageResponse = await fetch(image.uri);
-        if (!imageResponse.ok) throw new Error(`The selected image ${image.fileName} could not be read.`);
-        const blob = await imageResponse.blob();
-        const file = Object.assign(blob, {
-          name: image.fileName,
-          lastModified: Date.now(),
-        }) as File;
-        const key = await uploadImage(file);
-        const url = await convex.query(api.imageUploads.getUrl, { key });
-        return promptFilePart({ filename: image.fileName, mediaType: image.mediaType, url, r2Key: key });
-      }));
-      parts.push(...uploadedImages);
+      parts.push(...await uploads.toFileParts(attachedImages));
 
       const messageId = newId();
       const runStartedAt = Date.now();
@@ -787,7 +758,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       setOptimisticMessage(null);
       setSendError(error instanceof Error ? error.message : "Could not send the message.");
       setPrompt((current) => current.trim() ? current : text);
-      setPendingImages((current) => current.length > 0 ? current : attachedImages);
+      uploads.restore(attachedImages);
       setHandoffFiles((current) => current.length > 0 ? current : initialFiles);
     } finally {
       setSending(false);
@@ -893,7 +864,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       <ThreadErrorBanner
         gitError={git.error}
         hydrationError={hydrationError}
-        sendError={sendError}
+        sendError={sendError ?? photoError}
         thread={thread}
       />
 
