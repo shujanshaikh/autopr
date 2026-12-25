@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 import { getFunctionName } from "convex/server";
 import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect";
-import type { UIMessageChunk } from "ai";
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 import { beforeEach, describe, expect, vi } from "vite-plus/test";
 
 import type { AgentTaskOptions, AgentTaskPayload } from "#/lib/trigger-agent-contract";
@@ -83,17 +83,19 @@ function runServices(answer: ConvexAnswer = settled()) {
   const convexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const sent: UIMessageChunk[] = [];
   const writes: Array<UIMessageChunk["type"] | "pipe"> = [];
+  const order: string[] = [];
   const layer = Layer.mergeAll(
     Layer.succeed(AgentConvex, AgentConvex.of({
       action: (ref, args) => {
         const name = getFunctionName(ref);
         convexCalls.push({ name, args });
-        return answer(name, args) as never;
+        return Effect.tap(answer(name, args), () => Effect.sync(() => order.push(name))) as never;
       },
     })),
     Layer.succeed(AgentUIStream, AgentUIStream.of({
       append: (chunk: UIMessageChunk) => Effect.sync(() => {
         writes.push(chunk.type);
+        order.push(chunk.type);
         sent.push(chunk);
       }),
       pipe: (stream) => Effect.tryPromise({
@@ -111,6 +113,7 @@ function runServices(answer: ConvexAnswer = settled()) {
     layer,
     sent,
     writes,
+    order,
     get chunks() {
       return sent.map((chunk) => chunk.type);
     },
@@ -243,7 +246,7 @@ describe("settleAgentRun", () => {
 
 const AGENTS_MD = "Run pnpm check before you finish.";
 
-const machine = (onTest: () => void = () => undefined) => memorySession({
+const machine = (onTest: () => void = () => undefined, answer: (command: string) => string | undefined = () => undefined) => memorySession({
   handlers: {
     mkdir: () => 0,
     pnpm: ({ args, stdout }) => {
@@ -253,6 +256,8 @@ const machine = (onTest: () => void = () => undefined) => memorySession({
     },
   },
   scripts: (command) => {
+    const answered = answer(command);
+    if (answered !== undefined) return answered;
     if (command.includes("autopr-setup")) return "none\n";
     if (command.includes("AGENTS.md")) return `${AGENTS_MD.length}\n${Buffer.from(AGENTS_MD).toString("base64")}\n-\n\n`;
     return command.includes("SKILL.md") || command.includes("commit-tree") ? "" : undefined;
@@ -264,7 +269,7 @@ const stored = (messageId: string, role: "user" | "assistant", parts: unknown[],
 
 function turnServices(session: SandboxSession, rows: unknown[], overrides: Record<string, unknown> = {}) {
   const services = runServices((name) => {
-    if (name === "drive:agentMount") return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
+    if (name === "drive:agentMount" && !(name in overrides)) return Effect.fail(new AgentConvexError({ message: "no Drive in this test" }));
     if (name === "messages:listThreadFromAgent") return Effect.succeed(name in overrides ? overrides[name] : { supportsLiveToolContent: true, threadId: "thread-1", title: "Widget", older: false, messages: rows });
     if (name === "threads:markTaskTurnStartedFromAgent") return Effect.succeed(name in overrides ? overrides[name] : true);
     if (name === "messages:patchAssistantFromAgent") return Effect.succeed({ status: "saved", pieces: [], flushed: 0 });
@@ -339,7 +344,7 @@ describe("streamAgentTurn", () => {
 
     expect(services.chunks()[0]).toBe("start");
     expect(services.chunks().at(-1)).toBe("finish");
-    expect(services.chunks()).toEqual(expect.arrayContaining(["tool-input-available", "tool-output-available", "text-delta", "message-metadata"]));
+    expect(services.chunks()).toEqual(expect.arrayContaining(["tool-input-available", "tool-output-available", "text-delta"]));
     expect(services.chunks()).not.toContain("error");
 
     const saved = services.saves().at(-1);
@@ -358,6 +363,58 @@ describe("streamAgentTurn", () => {
     })]);
     expect(services.convexCalls.at(-1)).toMatchObject({ name: "threads:markRunFinishedFromAgent", args: { outcome: "succeeded" } });
     expect(triggered).toEqual([]);
+  }));
+
+  it.live("ends the stream with one finish chunk that carries the saved metadata, after the reply and the Drive are saved", () => Effect.gen(function* () {
+    let driveListings = 0;
+    const session = yield* Effect.promise(() => machine(() => undefined, (command) => {
+      if (command.includes("--autopr-drive-hashes--")) {
+        driveListings += 1;
+        return driveListings === 1
+          ? "--autopr-drive-hashes--\n"
+          : `5\tpersonal/notes.md\n--autopr-drive-hashes--\n${"a".repeat(64)}  personal/notes.md\n`;
+      }
+      return command.includes(".state.json") ? "" : undefined;
+    }));
+    scripted.model = scriptedModel({ text: "Done." });
+    const services = turnServices(session, earlier, {
+      "drive:agentMount": { usedBytes: 0, quotaBytes: 100, files: [] },
+      "drive:agentPrepareUploads": { status: "ready", uploads: [] },
+      "drive:agentCommit": { status: "saved", usedBytes: 0, conflicts: [], unstagedKeys: [], deletesApplied: false },
+    });
+
+    yield* settleAgentRun(payload().options, run, streamAgentTurn(payload(), "run-1")).pipe(Effect.provide(services.layer));
+
+    expect(services.writes).toEqual(["start", "pipe", "finish"]);
+    expect(services.order.slice(-5)).toEqual([
+      "messages:patchAssistantFromAgent",
+      "drive:agentPrepareUploads",
+      "drive:agentCommit",
+      "finish",
+      "threads:markRunFinishedFromAgent",
+    ]);
+
+    const metadata = services.saves().at(-1)?.metadata;
+    expect(services.sent.at(-1)).toEqual({ type: "finish", messageMetadata: metadata });
+    const read = (chunks: UIMessageChunk[]) => Effect.promise(async () => {
+      const messages: UIMessage[] = await Array.fromAsync(readUIMessageStream({
+        stream: new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(chunk);
+            controller.close();
+          },
+        }),
+        terminateOnError: true,
+      }));
+      return messages.at(-1);
+    });
+    const message = yield* read(services.sent);
+    expect(message).toMatchObject({ id: "message-1", metadata });
+    expect(message).toEqual(yield* read([
+      ...services.sent.slice(0, -1),
+      { type: "message-metadata", messageMetadata: metadata },
+      { type: "finish" },
+    ]));
   }));
 
   it.live("signs the machine in to GitHub on the Boat account the thread's owner connected", () => Effect.gen(function* () {
@@ -441,13 +498,13 @@ describe("streamAgentTurn", () => {
     expect(prompt).toContain("File written.");
     expect(prompt).toContain("restarted before this call finished");
     expect(prompt).toContain("This turn moved to a new worker");
-    expect(services.writes).toEqual(["start", "pipe", "message-metadata", "finish"]);
+    expect(services.writes).toEqual(["start", "pipe", "finish"]);
     expect(services.chunks()).toEqual([
       "start",
       "start-step", "tool-input-available", "tool-output-available", "finish-step",
       "start-step", "tool-input-available", "tool-output-error", "finish-step",
       "start-step", "text-start", "text-delta", "text-end", "finish-step",
-      "message-metadata", "finish",
+      "finish",
     ]);
 
     const final = services.saves().at(-1);

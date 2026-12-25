@@ -31,7 +31,7 @@ describe("Trigger agent stream settlement", () => {
     const upstreamClosed = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const settled: Array<TriggerAgentRun | null> = [];
-    const finish: UIMessageChunk = { type: "finish" };
+    const finish: UIMessageChunk = { type: "finish", messageMetadata: { usage: { totalTokens: 3 } } };
     const upstream = Stream.concat(Stream.make(finish), Stream.never).pipe(
       Stream.ensuring(Deferred.succeed(upstreamClosed, undefined)),
     );
@@ -49,7 +49,7 @@ describe("Trigger agent stream settlement", () => {
     yield* Deferred.await(upstreamClosed);
     assert.deepStrictEqual(events, ["finish"]);
     yield* Deferred.succeed(release, undefined);
-    assert.deepStrictEqual(yield* Fiber.join(collecting), [{ type: "finish" }]);
+    assert.deepStrictEqual(yield* Fiber.join(collecting), [finish]);
     assert.deepStrictEqual(events, ["finish", "settled"]);
     assert.deepStrictEqual(settled, [null]);
   }).pipe(Effect.provide(runsLayer(null))));

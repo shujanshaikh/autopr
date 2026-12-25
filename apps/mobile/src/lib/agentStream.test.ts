@@ -79,6 +79,27 @@ describe("agentRunMessages", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps the reply's metadata when only the finish chunk is left to read", () => {
+    const metadata = { usage: { totalTokens: 3 }, run: { startedAt: 1, completedAt: 2, durationSeconds: 1 } };
+    const { requests, layer } = streaming([
+      Effect.sync(() => chunkResponse(
+        { type: "start", messageId: "assistant-1" },
+        { type: "text-start", id: "text-1" },
+        { type: "text-delta", id: "text-1", delta: "Done" },
+        { type: "text-end", id: "text-1" },
+      )),
+      Effect.sync(() => chunkResponse({ type: "finish", messageMetadata: metadata })),
+    ]);
+    const { messages } = readRun();
+    return Effect.gen(function* () {
+      const last = (yield* Stream.runCollect(messages)).at(-1);
+
+      assert.deepStrictEqual(startIndexes(requests), ["0", "4"]);
+      assert.deepStrictEqual(last?.metadata, metadata);
+      assert.strictEqual(last?.parts.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("continues a stream that omits start by using the canonical assistant message", () => {
     const { layer } = streaming([
       Effect.sync(() => chunkResponse({ type: "text-start", id: "text-1" }, { type: "text-delta", id: "text-1", delta: "Smooth" })),

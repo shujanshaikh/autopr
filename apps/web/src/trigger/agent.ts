@@ -519,8 +519,7 @@ export const streamAgentTurn = Effect.fn("streamAgentTurn")(function* (payload: 
     metrics: turnRunMetrics(options, parts, { durationMs: completedAt - options.startedAt, ...tokens }),
   });
   yield* prepared.saveDrive;
-  yield* AgentUIStream.use((stream) => stream.append({ type: "message-metadata", messageMetadata: metadata }));
-  yield* AgentUIStream.use((stream) => stream.append({ type: "finish" }));
+  yield* AgentUIStream.use((stream) => stream.append({ type: "finish", messageMetadata: metadata }));
   return end.status === "failed" ? { status: "failed", error: end.error } satisfies TurnOutcome : { status: "finished" } satisfies TurnOutcome;
 }, Effect.scoped);
 
