@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,19 +27,19 @@ type Reply = { exitCode?: number; stdout?: string; stderr?: string };
 const refused = (operation: string) =>
   Effect.fail(new SandboxError({ reason: new SandboxRefused({ message: `${operation} is not faked.` }) }));
 
-function fakeSandbox(reply: (command: string) => Reply = () => ({})) {
+function fakeSandbox(reply: (command: string, options: { cwd: string; stdin?: string }) => Reply = () => ({})) {
   const commands: Array<{ command: string; cwd: string }> = [];
   const uploaded = new Map<string, string>();
   const removed: Array<{ path: string; recursive?: boolean }> = [];
   let failRemove = false;
-  const answer = (command: string, cwd: string) => {
+  const answer = (command: string, options: { cwd: string; stdin?: string }) => {
     const bare = command.replace(/^(export [A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\\')+; )+/, "");
-    commands.push({ command: bare, cwd });
-    const { exitCode = 0, stdout = "", stderr = "" } = reply(bare);
+    commands.push({ command: bare, cwd: options.cwd });
+    const { exitCode = 0, stdout = "", stderr = "" } = reply(bare, options);
     return { exitCode, stdout, stderr };
   };
   const sdk = {
-    run: async (command: string, options: { cwd: string }) => answer(command, options.cwd),
+    run: async (command: string, options: { cwd: string; stdin?: string }) => answer(command, options),
     files: {
       write: async (path: string, data: string) => {
         uploaded.set(path, data);
@@ -259,21 +259,246 @@ describe("branch naming", () => {
   });
 });
 
-describe("push", () => {
-  it.effect("keeps the GitHub token out of push diagnostics", () => {
-    const token = "ghs_secretsecretsecretsecretsecret";
-    const sandbox = fakeSandbox((command) => {
-      if (command === "git branch --show-current") return { stdout: "autopr/fix\n" };
-      if (command === "git rev-parse HEAD") return { stdout: `${"c".repeat(40)}\n` };
-      if (command.startsWith("git push")) {
-        return { exitCode: 128, stderr: `fatal: could not read from https://x-access-token:${token}@github.com/acme/widget.git` };
-      }
-      return {};
+const token = "ghs_madeUpTokenForLocalTestsOnly";
+const ASK_FOR_TOKEN = `"$GIT_ASKPASS" "Password for 'https://x-access-token@github.com': "`;
+const CREDENTIAL_DIRECTORY = /\/tmp\/autopr-git-auth-[0-9a-f-]+/;
+
+const pushMachine = (branch = "autopr/fix") => Effect.map(committedRepo, (path) => {
+  const at = (name: string) => join(path, ".git", name);
+  const remote = at("remote.git");
+  git(path, "init", "-q", "--bare", remote);
+  git(path, "remote", "add", "origin", remote);
+  if (branch !== "autopr/fix") git(path, "branch", "-m", branch);
+  mkdirSync(at("bin"));
+  const script = (name: string, body: string) => writeFileSync(at(name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const commit = (message: string) => {
+    git(path, "commit", "-q", "--allow-empty", "-m", message);
+    return git(path, "rev-parse", "HEAD").trim();
+  };
+  const remoteHead = (name = branch, repository = remote) =>
+    spawnSync("git", ["rev-parse", "--verify", "-q", `refs/heads/${name}`], { cwd: repository, encoding: "utf8" }).stdout.trim();
+  const config = (key: string) => spawnSync("git", ["config", "--get", key], { cwd: path, encoding: "utf8" }).stdout.trim();
+
+  const leftovers: string[] = [];
+  const sandbox = fakeSandbox((command, { cwd, stdin }) => {
+    const input = join(tmpdir(), `autopr-push-stdin-${crypto.randomUUID()}`);
+    writeFileSync(input, stdin ?? "", { mode: 0o600 });
+    const result = spawnSync("bash", ["-c", '{ rm -f -- "$0"; (exec sh -c "$1"); } < "$0"', input, `bash -c '${command.replaceAll("'", "'\\''")}'`], {
+      cwd,
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, PATH: `${at("bin")}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
     });
+    const directory = CREDENTIAL_DIRECTORY.exec(command)?.[0];
+    if (directory && existsSync(directory)) leftovers.push(directory);
+    return { exitCode: result.status ?? 124, stdout: result.stdout, stderr: result.stderr };
+  });
+  const push = (target?: Parameters<typeof pushBranchIfNeeded>[1]["target"]) =>
+    openSandboxRepo({ sandboxId: "sandbox-1", path }).pipe(
+      Effect.flatMap((repo) => pushBranchIfNeeded(repo, { githubToken: Redacted.make(token), target })),
+      Effect.tap(() => Effect.sync(() => assert.deepStrictEqual(leftovers, []))),
+      Effect.tapError(() => Effect.sync(() => assert.deepStrictEqual(leftovers, []))),
+      Effect.provide(sandbox.layer()),
+    );
+  return { path, at, remote, script, commit, remoteHead, config, sandbox, push };
+});
+
+const target = (remoteUrl: string, remoteBranch: string) => ({ remoteUrl, remoteBranch, canPush: true, isFork: true });
+
+describe("push", () => {
+  it.effect("publishes a new branch and its upstream with one command that never names the token", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const commitSha = machine.commit("feat: second");
+
+    assert.deepStrictEqual(yield* machine.push(), { commitSha, remoteSha: commitSha, pushed: true, alreadyPushed: false });
+
+    assert.strictEqual(machine.remoteHead(), commitSha);
+    assert.strictEqual(git(machine.path, "rev-parse", "--abbrev-ref", "@{upstream}").trim(), "origin/autopr/fix");
+    assert.strictEqual(machine.sandbox.commands.length, 1);
+    assert.notInclude(machine.sandbox.commands[0]!.command, token);
+    assert.strictEqual(machine.sandbox.uploaded.size, 0);
+  }).pipe(Effect.scoped));
+
+  it.effect("does not push a commit that is already on the remote", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const commitSha = machine.commit("feat: second");
+    git(machine.path, "push", "-q", "origin", "HEAD");
+    machine.script("hooks/pre-push", "exit 1");
+    assert.deepStrictEqual(yield* machine.push(), { commitSha, remoteSha: commitSha, pushed: false, alreadyPushed: true });
+  }).pipe(Effect.scoped));
+
+  it.effect("keeps unusual characters in branch names and remote URLs literal", () => Effect.gen(function* () {
+    const branch = "it's/$HOME;$(id)&\"ü\"`id`%s";
+    const machine = yield* pushMachine(branch);
+    const commitSha = machine.commit("feat: second");
+    yield* machine.push();
+    assert.strictEqual(machine.remoteHead(), commitSha);
+    assert.strictEqual(machine.config(`branch.${branch}.remote`), "origin");
+    assert.strictEqual(machine.config(`branch.${branch}.merge`), `refs/heads/${branch}`);
+
+    const fork = machine.at("fork's $(id) \"x\".git");
+    git(machine.path, "init", "-q", "--bare", fork);
+    yield* machine.push(target(fork, `fork-${branch}`));
+    assert.strictEqual(machine.remoteHead(`fork-${branch}`, fork), commitSha);
+  }).pipe(Effect.scoped));
+
+  it.effect("pushes to a pull request's own remote and branch, records it and sets no upstream", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const fork = machine.at("fork.git");
+    git(machine.path, "init", "-q", "--bare", fork);
+    const recorded = () => git(machine.path, "rev-parse", "refs/remotes/autopr-pushed/patch-1").trim();
+    const commitSha = machine.commit("feat: second");
+
+    assert.deepInclude(yield* machine.push(target(fork, "patch-1")), { commitSha, pushed: true });
+    assert.strictEqual(machine.remoteHead("patch-1", fork), commitSha);
+    assert.strictEqual(machine.remoteHead(), "");
+    assert.strictEqual(recorded(), commitSha);
+    assert.strictEqual(machine.config("branch.autopr/fix.remote"), "");
+
+    git(machine.path, "update-ref", "-d", "refs/remotes/autopr-pushed/patch-1");
+    assert.deepInclude(yield* machine.push(target(fork, "patch-1")), { commitSha, alreadyPushed: true });
+    assert.strictEqual(recorded(), commitSha);
+  }).pipe(Effect.scoped));
+
+  it.effect("runs nothing on the machine without push access", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const fork = yield* Effect.flip(machine.push({ ...target(machine.remote, "patch-1"), canPush: false }));
+    assert.match(fork.message, /^Your GitHub account cannot push to this fork's pull request branch\./);
+    const own = yield* Effect.flip(machine.push({ ...target(machine.remote, "patch-1"), canPush: false, isFork: false }));
+    assert.strictEqual(own.message, "Your GitHub account cannot push to this pull request branch.");
+    assert.strictEqual(machine.sandbox.commands.length, 0);
+  }).pipe(Effect.scoped));
+
+  it.effect("refuses a detached HEAD, and reports Git's own message without a commit", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    git(machine.path, "checkout", "-q", "--detach");
+    const detached = yield* Effect.flip(machine.push());
+    assert.strictEqual(detached._tag, "SandboxGitError");
+    assert.strictEqual(detached.message, "The sandbox repository is not on a named branch.");
+    git(machine.path, "checkout", "-q", "--orphan", "empty");
+    const unborn = yield* Effect.flip(machine.push());
+    assert.strictEqual(unborn._tag, "SandboxGitError");
+    assert.include(unborn.message, "ambiguous argument 'HEAD'");
+  }).pipe(Effect.scoped));
+
+  it.effect("reports a diverged remote branch and leaves it alone", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const theirs = machine.commit("feat: theirs");
+    git(machine.path, "push", "-q", "origin", "HEAD");
+    git(machine.path, "reset", "-q", "--hard", "HEAD^");
+    machine.commit("feat: ours");
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Could not push the thread branch.");
+    assert.include(failure._tag === "SandboxGitCommandError" ? failure.diagnostics : "", "[rejected]");
+    assert.strictEqual(machine.remoteHead(), theirs);
+    assert.strictEqual(machine.config("branch.autopr/fix.remote"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("reports a hook that refuses, with a token it prints redacted", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    machine.script("hooks/pre-push", `echo "tests failed with $(${ASK_FOR_TOKEN})"; exit 1`);
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Could not push the thread branch.");
+    assert.include(failure._tag === "SandboxGitCommandError" ? failure.diagnostics : "", "tests failed with [REDACTED]");
+    assert.strictEqual(machine.remoteHead(), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("reports a remote it cannot read", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    rmSync(machine.remote, { recursive: true });
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Could not inspect the remote branch.");
+    assert.include(failure._tag === "SandboxGitCommandError" ? failure.diagnostics : "", "does not appear to be a git repository");
+  }).pipe(Effect.scoped));
+
+  it.effect("cleans up on the machine when the workspace is missing", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    rmSync(machine.path, { recursive: true });
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitError");
+    assert.include(failure.message, "No such file or directory");
+  }).pipe(Effect.scoped));
+
+  it.effect("fails when the remote does not hold the commit after the push", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const commitSha = machine.commit("feat: second");
+    machine.script("remote.git/hooks/post-receive", "git update-ref -d refs/heads/autopr/fix");
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Git did not publish the expected thread commit.");
+    assert.strictEqual(failure._tag === "SandboxGitCommandError" && failure.diagnostics, `Expected ${commitSha}, found no remote branch.`);
+  }).pipe(Effect.scoped));
+
+  it.effect("publishes the commit it inspected when the branch moves before the push", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    const commitSha = machine.commit("feat: inspected");
+    machine.script("move-branch", `git -C "$(git rev-parse --show-toplevel)" -c user.name=a -c user.email=a@b commit -q --allow-empty -m moved >&2\nexec git-upload-pack "$@"`);
+    git(machine.path, "config", "remote.origin.uploadpack", `'${machine.at("move-branch").replaceAll("'", "'\\''")}'`);
+    assert.deepStrictEqual(yield* machine.push(), { commitSha, remoteSha: commitSha, pushed: true, alreadyPushed: false });
+    assert.strictEqual(machine.remoteHead(), commitSha);
+    assert.notStrictEqual(git(machine.path, "rev-parse", "HEAD").trim(), commitSha);
+  }).pipe(Effect.scoped));
+
+  it.effect("leaves a hook nothing but the askpass helper to read the token from", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    machine.script("hooks/pre-push", `
+cd "$(git rev-parse --absolute-git-dir)"
+${ASK_FOR_TOKEN} > askpass-answer
+stat -c '%a %n' "\${GIT_ASKPASS%/*}" "\${GIT_ASKPASS%/*}"/* > modes
+cat > hook-input
+env > hook-env
+pid=$$
+while [ "$pid" -gt 1 ] && [ "$pid" != ${process.pid} ]; do
+  echo "$pid" >> ancestors
+  cat "/proc/$pid/cmdline" "/proc/$pid/environ" >> ancestor-text 2>/dev/null
+  if [ "$pid" != $$ ] && [ -f "/proc/$pid/fd/0" ]; then cat "/proc/$pid/fd/0" >> ancestor-input; echo read >> ancestor-reads; fi
+  pid=$(awk '/^PPid/{print $2}' "/proc/$pid/status")
+done`);
+    yield* machine.push();
+    const read = (name: string) => readFileSync(machine.at(name), "utf8");
+    assert.strictEqual(read("askpass-answer").trim(), token);
+    assert.deepStrictEqual(read("modes").trim().split("\n").map((line) => line.replace(CREDENTIAL_DIRECTORY, "")), ["700 ", "700 /askpass", "600 /credential"]);
+    assert.include(read("ancestor-reads"), "read");
+    assert.isAbove(read("ancestors").split("\n").length, 4);
+    for (const name of ["hook-input", "hook-env", "ancestor-text", "ancestor-input"]) assert.notInclude(read(name), token, name);
+  }).pipe(Effect.scoped));
+
+  it.effect("does not wait for a program that a hook left running", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    machine.script("hooks/pre-push", `(cd /; while [ -e "$OLDPWD/.git/config" ] && [ ! -e "$OLDPWD/.git/finished" ]; do sleep 0.1; done) &`);
+    assert.isTrue((yield* machine.push()).pushed);
+    writeFileSync(machine.at("finished"), "");
+  }).pipe(Effect.scoped));
+
+  it.effect("gives each Git command its own time limit", () => Effect.gen(function* () {
+    const machine = yield* pushMachine();
+    machine.script("bin/timeout", 'echo "$*" >> "$(git rev-parse --absolute-git-dir)/limits"\nshift 3\ncase "$2" in push) exit 124 ;; esac\nexec "$@"');
+    const failure = yield* Effect.flip(machine.push());
+    assert.strictEqual(failure._tag, "SandboxGitCommandError");
+    assert.strictEqual(failure.message, "Could not push the thread branch.");
+    const limits = readFileSync(machine.at("limits"), "utf8").trim().split("\n");
+    assert.deepStrictEqual(limits.map((line) => line.split(" ").slice(0, 5).join(" ")), [
+      "-k 5 120 git branch",
+      "-k 5 120 git rev-parse",
+      "-k 5 120 git ls-remote",
+      "-k 5 120 git push",
+    ]);
+  }).pipe(Effect.scoped));
+
+  it.effect.each([
+    ["the script times out", (): Reply => ({ exitCode: 124 })],
+    ["the script is killed", (): Reply => ({ exitCode: 137 })],
+    ["the connection drops", (): Reply => { throw new Error("connection lost"); }],
+  ] as const)("removes the credentials when %s", ([, reply]) => {
+    const sandbox = fakeSandbox(reply);
     return Effect.gen(function* () {
-      const failure = yield* Effect.flip(pushBranchIfNeeded(yield* openWorktree, { githubToken: Redacted.make(token) }));
-      assert.strictEqual(failure._tag, "SandboxGitCommandError");
-      assert.notInclude(failure._tag === "SandboxGitCommandError" ? failure.diagnostics ?? "" : "", token);
+      yield* Effect.flip(pushBranchIfNeeded(yield* openWorktree, { githubToken: Redacted.make(token) }));
+      const directory = CREDENTIAL_DIRECTORY.exec(sandbox.commands[0]!.command)?.[0];
+      assert.isDefined(directory);
+      assert.deepStrictEqual(sandbox.removed, [{ path: directory!, recursive: true }]);
     }).pipe(Effect.provide(sandbox.layer()));
   });
 });
