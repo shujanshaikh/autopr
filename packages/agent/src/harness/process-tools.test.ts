@@ -41,13 +41,12 @@ const machine = Effect.acquireRelease(
     const dir = mkdtempSync(join(tmpdir(), "autopr-process-"));
     writeFileSync(join(dir, "serve.cjs"), SERVER);
     const published: number[] = [];
-    const commands = { started: 0, running: 0 };
+    const commands = { running: 0 };
     const host = hostProvider();
     const provider = bashProvider({
       ...host,
       processRecordRoot: join(dir, "records"),
       exec: (id, input) => {
-        commands.started += 1;
         commands.running += 1;
         return host.exec(id, {
           ...input,
@@ -60,10 +59,11 @@ const machine = Effect.acquireRelease(
         return { url: `http://${PUBLIC_SIDE}:${port}` };
       },
     });
+    const probe = vi.spyOn(provider, "previewUrl");
     const tools = await Effect.runPromise(machineTools(await hostSession(dir, provider))) as unknown as Record<string, Executable>;
     const call = (name: string, input: unknown, abortSignal?: AbortSignal) =>
       Effect.promise(() => tools[name]!.execute(input, { toolCallId: "call", messages: [], abortSignal }));
-    return { dir, published, call, commands };
+    return { dir, published, call, commands, probe };
   }),
   ({ dir, call, commands }) => Effect.gen(function* () {
     yield* call("stop_process", { name: "web" });
@@ -117,16 +117,15 @@ describe("start_process with a port", () => {
   }), 30_000);
 
   it.live("gives up after 30 seconds on a server that never listens, and leaves it running", () => Effect.gen(function* () {
-    const { call, commands } = yield* machine;
+    const { call, probe } = yield* machine;
     const port = yield* freePort;
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());
     const start = yield* Effect.forkChild(call("start_process", { name: "web", command: "echo waiting; sleep 300", port }));
-    yield* until(() => commands.started >= 8);
-    vi.setSystemTime(Date.now() + 25_000);
-    const asked = commands.started;
-    yield* until(() => commands.started >= asked + 2);
-    vi.setSystemTime(Date.now() + 5_000);
+    yield* until(() => probe.mock.calls.length > 0);
+    vi.setSystemTime(Date.now() + 29_999);
+    yield* until(() => probe.mock.calls.length >= 2);
+    vi.setSystemTime(Date.now() + 1);
     const started = yield* Fiber.join(start);
     expect(started).toMatchObject({ ok: false, text: expect.stringContaining("still running but readiness timed out") });
     expect(started.text).toContain("waiting");
@@ -134,11 +133,11 @@ describe("start_process with a port", () => {
   }), 30_000);
 
   it.live("stops waiting when the turn is stopped", () => Effect.gen(function* () {
-    const { call, commands } = yield* machine;
+    const { call, probe } = yield* machine;
     const port = yield* freePort;
     const stop = new AbortController();
     const pending = call("start_process", { name: "web", command: "sleep 300", port }, stop.signal).pipe(Effect.exit, Effect.runPromise);
-    yield* until(() => commands.started >= 8);
+    yield* until(() => probe.mock.calls.length > 0);
     const from = performance.now();
     stop.abort();
     expect((yield* Effect.promise(() => pending))._tag).toBe("Failure");
