@@ -1,22 +1,34 @@
 import { testProjects } from "@autopr/config/test-projects";
-import { defineConfig } from "vite-plus";
-import { devtools } from "@tanstack/devtools-vite";
-import type { PluginOption } from "vite-plus";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-
+import { defineConfig, type PluginOption } from "vite-plus";
 import babel from "@rolldown/plugin-babel";
 import viteReact, { reactCompilerPreset } from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
-import { nitro } from "nitro/vite";
 
 import { staticPages } from "./src/lib/static-pages";
 
-const react = () => [viteReact(), babel({ presets: [reactCompilerPreset()] })];
+const appPlugins = async () => {
+  const [{ devtools }, { nitro }, { default: tailwindcss }, { tanstackStart }] = await Promise.all([
+    import("@tanstack/devtools-vite"),
+    import("nitro/vite"),
+    import("@tailwindcss/vite"),
+    import("@tanstack/react-start/plugin/vite"),
+  ]);
 
-const config = defineConfig({
+  return [
+    devtools(),
+    nitro({
+      traceDeps: ["react", "react-dom", "scheduler"],
+    }) as PluginOption,
+    tailwindcss(),
+    tanstackStart(staticPages),
+  ];
+};
+
+const testing = process.env.VITEST === "true";
+
+export default defineConfig({
   resolve: {
     tsconfigPaths: true,
-    alias: process.env.VITEST === "true" ? [{ find: /^vitest$/, replacement: "vite-plus/test" }] : [],
+    alias: testing ? [{ find: /^vitest$/, replacement: "vite-plus/test" }] : [],
   },
   server: {
     watch: {
@@ -28,18 +40,5 @@ const config = defineConfig({
     projects: testProjects(import.meta.dirname, "src"),
     server: { deps: { inline: ["@effect/vitest"] } },
   },
-  plugins:
-    process.env.VITEST === "true"
-      ? [react()]
-      : [
-          devtools(),
-          nitro({
-            traceDeps: ["react", "react-dom", "scheduler"],
-          }) as PluginOption,
-          tailwindcss(),
-          tanstackStart(staticPages),
-          react(),
-        ],
+  plugins: [testing ? [] : await appPlugins(), viteReact(), babel({ presets: [reactCompilerPreset()] })],
 });
-
-export default config;
