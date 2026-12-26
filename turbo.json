@@ -18,6 +18,7 @@
       "dependsOn": ["^check-types"]
     },
     "test": {
+      "outputLogs": "new-only",
       "dependsOn": ["^test"],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -26,6 +27,7 @@
       ]
     },
     "//#check:repo": {
+      "outputLogs": "new-only",
       "inputs": [
         "$TURBO_DEFAULT$",
         "node_modules/.pnpm/lock.yaml",
