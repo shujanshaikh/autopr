@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,19 @@ const locked = (...wait) => run("flock", [...wait, "--conflict-exit-code", Strin
 
 const first = locked("--nonblock");
 if (first.status !== LOCK_BUSY) finish(first);
+
+const plainRun = ["turbo run test", "turbo run //#check:repo"].includes(command.join(" "));
+const cacheOverride = process.env.TURBO_FORCE || process.env.TURBO_CACHE || process.env.TURBO_REMOTE_ONLY;
+if (plainRun && !cacheOverride) {
+  const cached = spawnSync("turbo", [...command.slice(1), "--cache=local:r"], {
+    env: { ...process.env, AUTOPR_CACHE_ONLY: "1" },
+  });
+  if (cached.status === 0) {
+    writeSync(1, cached.stdout);
+    writeSync(2, cached.stderr);
+    process.exit(0);
+  }
+}
 
 console.error(`Waiting up to ${MAX_WAIT_SECONDS}s for another autopr check, test or build on this machine to finish.`);
 const second = locked("--wait", MAX_WAIT_SECONDS);
