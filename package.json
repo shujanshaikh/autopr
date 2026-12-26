@@ -12,7 +12,7 @@
     "deploy:vercel": "pnpm --filter @autopr/backend run deploy:vercel",
     "check-types": "turbo check-types",
     "check": "node scripts/one-at-a-time.mjs turbo run //#check:repo",
-    "check:repo": "vp check && pnpm --filter @autopr/backend check-types",
+    "check:repo": "node scripts/require-execution.mjs && vp check && pnpm --filter @autopr/backend check-types",
     "test": "node scripts/one-at-a-time.mjs turbo run test",
     "dev:web": "turbo -F web dev",
     "dev:server": "turbo -F @autopr/backend dev",

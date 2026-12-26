@@ -10,7 +10,7 @@
     "build": "vp build",
     "build:vercel": "pnpm --filter @autopr/backend run deploy:vercel",
     "preview": "vp preview --port 3001",
-    "test": "vp test run",
+    "test": "node ../../scripts/require-execution.mjs && vp test run",
     "check-types": "tsc --noEmit",
     "trigger:dev": "trigger dev --config trigger.config.ts",
     "trigger:deploy": "trigger deploy --config trigger.config.ts"
