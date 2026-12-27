@@ -3,7 +3,10 @@ const ENDED_SESSION_KEY = "autopr.savedDataEndedSession";
 const DATABASE = "autopr-saved-data";
 const RECORDS = "records";
 const THREAD_PREFIX = "thread:";
-const MAX_THREADS = 12;
+const PAGE_PREFIX = "page:";
+const PAGE_OPENED_KEY = "page-opened";
+const LIMITED_PREFIXES = [THREAD_PREFIX, PAGE_PREFIX];
+const MAX_PER_PREFIX = 12;
 const MAX_RECORD_CHARS = 512 * 1_024;
 const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1_000;
 const REWRITE_AFTER_MS = 60 * 60 * 1_000;
@@ -78,6 +81,29 @@ export function tokenUser(token: string): TokenUser | undefined {
     return undefined;
   }
 }
+
+declare global {
+  interface Window {
+    openedFromDeviceFor?: string;
+  }
+}
+
+const guardSavedPage = ({ copy, userId }: Owner) => `<script>(() => {
+  window.openedFromDeviceFor = ${JSON.stringify(userId)};
+  const again = () => {
+    window.document.documentElement.style.display = "none";
+    window.stop();
+    window.location.reload();
+  };
+  const current = () => {
+    try { return JSON.parse(window.localStorage.getItem("${OWNER_KEY}"))?.copy === "${copy}"; } catch { return false; }
+  };
+  if (!current()) return again();
+  window.addEventListener("pageshow", ({ persisted }) => { if (persisted && !current()) again(); });
+  const missing = ({ target }) => { if ((target.src ?? target.href)?.includes("/assets/")) again(); };
+  window.addEventListener("error", missing, true);
+  window.addEventListener("load", () => window.removeEventListener("error", missing, true));
+})()</script>`;
 
 function openDatabase() {
   return new Promise<IDBDatabase | undefined>((resolve) => {
@@ -172,9 +198,31 @@ export class SavedDataStore {
     }
   }
 
+  needsPage(pathname: string) {
+    if (!this.writable) return false;
+    const page = this.records.get(`${PAGE_PREFIX}${pathname}`);
+    return !page || page.savedAt < Date.now() - REWRITE_AFTER_MS || this.records.has(PAGE_OPENED_KEY);
+  }
+
+  savePage(pathname: string, html: string) {
+    const owner = this.owner;
+    if (!this.writable || !owner || !html.includes(JSON.stringify(owner.userId))) return;
+    if (!html.includes(new URL(this.build).pathname)) {
+      for (const key of this.records.keys()) if (key.startsWith(PAGE_PREFIX)) this.remove(key);
+    }
+    const page = html.replace("<head>", () => `<head>${guardSavedPage(owner)}`);
+    this.save(`${PAGE_PREFIX}${pathname}`, () => page);
+    this.remove(PAGE_OPENED_KEY);
+  }
+
   signedInWith(token: string) {
-    if (this.closed || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     const user = tokenUser(token);
+    if (window.openedFromDeviceFor && window.openedFromDeviceFor !== user?.userId) {
+      void this.leaveFor(user?.userId);
+      return;
+    }
+    if (this.closed) return;
     if (!user || (this.user && this.user.userId !== user.userId)) {
       void this.forget();
       return;
@@ -191,6 +239,12 @@ export class SavedDataStore {
     writeOwner(undefined);
     const cleared = this.transact((records) => records.clear());
     await Promise.race([cleared, new Promise((resolve) => setTimeout(resolve, FORGET_TIMEOUT_MS))]);
+  }
+
+  private async leaveFor(userId: string | undefined) {
+    if (userId && readOwner()?.userId === userId) this.close();
+    else await this.forget();
+    window.location.reload();
   }
 
   private close() {
@@ -292,7 +346,7 @@ export class SavedDataStore {
     this.pending.clear();
     if (changed.size === 0) return;
     this.lastWriteAt = now;
-    for (const key of this.threadsOverLimit(changed)) changed.set(key, undefined);
+    for (const key of this.overLimit(changed)) changed.set(key, undefined);
 
     let refused = false;
     const written = await this.transact((records) => {
@@ -316,12 +370,13 @@ export class SavedDataStore {
     this.schedule();
   }
 
-  private threadsOverLimit(changed: ReadonlyMap<string, SavedRecord | undefined>) {
-    return [...new Map<string, SavedRecord | undefined>([...this.records, ...changed])]
-      .flatMap(([key, record]) => record && key.startsWith(THREAD_PREFIX) ? [record] : [])
-      .sort((left, right) => right.savedAt - left.savedAt)
-      .slice(MAX_THREADS)
-      .map(({ key }) => key);
+  private overLimit(changed: ReadonlyMap<string, SavedRecord | undefined>) {
+    const records = [...new Map<string, SavedRecord | undefined>([...this.records, ...changed]).values()];
+    return LIMITED_PREFIXES.flatMap((prefix) => records
+      .filter((record) => record?.key.startsWith(prefix) === true)
+      .sort((left, right) => right!.savedAt - left!.savedAt)
+      .slice(MAX_PER_PREFIX)
+      .map((record) => record!.key));
   }
 
   private async transact(run: (records: IDBObjectStore) => void, mode: IDBTransactionMode = "readwrite") {
