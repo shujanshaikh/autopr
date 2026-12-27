@@ -60,9 +60,8 @@ export function stripReasoningMetadata(chunk: UIMessageChunk): UIMessageChunk | 
 function deltaKey(chunk: UIMessageChunk): string | undefined {
   switch (chunk.type) {
     case "text-delta":
-      return chunk.providerMetadata ? undefined : `${chunk.type}:${chunk.id}`;
     case "reasoning-delta":
-      return `${chunk.type}:${chunk.id}`;
+      return chunk.providerMetadata ? undefined : `${chunk.type}:${chunk.id}`;
     case "tool-input-delta":
       return `${chunk.type}:${chunk.toolCallId}`;
     default:
@@ -70,32 +69,39 @@ function deltaKey(chunk: UIMessageChunk): string | undefined {
   }
 }
 
+const isJoinable = (chunk: UIMessageChunk): chunk is Delta => deltaKey(chunk) !== undefined;
+
+export function joinDeltas(prior: UIMessageChunk, next: UIMessageChunk): Delta | undefined {
+  if (!isJoinable(prior) || !isJoinable(next) || deltaKey(prior) !== deltaKey(next)) return undefined;
+  if (prior.type === "tool-input-delta") {
+    return next.type === "tool-input-delta" ? { ...prior, inputTextDelta: prior.inputTextDelta + next.inputTextDelta } : undefined;
+  }
+  return next.type === "tool-input-delta" ? undefined : { ...prior, delta: prior.delta + next.delta };
+}
+
 export function batchDeltas(windowMs = 50): TransformStream<UIMessageChunk, UIMessageChunk> {
-  let held: { key: string; chunk: Delta } | undefined;
+  let held: Delta | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const release = (controller: TransformStreamDefaultController<UIMessageChunk>) => {
     clearTimeout(timer);
-    if (held) controller.enqueue(held.chunk);
+    if (held) controller.enqueue(held);
     held = undefined;
   };
   return new TransformStream<UIMessageChunk, UIMessageChunk>({
     transform(chunk, controller) {
       const next = stripReasoningMetadata(chunk);
       if (!next) return;
-      const key = deltaKey(next);
-      if (held && key === held.key) {
-        const prior = held.chunk;
-        held.chunk = prior.type === "tool-input-delta"
-          ? { ...prior, inputTextDelta: prior.inputTextDelta + (next as typeof prior).inputTextDelta }
-          : { ...prior, delta: prior.delta + (next as typeof prior).delta };
+      const joined = held && joinDeltas(held, next);
+      if (joined) {
+        held = joined;
         return;
       }
       release(controller);
-      if (key === undefined) {
+      if (!isJoinable(next)) {
         controller.enqueue(next);
         return;
       }
-      held = { key, chunk: next as Delta };
+      held = next;
       timer = setTimeout(() => {
         try {
           release(controller);

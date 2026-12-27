@@ -6,6 +6,12 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { isRetryableStatus } from "./retryable-status";
 
+export const MERGED_PARAM = "merged";
+
+const POSITION_CHUNK = "data-position";
+
+export const positionChunk = (index: number): UIMessageChunk => ({ type: POSITION_CHUNK, data: index });
+
 export type RunStreamStatus = "connecting" | "reconnecting" | "streaming";
 
 export class RunStreamBadStatus extends Schema.TaggedError<RunStreamBadStatus>()("RunStreamBadStatus", {
@@ -56,12 +62,18 @@ const aborted = (signal: AbortSignal) => Effect.callback<void>((resume) => {
   return Effect.sync(() => signal.removeEventListener("abort", onAbort));
 });
 
-const responseChunks = (response: HttpClientResponse.HttpClientResponse, signal: AbortSignal | undefined) =>
+const responseChunks = (response: HttpClientResponse.HttpClientResponse, startIndex: number, signal: AbortSignal | undefined) =>
   Stream.fromReadableStream({
     evaluate: () =>
       parseJsonEventStream({ stream: Stream.toReadableStreamWith(response.stream, Context.empty(), { signal }), schema: uiMessageChunkSchema }),
     onError: readFailed,
-  }).pipe(Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))));
+  }).pipe(
+    Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))),
+    Stream.mapAccum(() => startIndex, (index, chunk) =>
+      chunk.type === POSITION_CHUNK && "data" in chunk && typeof chunk.data === "number"
+        ? [chunk.data, []]
+        : [index + 1, [{ chunk, nextIndex: index + 1 }]]),
+  );
 
 export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<UIMessageChunk, RunStreamError, R> => {
   const onStatus = options.onStatus ?? (() => Effect.void);
@@ -92,7 +104,7 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
           return yield* new RunStreamError({ reason: new RunStreamBadStatus({ status: response.status, body }) });
         }
         yield* onStatus("streaming");
-        return responseChunks(response, signal);
+        return responseChunks(response, startIndex, signal);
       });
 
       const read = Effect.gen(function* () {
@@ -105,7 +117,8 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
 
       return Stream.unwrap(read).pipe(
         Stream.forever,
-        Stream.tap(() => Ref.update(chunkIndex, (index) => index + 1)),
+        Stream.tap(({ nextIndex }) => Ref.set(chunkIndex, nextIndex)),
+        Stream.map(({ chunk }) => chunk),
         Stream.takeUntil((chunk) => chunk.type === "finish"),
         Stream.retry(backoff),
         Stream.catchTag("EmptyRead", (error) => Stream.die(error)),
