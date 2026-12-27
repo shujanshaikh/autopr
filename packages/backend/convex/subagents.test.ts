@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Doc } from "./_generated/dataModel";
 import { initialAutopilotState } from "./lib/autopilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { withPurgeScheduler } from "./lib/scheduler.test-helper";
 import { machineOwnerId } from "./lib/subagent";
 import { createTurn } from "./messages";
 import { draft, list, pendingReports, place, restoreReports, revise, tree, wakeTargets } from "./subagents";
@@ -544,7 +545,7 @@ describe("subagents", () => {
     const { ctx, rows } = context();
     const child = await draftChild(ctx, "parent");
     await draftChild(ctx, child.threadId);
-    await handlerOf(removeInternal)(ctx, { threadId: "parent", authorId: "owner" });
+    await handlerOf(removeInternal)(withPurgeScheduler(ctx).ctx, { threadId: "parent", authorId: "owner" });
     expect(rows("threads")).toEqual([]);
   });
 });

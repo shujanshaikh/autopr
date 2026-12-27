@@ -63,6 +63,7 @@ import type * as lib_wallpapers from "../lib/wallpapers.js";
 import type * as messages from "../messages.js";
 import type * as projectActions from "../projectActions.js";
 import type * as projects from "../projects.js";
+import type * as purge from "../purge.js";
 import type * as recordingArtifactActions from "../recordingArtifactActions.js";
 import type * as recordingArtifacts from "../recordingArtifacts.js";
 import type * as subagents from "../subagents.js";
@@ -133,6 +134,7 @@ declare const fullApi: ApiFromModules<{
   messages: typeof messages;
   projectActions: typeof projectActions;
   projects: typeof projects;
+  purge: typeof purge;
   recordingArtifactActions: typeof recordingArtifactActions;
   recordingArtifacts: typeof recordingArtifacts;
   subagents: typeof subagents;

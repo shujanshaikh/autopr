@@ -70,7 +70,8 @@ export const getScreenshotKeyInternal = internalQuery({
   },
   returns: v.union(v.string(), v.null()),
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
-    const artifact = yield* findArtifact(args.threadId, screenshotRecordingId(args.screenshotId));
+    const thread = yield* dbRead((db) => db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique());
+    const artifact = thread && (yield* findArtifact(args.threadId, screenshotRecordingId(args.screenshotId)));
     return artifact?.status === "uploaded" && artifact.r2Key ? artifact.r2Key : null;
   })),
 });

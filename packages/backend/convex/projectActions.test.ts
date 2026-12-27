@@ -4,17 +4,18 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeActionCtx, fakeHandle, mutationNames } from "./lib/effect.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { provisionThreadMachine, refreshDesktopActivity } from "./projectActions";
-import { touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
+import { provisionThreadMachine, refreshDesktopActivity, removeWithSandbox } from "./projectActions";
+import { listMachinesForRemovalInternal, touchSandboxForPreviewInternal, updateSandboxRuntimeStatusInternal } from "./projects";
 
 const start = vi.hoisted(() => vi.fn<Sandboxes["Service"]["start"]>());
 const status = vi.hoisted(() => vi.fn<Sandboxes["Service"]["status"]>());
 const create = vi.hoisted(() => vi.fn<Sandboxes["Service"]["create"]>());
+const destroy = vi.hoisted(() => vi.fn<Sandboxes["Service"]["delete"]>());
 
 vi.mock("@autopr/agent/sandbox", async (importOriginal) => {
   const original = await importOriginal<typeof import("@autopr/agent/sandbox")>();
   const { Layer } = await import("effect");
-  return { ...original, SandboxLayer: Layer.mock(original.Sandboxes)({ start, status, create }) };
+  return { ...original, SandboxLayer: Layer.mock(original.Sandboxes)({ start, status, create, delete: destroy }) };
 });
 
 const TOUCH = "projects:touchSandboxForPreviewInternal";
@@ -100,6 +101,7 @@ describe("provisioning a thread whose machine did not answer", () => {
 
   beforeEach(() => {
     status.mockReset();
+    destroy.mockImplementation(() => Effect.void);
     create.mockReset();
     create.mockImplementation(() => Effect.succeed({
       ...fakeHandle({ id: "machine-2" }),
@@ -119,5 +121,26 @@ describe("provisioning a thread whose machine did not answer", () => {
     await expect(result).rejects.toMatchObject({ data: { code: "SANDBOX_STATUS_FAILED" } });
     expect(create).not.toHaveBeenCalled();
     expect(mutationNames(ctx)).not.toContain(DELETED);
+  });
+});
+
+describe("removing a project", () => {
+  it("deletes every machine of a project with many threads before the project itself", async () => {
+    const { db } = fakeDb({
+      projects: [{ projectId: "project-1", authorId: "owner", sandboxId: "project-machine" }],
+      threads: Array.from({ length: 450 }, (_, index) => ({
+        projectId: "project-1", authorId: "owner", threadId: `thread-${index}`, ...(index % 150 === 0 ? { sandboxId: `machine-${index}` } : {}),
+      })),
+    });
+    const deleted: string[] = [];
+    destroy.mockImplementation((sandboxId) => Effect.sync(() => void deleted.push(sandboxId)));
+    const ctx = fakeActionCtx((name, input) => {
+      if (name === "projects:listMachinesForRemovalInternal") return handlerOf(listMachinesForRemovalInternal)({ db }, input as never);
+      if (name === "projects:removeInternal") deleted.push("project");
+      return null;
+    }, "owner");
+    await handlerOf(removeWithSandbox)(ctx, { projectId: "project-1" });
+    expect(deleted).toEqual(["machine-0", "machine-150", "machine-300", "project-machine", "project"]);
+    expect(ctx.runQuery).toHaveBeenCalledTimes(3);
   });
 });

@@ -228,9 +228,15 @@ export const removeWithSandbox = action({
   returns: v.null(),
   handler: (ctx, args): Promise<null> => runNodeAction(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
-    const project = yield* runQuery(internal.projects.getForRemovalInternal, { authorId, projectId: args.projectId });
-
-    const sandboxIds = [...project.threadMachines.map((machine) => machine.sandboxId), ...(project.sandboxId ? [project.sandboxId] : [])];
+    const sandboxIds: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const machines: { sandboxIds: string[]; cursor: string | null } = yield* runQuery(internal.projects.listMachinesForRemovalInternal, {
+        authorId, projectId: args.projectId, cursor,
+      });
+      sandboxIds.push(...machines.sandboxIds);
+      cursor = machines.cursor;
+    } while (cursor !== null);
     for (const sandboxId of sandboxIds) {
       yield* Sandboxes.use((sandboxes) => sandboxes.delete(sandboxId)).pipe(reportAs("SANDBOX_DELETE_FAILED", { all: true }));
     }

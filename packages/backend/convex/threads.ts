@@ -21,7 +21,7 @@ import {
   requireOwnedProject,
   requireOwnedThread,
 } from "./lib/auth";
-import { deleteThreadData } from "./lib/cascadeDelete";
+import { deleteThreads } from "./lib/cascadeDelete";
 import {
   autopilotFollowUp,
   autopilotPublishOperationId,
@@ -33,7 +33,6 @@ import { crewOf, crewReportsWaiting, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { forkSourceMachine, forkThread } from "./lib/threadFork";
 import { threadListRow } from "./lib/threadListRow";
-import { pilotDrive, deleteDriveData } from "./lib/drive";
 import { boundedError, ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler, withMutationCtx } from "./lib/functions";
 import { insertNewThread } from "./lib/newThread";
@@ -1909,17 +1908,10 @@ export const removeInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
-    for (const owner of [thread, ...(yield* subagentDescendants(thread))]) {
-      for (const sideThread of yield* listOwnedSideThreads(owner)) {
-        yield* deleteThreadData(sideThread);
-      }
-      if (owner !== thread) yield* deleteThreadData(owner);
-    }
-    if (thread.pilot) {
-      yield* releaseCrew(thread);
-      yield* deleteDriveData(thread.authorId, pilotDrive(thread.threadId));
-    }
-    yield* deleteThreadData(thread);
+    const owners = [thread, ...(yield* subagentDescendants(thread))];
+    const sideThreads = yield* Effect.forEach(owners, listOwnedSideThreads, { concurrency: "unbounded" });
+    if (thread.pilot) yield* releaseCrew(thread);
+    yield* deleteThreads(thread.authorId, [...owners, ...sideThreads.flat()]);
     return { projectId: thread.projectId };
   })),
 });

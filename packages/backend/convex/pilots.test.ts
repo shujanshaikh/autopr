@@ -24,6 +24,7 @@ import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { MAX_PILOT_AUTOMATIC_TURNS } from "@autopr/shared/pilot";
 import { MAX_CREW_THREADS } from "./lib/pilot";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { withPurgeScheduler } from "./lib/scheduler.test-helper";
 import { createTurn } from "./messages";
 import {
   beginGitOperation,
@@ -380,7 +381,11 @@ describe("pilots", () => {
       const { ctx, rows, thread, pilotId, crewId } = await pilotWithCrew();
       await ctx.db.insert("driveFiles", { authorId: "owner", drive: `pilot:${pilotId}`, path: "NOTES.md", r2Key: "k1", sizeBytes: 3 });
       if (end === "demote") await handlerOf(demote)(ctx, { threadId: pilotId });
-      else await handlerOf(removeInternal)(ctx, { authorId: "owner", threadId: pilotId });
+      else {
+        const purge = withPurgeScheduler(ctx);
+        await handlerOf(removeInternal)(purge.ctx, { authorId: "owner", threadId: pilotId });
+        await purge.runAll();
+      }
 
       expect(thread(crewId).pilotThreadId).toBeUndefined();
       expect(rows("driveFiles")).toHaveLength(0);
