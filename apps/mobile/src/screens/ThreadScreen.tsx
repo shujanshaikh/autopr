@@ -273,7 +273,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const stoppedRunIdsRef = useRef<Set<string> | null>(null);
   stoppedRunIdsRef.current ??= new Set<string>();
   const messagesRef = useRef(messages);
-  const pendingStreamMessageRef = useRef<StreamingAssistantMessage | null>(null);
+  const readStreamMessageRef = useRef<(() => StreamingAssistantMessage) | null>(null);
   const streamRenderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentRunId = activeRun(thread)?.runId;
@@ -475,13 +475,12 @@ export function ThreadScreen({ navigation, route }: Props) {
     threadId,
   ]);
 
-  const publishStreamingMessage = useCallback((message: StreamingAssistantMessage) => {
-    pendingStreamMessageRef.current = message;
+  const publishStreamingMessage = useCallback((readMessage: () => StreamingAssistantMessage) => {
+    readStreamMessageRef.current = readMessage;
     if (streamRenderTimerRef.current) return;
     streamRenderTimerRef.current = setTimeout(() => {
       streamRenderTimerRef.current = null;
-      const latest = pendingStreamMessageRef.current;
-      if (latest) setStreamingAssistant(latest);
+      if (readStreamMessageRef.current) setStreamingAssistant(readStreamMessageRef.current());
     }, 48);
   }, []);
 
@@ -533,30 +532,26 @@ export function ThreadScreen({ navigation, route }: Props) {
     const resolvedAssistantMessageId = assistantMessageId
       ?? assistantMessageIdsByRunRef.current?.get(runId)
       ?? lastAssistant?.messageId;
-    const initialMessage = resolvedAssistantMessageId
-      ? {
-          id: resolvedAssistantMessageId,
-          role: "assistant" as const,
-          parts: [] as UIMessage["parts"],
-        }
-      : undefined;
 
     const fiber = runtime.runFork(agentRunMessages({
       projectId,
       threadId,
       runId,
-      initialMessage,
+      assistantMessageId: resolvedAssistantMessageId,
       onStatus: (status) => Effect.sync(() => {
         if (isCurrent()) setStreamStatus(status);
       }),
-    }).pipe(Stream.runForEach((message) => Effect.sync(() => {
+    }).pipe(Stream.runForEach((copyMessage) => Effect.sync(() => {
       if (!isCurrent()) return;
       setSendError(null);
-      publishStreamingMessage({
-        messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
-        role: "assistant",
-        parts: message.parts,
-        createdAt: Date.now(),
+      publishStreamingMessage(() => {
+        const message = copyMessage();
+        return {
+          messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
+          role: "assistant",
+          parts: message.parts,
+          createdAt: Date.now(),
+        };
       });
     }))));
     handle.fiber = fiber;
@@ -568,8 +563,7 @@ export function ThreadScreen({ navigation, route }: Props) {
             clearTimeout(streamRenderTimerRef.current);
             streamRenderTimerRef.current = null;
           }
-          const latest = pendingStreamMessageRef.current;
-          if (latest) setStreamingAssistant(latest);
+          if (readStreamMessageRef.current) setStreamingAssistant(readStreamMessageRef.current());
           completedStreamRunIdRef.current = runId;
         }
       } else if (!Cause.hasInterruptsOnly(exit.cause)) {
@@ -722,7 +716,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     setSending(true);
     setSendError(null);
     setStreamingAssistant(null);
-    pendingStreamMessageRef.current = null;
+    readStreamMessageRef.current = null;
     if (streamRenderTimerRef.current) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
@@ -784,7 +778,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
     }
-    const finalAssistant = pendingStreamMessageRef.current ?? streamingAssistant;
+    const finalAssistant = readStreamMessageRef.current?.() ?? streamingAssistant;
     if (finalAssistant) setStreamingAssistant(finalAssistant);
     try {
       await runtime.runPromise(WebApi.use((api) => api.post(
