@@ -22,6 +22,13 @@ function context() {
 }
 
 describe("agent run metrics", () => {
+  it("ignores the CI result of a project that was deleted", async () => {
+    const { ctx, rows } = context();
+    await ctx.db.delete(rows("projects")[0]!._id);
+    await recordCi(ctx, { projectId: "project-1", number: 7, checks: checks(0) });
+    expect(rows("threads")[0]?.pullRequestCiOutcome).toBeUndefined();
+  });
+
   it("keeps the GitHub-verified CI result when git status refreshes, stale or empty", async () => {
     const { ctx, rows } = context();
     const status = (pullRequest?: object) => ({

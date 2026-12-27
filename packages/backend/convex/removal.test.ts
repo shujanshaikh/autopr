@@ -179,15 +179,15 @@ describe("a purge that stops", () => {
     await purge.restartStalled();
   };
 
-  it("is started again smaller, and at full size once a batch works", async () => {
+  it("is started again smaller, and grows back one step a minute", async () => {
     const purge = seededContext({ messages: turns("thread-1", 10, 20), recordingArtifacts: [] });
     const { ctx, rows, ran, runAll, runJob, deletedObjects } = purge;
     await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
     const attempts: unknown[] = [];
     const run = async (job: (typeof ran)[number]) => {
-      const attempt = rows("purges")[0]!.attempt;
-      attempts.push(attempt);
+      attempts.push(rows("purges")[0]!.attempt);
       if (attempts.length <= 3) throw new Error("Too many bytes read");
+      vi.setSystemTime(Date.now() + 60_000);
       await runJob(job);
     };
     for (let restart = 0; restart < 4; restart += 1) {
@@ -195,9 +195,34 @@ describe("a purge that stops", () => {
       await restartLater(purge);
     }
 
-    expect(attempts).toEqual([0, 1, 2, 3, 0, 0, 0, 0, 0]);
+    expect(attempts.slice(0, 8)).toEqual([0, 1, 2, 3, 2, 1, 0, 0]);
     for (const table of ["messages", "purges"]) expect(rows(table)).toEqual([]);
     expect(deletedObjects()).toEqual(pieceKeys("thread-1", 10, 20));
+  });
+
+  it("does not wait again and again when full-size batches never work", async () => {
+    const purge = seededContext({ messages: turns("thread-1", 30, 20), recordingArtifacts: [] });
+    await handlerOf(removeThread)(purge.ctx, { authorId: "author-1", threadId: "thread-1" });
+    let restarts = 0;
+    while (purge.rows("purges").length > 0 && restarts < 10) {
+      await purge.runAll(async (job) => {
+        if (purge.rows("purges")[0]!.attempt === 0) throw new Error("Too many bytes read");
+        vi.setSystemTime(Date.now() + 1_000);
+        await purge.runJob(job);
+      });
+      if (purge.rows("purges").length === 0) break;
+      restarts += 1;
+      await restartLater(purge);
+    }
+    expect(restarts).toBe(1);
+    expect(purge.deletedObjects()).toEqual(pieceKeys("thread-1", 30, 20));
+  });
+
+  it("is soon back at full size after a long outage", async () => {
+    const purge = seededContext({ messages: turns("thread-1", 1, 1) });
+    await handlerOf(removeThread)(purge.ctx, { authorId: "author-1", threadId: "thread-1" });
+    for (let restart = 0; restart < 300; restart += 1) await restartLater(purge);
+    expect(purge.rows("purges")[0]!.attempt).toBe(5);
   });
 
   it("is left alone while it makes progress", async () => {

@@ -1831,7 +1831,7 @@ export const recordPullRequestCiOutcome = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const ciOutcome = completedCiOutcome(args.number, args.checks, yield* Clock.currentTimeMillis);
-    if (!ciOutcome) return null;
+    if (!ciOutcome || !(yield* findOwnedProject(args.projectId, authorId))) return null;
     for (const thread of yield* threadsOnPullRequest(authorId, args.projectId, args.number)) {
       yield* dbWrite((db) => db.patch(thread._id, { pullRequestCiOutcome: ciOutcome }));
     }

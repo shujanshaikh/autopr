@@ -20,6 +20,7 @@ const MAX_HOLDER_BYTES = 6 * 1024 * 1024;
 const PROGRESS_INTERVAL_MS = 60_000;
 export const PURGE_STALLED_MS = 5 * 60_000;
 const MAX_RESTARTS_AT_ONCE = 50;
+const SMALLEST_BATCH_ATTEMPT = 5;
 
 type PurgeTarget = Doc<"purges">["target"];
 type Budget = { reads: number; bytes: number; objects: number };
@@ -177,8 +178,10 @@ export const runPurge = Effect.fnUntraced(function* (purgeId: Id<"purges">, run:
   const target = yield* purgeBatch(purge);
   if (!target) return yield* dbWrite((db) => db.delete(purgeId));
   const progressedAt = yield* Clock.currentTimeMillis;
-  if (target !== purge.target || purge.attempt > 0 || progressedAt - purge.progressedAt >= PROGRESS_INTERVAL_MS) {
-    yield* dbWrite((db) => db.patch(purgeId, { target, attempt: 0, progressedAt }));
+  if (progressedAt - purge.progressedAt >= PROGRESS_INTERVAL_MS) {
+    yield* dbWrite((db) => db.patch(purgeId, { target, attempt: Math.max(0, purge.attempt - 1), progressedAt }));
+  } else if (target !== purge.target) {
+    yield* dbWrite((db) => db.patch(purgeId, { target }));
   }
   if (run === purge.run) yield* schedulePurge(purgeId, run);
 });
@@ -190,7 +193,7 @@ export const restartStalledPurges = Effect.gen(function* () {
     .withIndex("by_progressed", (q) => q.lt("progressedAt", progressedAt - PURGE_STALLED_MS))
     .take(MAX_RESTARTS_AT_ONCE));
   for (const { _id, run, attempt } of stalled) {
-    yield* dbWrite((db) => db.patch(_id, { run: run + 1, attempt: attempt + 1, progressedAt }));
+    yield* dbWrite((db) => db.patch(_id, { run: run + 1, attempt: Math.min(attempt + 1, SMALLEST_BATCH_ATTEMPT), progressedAt }));
     yield* schedulePurge(_id, run + 1);
   }
 });
