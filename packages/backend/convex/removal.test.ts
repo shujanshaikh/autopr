@@ -1,11 +1,30 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { agentFilesInternal, agentGrantInternal, files, overview } from "./drive";
+import { PURGE_STALLED_MS } from "./lib/cascadeDelete";
 import { withPurgeScheduler } from "./lib/scheduler.test-helper";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
-import { earlierTurnsCost, listEarlierTurns, listLatestTurn, pageEarlierTurns } from "./messages";
+import {
+  earlierTurnsCost,
+  getAssistantAgentPatchTargetInternal,
+  listEarlierTurns,
+  listLatestTurn,
+  listThreadForAgentInternal,
+  pageEarlierTurns,
+  patchAssistantInternal,
+} from "./messages";
 import { getScreenshotKeyInternal, markFailedInternal, markUploadedInternal, markUploadingInternal } from "./recordingArtifacts";
-import { removeInternal as removeProject } from "./projects";
-import { fork, removeInternal as removeThread } from "./threads";
+import { getThreadEnvironmentInternal, removeInternal as removeProject } from "./projects";
+import {
+  fork,
+  get as getThread,
+  getLatestGitOperation,
+  listForSidebar,
+  listForTabs,
+  listSettledForSidebar,
+  removeInternal as removeThread,
+  searchForSidebar,
+} from "./threads";
 
 const owner = { authorId: "author-1", projectId: "project-1" };
 const screenshotId = "a".repeat(64);
@@ -52,6 +71,9 @@ function seededContext(seed: Parameters<typeof fakeDb>[0] = {}) {
   };
   return { ...purge, rows, deletedObjects, largestBatch };
 }
+
+type Page = { page: unknown[] };
+const pick = (field: string, rows: unknown) => (rows as Array<Record<string, unknown>>).map((row) => row[field]);
 
 const turns = (threadId: string, count: number, pieces: number, text = "") => Array.from({ length: count }, (_, index) => [
   { ...owner, threadId, messageId: `${threadId}-u${index}`, role: "user", createdAt: index, parts: [{ type: "text", text }] },
@@ -136,63 +158,82 @@ describe("removing a thread", () => {
   });
 });
 
-describe("a batch that fails", () => {
-  it("is retried smaller, until everything is gone", async () => {
-    const { ctx, rows, ran, deletedObjects, runAll } = seededContext({ messages: turns("thread-1", 10, 20), recordingArtifacts: [] });
-    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
-
-    const run = vi.fn();
-    const failed: number[] = [];
-    await runAll(async (job) => {
-      const { attempt } = job.args as { attempt: number };
-      if (job.name === "purge:runInternal" && attempt < 3) {
-        failed.push(attempt);
-        throw new Error("Too many bytes read");
-      }
-      run(job.name);
-      const { retryInternal, runInternal } = await import("./purge");
-      await handlerOf(job.name === "purge:runInternal" ? runInternal : retryInternal)(ctx, job.args);
+describe("removing a thread with many side threads", () => {
+  it("finishes although one batch cannot look at all of them", async () => {
+    const { ctx, rows, runAll } = seededContext({
+      threads: [{ ...owner, threadId: "thread-1" }, ...Array.from({ length: 300 }, (_, index) => ({ ...owner, threadId: `side-${index}`, parentThreadId: "thread-1" }))],
+      messages: turns("side-299", 2, 1),
     });
+    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
+    await runAll();
+    for (const table of ["threads", "messages", "purges"]) expect(rows(table)).toEqual([]);
+  });
+});
 
-    expect(failed).toEqual([0, 1, 2]);
-    expect(rows("messages")).toEqual([]);
+describe("a purge that stops", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
+  afterEach(() => vi.useRealTimers());
+
+  const restartLater = async (purge: ReturnType<typeof seededContext>) => {
+    vi.setSystemTime(Date.now() + PURGE_STALLED_MS + 1);
+    await purge.restartStalled();
+  };
+
+  it("is started again smaller, and at full size once a batch works", async () => {
+    const purge = seededContext({ messages: turns("thread-1", 10, 20), recordingArtifacts: [] });
+    const { ctx, rows, ran, runAll, runJob, deletedObjects } = purge;
+    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
+    const attempts: unknown[] = [];
+    const run = async (job: (typeof ran)[number]) => {
+      const attempt = rows("purges")[0]!.attempt;
+      attempts.push(attempt);
+      if (attempts.length <= 3) throw new Error("Too many bytes read");
+      await runJob(job);
+    };
+    for (let restart = 0; restart < 4; restart += 1) {
+      await runAll(run);
+      await restartLater(purge);
+    }
+
+    expect(attempts).toEqual([0, 1, 2, 3, 0, 0, 0, 0, 0]);
+    for (const table of ["messages", "purges"]) expect(rows(table)).toEqual([]);
     expect(deletedObjects()).toEqual(pieceKeys("thread-1", 10, 20));
-    expect(ran.filter((job) => job.name === "purge:runInternal" && job.state.kind === "success")).toHaveLength(40 + 1);
   });
 
-  it("is not started a second time while it still waits to run", async () => {
-    const { ctx, jobs } = seededContext();
-    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
-    const { retryInternal } = await import("./purge");
-    await handlerOf(retryInternal)(ctx, jobs[1]!.args);
-    expect(jobs.filter((job) => job.name === "purge:runInternal")).toHaveLength(1);
-    expect(jobs.filter((job) => job.name === "purge:retryInternal")).toHaveLength(4);
+  it("is left alone while it makes progress", async () => {
+    const purge = seededContext({ messages: turns("thread-1", 10, 20) });
+    await handlerOf(removeThread)(purge.ctx, { authorId: "author-1", threadId: "thread-1" });
+    for (let minute = 0; minute < 4; minute += 1) {
+      vi.setSystemTime(Date.now() + PURGE_STALLED_MS / 2);
+      await purge.runNext();
+      await purge.restartStalled();
+      expect(purge.jobs.filter((job) => job.state.kind === "pending")).toHaveLength(1);
+    }
   });
 
-  it("is still retried, once, when the job that would retry it fails too", async () => {
-    const { ctx, rows, ran, runAll } = seededContext({ messages: turns("thread-1", 2, 1), recordingArtifacts: [] });
-    await handlerOf(removeThread)(ctx, { authorId: "author-1", threadId: "thread-1" });
-    const { retryInternal, runInternal } = await import("./purge");
-    await runAll(async (job) => {
-      if (ran.length <= 2) throw new Error("Too many writes per second");
-      await handlerOf(job.name === "purge:runInternal" ? runInternal : retryInternal)(ctx, job.args);
-    });
-    expect(ran.filter((job) => job.name === "purge:runInternal")).toHaveLength(2);
-    expect(rows("messages")).toEqual([]);
+  it("deletes everything exactly once when it runs twice at the same time", async () => {
+    const purge = seededContext({ messages: turns("thread-1", 10, 20), recordingArtifacts: [] });
+    await handlerOf(removeThread)(purge.ctx, { authorId: "author-1", threadId: "thread-1" });
+    await restartLater(purge);
+    expect(purge.jobs).toHaveLength(2);
+    await purge.runAll();
+    for (const table of ["messages", "purges"]) expect(purge.rows(table)).toEqual([]);
+    expect(purge.deletedObjects()).toEqual(pieceKeys("thread-1", 10, 20));
   });
 
   it("still makes progress at the smallest size", async () => {
-    const { ctx, rows, runAll } = seededContext({
+    const { ctx, rows, runAll, runJob } = seededContext({
       threads: Array.from({ length: 3 }, (_, index) => ({ ...owner, threadId: `thread-${index}`, pilot: { face: "a", automaticTurns: 0 } })),
       messages: [...turns("thread-0", 2, 3), ...turns("thread-2", 2, 3)],
       driveFiles: ["project:project-1", "pilot:thread-1"].flatMap((drive) => [1, 2, 3].map((file) =>
         ({ authorId: "author-1", drive, path: `${file}`, r2Key: `${drive}-${file}`, sizeBytes: 1 }))),
     });
-    const { schedulePurge } = await import("./lib/cascadeDelete");
-    const { runMutationHandler } = await import("./lib/functions");
-    await runMutationHandler(ctx as never, schedulePurge(owner, 60));
-    await runAll();
-    for (const table of ["threads", "messages", "driveFiles", "gitOperations", "recordingArtifacts", "threadEnvironments"]) expect(rows(table)).toEqual([]);
+    await handlerOf(removeProject)(ctx, owner);
+    await runAll(async (job) => {
+      rows("purges")[0]!.attempt = 5_000;
+      await runJob(job);
+    });
+    for (const table of ["threads", "messages", "driveFiles", "gitOperations", "recordingArtifacts", "threadEnvironments", "purges"]) expect(rows(table)).toEqual([]);
   });
 });
 
@@ -201,10 +242,10 @@ describe("removing a project", () => {
     const { ctx, rows, deletedObjects, runAll } = seededContext();
 
     await handlerOf(removeProject)(ctx, owner);
-    for (const table of ["projects", "projectEnvironments", "threads", "threadEnvironments"]) expect(rows(table)).toEqual([]);
+    for (const table of ["projects", "projectEnvironments"]) expect(rows(table)).toEqual([]);
     await runAll();
 
-    for (const table of ["messages", "gitOperations", "recordingArtifacts"]) {
+    for (const table of ["threads", "threadEnvironments", "messages", "gitOperations", "recordingArtifacts", "purges"]) {
       expect(rows(table)).toEqual([]);
     }
     expect(rows("uploadedImages").map((image) => image.key)).toEqual(["image-1", "image-unrelated"]);
@@ -230,21 +271,76 @@ describe("removing a project", () => {
     expect(deletedObjects()).toEqual(["k0", "k1", "k3"]);
   });
 
-  it("also removes a fork made after the project was deleted, and nothing of another project", async () => {
-    const threads = Array.from({ length: 400 }, (_, index) => ({ ...owner, threadId: `thread-${index}`, title: "Fix login", createdAt: 0, updatedAt: 0 }));
-    const other = { authorId: "author-1", projectId: "project-2" };
+  it("shows nothing of a project of any size from the click on, and touches no other project", async () => {
+    const threadId = "thread-599";
+    const other = { authorId: "author-1", projectId: "project-2", title: "Fix logout", createdAt: 0, updatedAt: Date.now() };
+    const running = { status: "running", runId: "run-1", assistantMessageId: `${threadId}-a2` };
     const { ctx, rows, runAll } = seededContext({
-      threads: [...threads, { ...other, threadId: "other" }],
-      messages: [...turns("thread-399", 1, 1), { ...other, threadId: "other", messageId: "kept", role: "user", parts: [] }],
+      projects: [{ ...owner }, { ...other, repoFullName: "acme/other" }],
+      threads: [
+        ...Array.from({ length: 600 }, (_, index) => ({
+          ...owner, threadId: `thread-${index}`, title: "Fix login", createdAt: 0, updatedAt: index % 2 ? Date.now() : 1,
+        })).map((thread) => thread.threadId === threadId ? { ...thread, pilot: { face: "a", automaticTurns: 0 }, run: running } : thread),
+        { ...other, threadId: "other" },
+      ],
+      threadEnvironments: Array.from({ length: 600 }, (_, index) => ({ projectId: "project-1", threadId: `thread-${index}`, ciphertext: "sealed" })),
+      messages: [
+        ...turns(threadId, 3, 1).map((message) => ({ ...message, agentPersistenceTokenHash: "token" })),
+        { ...other, threadId: "other", messageId: "kept", role: "user", parts: [] },
+      ],
+      recordingArtifacts: [{ ...owner, threadId, recordingId: `screenshot-${screenshotId}`, r2Key: "video-1", status: "uploaded" }],
+      driveFiles: ["project:project-1", `pilot:${threadId}`, "personal"].map((drive) => ({ authorId: "author-1", drive, path: "a", r2Key: drive, sizeBytes: 1 })),
     });
+    const thread = { threadId };
+    const agent = { ...thread, assistantMessageId: running.assistantMessageId, tokenHash: "token" };
+    const paginationOpts = { numItems: 1000, cursor: null };
+    const readers: Record<string, () => unknown> = {
+      sidebar: async () => pick("threadId", await handlerOf(listForSidebar)(ctx, {})),
+      settled: async () => pick("threadId", (await handlerOf(listSettledForSidebar)(ctx, { settledBefore: 5, paginationOpts }) as Page).page),
+      search: async () => pick("threadId", await handlerOf(searchForSidebar)(ctx, { search: "fix" })),
+      tabs: async () => pick("threadId", await handlerOf(listForTabs)(ctx, { threadIds: [threadId, "other"] })),
+      thread: () => handlerOf(getThread)(ctx, thread),
+      latestTurn: () => handlerOf(listLatestTurn)(ctx, thread),
+      earlierTurns: () => handlerOf(listEarlierTurns)(ctx, thread),
+      page: async () => (await handlerOf(pageEarlierTurns)(ctx, { ...thread, paginationOpts }) as Page).page,
+      cost: async () => (await handlerOf(earlierTurnsCost)(ctx, { ...thread, since: 0 }) as { total: number }).total,
+      screenshot: () => handlerOf(getScreenshotKeyInternal)(ctx, { ...thread, screenshotId }),
+      drives: async () => pick("drive", (await handlerOf(overview)(ctx, {}) as { drives: unknown }).drives),
+      pilotDrive: () => handlerOf(files)(ctx, { drive: `pilot:${threadId}` }),
+      agentDrive: async () => pick("key", (await handlerOf(agentFilesInternal)(ctx, { ...owner, pilotThreadId: threadId }) as { files: unknown }).files),
+      secrets: () => handlerOf(getThreadEnvironmentInternal)(ctx, { ...owner, ...thread }),
+      gitOperation: () => handlerOf(getLatestGitOperation)(ctx, thread),
+      agentHistory: () => handlerOf(listThreadForAgentInternal)(ctx, { ...agent, limit: 5 }),
+      agentSaveTarget: () => handlerOf(getAssistantAgentPatchTargetInternal)(ctx, agent),
+      agentSave: () => handlerOf(patchAssistantInternal)(ctx, {
+        ...thread, assistantMessageId: agent.assistantMessageId, base: [], parts: [], agentPersistenceTokenHash: "token",
+      }),
+      agentGrant: () => handlerOf(agentGrantInternal)(ctx, agent),
+      fork: () => handlerOf(fork)(ctx, { threadId: "thread-1", messageId: "any" }),
+    };
+    const answers = async () => Object.fromEntries(await Promise.all(Object.entries(readers).map(async ([name, read]) =>
+      [name, await Promise.resolve().then(read).catch((error: Error) => /UNAUTHORIZED|GRANT_INVALID/.exec(error.message)?.[0] ?? error)] as const)));
+    const before = await answers();
+    expect(before).toMatchObject({ tabs: [threadId, "other"], cost: 2, screenshot: "video-1", secrets: { ciphertext: "sealed" }, agentHistory: { older: true } });
+
     await handlerOf(removeProject)(ctx, owner);
-    expect(rows("threads").length).toBeGreaterThan(1);
-    const forkId = await handlerOf(fork)(ctx, { threadId: "thread-399", messageId: "thread-399-a0" });
-    expect(rows("messages").some((message) => message.threadId === forkId)).toBe(true);
+    expect(rows("threads")).toHaveLength(601);
+    const refused = "UNAUTHORIZED", invalid = "GRANT_INVALID";
+    const gone = {
+      sidebar: ["other"], settled: [], search: ["other"], tabs: ["other"], thread: null,
+      latestTurn: [], earlierTurns: [], page: [], cost: 0, screenshot: null,
+      drives: ["personal", "project:project-2"], pilotDrive: refused, agentDrive: ["personal"], secrets: refused, gitOperation: refused,
+      agentHistory: invalid, agentSaveTarget: invalid, agentSave: invalid, agentGrant: invalid, fork: refused,
+    };
+    expect(await answers()).toEqual(gone);
+
     await runAll();
-    expect(rows("threads").map((thread) => thread.threadId)).toEqual(["other"]);
+    expect(await answers()).toEqual(gone);
+    expect(rows("threads").map((row) => row.threadId)).toEqual(["other"]);
     expect(rows("messages").map((message) => message.messageId)).toEqual(["kept"]);
-  });
+    expect(rows("driveFiles").map((file) => file.drive)).toEqual(["personal"]);
+    for (const table of ["threadEnvironments", "recordingArtifacts", "purges"]) expect(rows(table)).toEqual([]);
+  }, 20_000);
 });
 
 describe("uploading a recording while its thread is deleted", () => {

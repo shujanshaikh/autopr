@@ -101,7 +101,7 @@ describe("thread message turns", () => {
     const ctx = { auth, db: { ...db, query: (table: string) => { tables.add(table); return db.query(table); } } };
     expect(await handlerOf(earlierTurnsCost)(ctx, { threadId: "thread-1", since: 1 }))
       .toEqual({ total: 3, pricedTurns: 1, unpricedTurns: 0 });
-    expect([...tables]).toEqual(["messages"]);
+    expect([...tables]).toEqual(["purges", "messages"]);
   });
 
   it("pages the turns before the latest one, newest first", async () => {

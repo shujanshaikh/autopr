@@ -27,8 +27,9 @@ import { recordAgentRunMetrics } from "./lib/agentMetrics";
 import { assistantPieceObjectKey, assistantPieceObjectKeys, fitsToolIndex, planAssistantSave, toolCallHash } from "./lib/assistantPieces";
 import { crewMemberActive, crewOf, MAX_CREW_THREADS, pilotPaused } from "./lib/pilot";
 import { machineThread } from "./lib/agentRun";
-import { findOwnedProject, findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import { findOwnedProject, findOwnedThread, findOwnedThreads, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { isCurrentWakeClaim } from "./lib/autopilot";
+import { deletionsOf } from "./lib/deletions";
 import { ClientError, type ConvexFailure } from "./lib/errors";
 import {
   currentIdentity,
@@ -188,8 +189,9 @@ const withFreshFileUrls = (authorId: string, messages: MessageDoc[]) =>
 
 const ownLatestUserMessage = Effect.fnUntraced(function* (threadId: string) {
   const identity = yield* currentIdentity;
-  const message = identity ? yield* latestUserMessage(threadId) : null;
-  return message && message.authorId === identity?.subject ? message : null;
+  if (!identity) return null;
+  const [isDeleted, message] = yield* Effect.all([deletionsOf(identity.subject), latestUserMessage(threadId)], { concurrency: "unbounded" });
+  return message?.authorId === identity.subject && !isDeleted(message) ? message : null;
 });
 
 const messagesBefore = (db: DatabaseReader, latestUser: MessageDoc) => db
@@ -741,9 +743,7 @@ export const createTurn = mutation({
 
     if (crewReport) {
       const reports = pilotMetadata?.reports ?? [];
-      const members = yield* Effect.forEach(reports, (report) => findOwnedThread(report.threadId, authorId), {
-        concurrency: "unbounded",
-      });
+      const members = yield* findOwnedThreads(reports.map((report) => report.threadId), authorId);
       for (const [index, report] of reports.entries()) {
         const member = members[index];
         if (member?.pilotThreadId === thread.threadId && member.crewReportAt === report.reportedAt) {

@@ -124,6 +124,31 @@ describe("message parts shared between a thread and its forks", () => {
     expect(deletedObjects()).toEqual(pieces);
   });
 
+  it("deletes a piece the original gained after the fork, and keeps the ones the fork shows", async () => {
+    const p3 = "assistant-message-parts/owner/thread-1/a1/p3.json";
+    for (const first of ["original", "fork"]) {
+      const { ctx, forkAt, remove, deletedObjects } = context();
+      const forkId = await forkAt("a1");
+      await handlerOf(patchAssistantInternal)(ctx, {
+        authorId: "owner", threadId: "thread-1", assistantMessageId: "a1", base: ["p1"], piece: "p2", openPiece: "p3", parts: [],
+      });
+      await remove(first === "original" ? "thread-1" : forkId);
+      expect(deletedObjects()).toEqual(first === "original" ? [p3] : []);
+      await remove(first === "original" ? forkId : "thread-1");
+      expect(deletedObjects()).toEqual([...pieces, p3]);
+    }
+  });
+
+  it("keeps a piece when it cannot look at every fork that may show it", async () => {
+    const { forkAt, remove, messagesOf, deletedObjects } = context();
+    for (let fork = 0; fork < 8; fork += 1) {
+      const copy = messagesOf(await forkAt("a1"))[1]!;
+      Object.assign(copy, { parts: ["x".repeat(1_000_000)], ...(fork < 7 ? { partsPieces: [], partsOpenPiece: undefined } : {}) });
+    }
+    await remove("thread-1");
+    expect(deletedObjects()).toEqual([]);
+  });
+
   it("keeps them when a late save replaces the original reply's parts", async () => {
     const save = { authorId: "owner", threadId: "thread-1", assistantMessageId: "a1", base: ["p1"], parts: [] };
     const alone = context();

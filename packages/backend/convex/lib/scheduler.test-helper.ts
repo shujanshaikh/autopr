@@ -1,16 +1,12 @@
 import { type FunctionReference, getFunctionName } from "convex/server";
 
-import { retryInternal, runInternal } from "../purge";
+import type { Id } from "../_generated/dataModel";
+import { restartStalledInternal, runInternal } from "../purge";
 import { handlerOf } from "./fakeDb.test-helper";
 
-type Job = { name: string; args: never; at: number; state: { kind: "pending" | "success" | "failed" } };
+type Job = { name: string; args: { purgeId: Id<"purges"> }; at: number; state: { kind: "pending" | "success" | "failed" } };
 
 const MAX_JOBS = 2_000;
-
-const handlers: Record<string, (ctx: unknown, args: never) => unknown> = {
-  "purge:runInternal": handlerOf(runInternal),
-  "purge:retryInternal": handlerOf(retryInternal),
-};
 
 export function withPurgeScheduler<Context extends { db: object }>(base: Context) {
   const jobs: Job[] = [];
@@ -18,13 +14,17 @@ export function withPurgeScheduler<Context extends { db: object }>(base: Context
   let now = 0;
   const ctx = {
     ...base,
-    db: { ...base.db, system: { get: async (id: string) => jobs[Number(id)] ?? null } },
     scheduler: {
-      runAfter: async (delay: number, reference: FunctionReference<"mutation", "internal">, args: never) =>
+      runAfter: async (delay: number, reference: FunctionReference<"mutation", "internal">, args: Job["args"]) =>
         String(jobs.push({ name: getFunctionName(reference), args, at: now + delay, state: { kind: "pending" } }) - 1),
     },
   };
-  const runNext = async (run = (job: Job) => Promise.resolve(handlers[job.name]!(ctx, job.args))) => {
+  const runJob = async (job: Job) => {
+    if (job.name !== "purge:runInternal") throw new Error(`Unexpected job: ${job.name}`);
+    await handlerOf(runInternal)(ctx, job.args);
+  };
+  const restartStalled = async () => await handlerOf(restartStalledInternal)(ctx, {});
+  const runNext = async (run = runJob) => {
     const [job] = jobs.filter(({ state }) => state.kind === "pending").sort((left, right) => left.at - right.at);
     if (!job) return false;
     if (ran.length >= MAX_JOBS) throw new Error("The purge never ends");
@@ -43,5 +43,5 @@ export function withPurgeScheduler<Context extends { db: object }>(base: Context
   const runAll = async (run?: Parameters<typeof runNext>[0]) => {
     while (await runNext(run));
   };
-  return { ctx, jobs, ran, runNext, runAll };
+  return { ctx, jobs, ran, runJob, runNext, runAll, restartStalled };
 }

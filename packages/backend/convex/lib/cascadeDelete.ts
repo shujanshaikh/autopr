@@ -1,6 +1,6 @@
 import { assistantPieces } from "@autopr/shared/assistant-pieces";
-import { getConvexSize, type Infer, v } from "convex/values";
-import { Effect } from "effect";
+import { getConvexSize } from "convex/values";
+import { Clock, Effect } from "effect";
 
 import { internal } from "../_generated/api";
 import type { Doc, Id, TableNames } from "../_generated/dataModel";
@@ -15,22 +15,19 @@ const BATCH_READS = 500;
 const MIN_BATCH_READS = 20;
 const BATCH_BYTES = 2 * 1024 * 1024;
 const BATCH_OBJECTS = 40;
-const RETRY_DELAY_MS = 60_000;
-const MAX_RETRY_DELAY_MS = 24 * 60 * 60_000;
-const BACKUP_DELAY_FACTOR = 5;
+const MIN_BATCH_BYTES = 64 * 1024;
+const MAX_HOLDER_BYTES = 6 * 1024 * 1024;
+const PROGRESS_INTERVAL_MS = 60_000;
+export const PURGE_STALLED_MS = 5 * 60_000;
+const MAX_RESTARTS_AT_ONCE = 50;
 
-export const purgeTargetValidator = v.union(
-  v.object({ authorId: v.string(), threadIds: v.array(v.string()) }),
-  v.object({ authorId: v.string(), projectId: v.string() }),
-);
-export type PurgeTarget = Infer<typeof purgeTargetValidator>;
-
+type PurgeTarget = Doc<"purges">["target"];
 type Budget = { reads: number; bytes: number; objects: number };
 type Step<A> = Effect.Effect<A, ConvexFailure, MutationServices>;
 
 const batchBudget = (attempt: number): Budget => ({
   reads: Math.max(MIN_BATCH_READS, BATCH_READS / 2 ** attempt),
-  bytes: BATCH_BYTES / 2 ** attempt,
+  bytes: Math.max(MIN_BATCH_BYTES, BATCH_BYTES / 2 ** attempt),
   objects: Math.max(1, Math.floor(BATCH_OBJECTS / 2 ** attempt)),
 });
 
@@ -86,22 +83,28 @@ const purgeRecordings = (budget: Budget, query: (db: DatabaseReader) => AsyncIte
   }));
 
 const unusedPieces = Effect.fnUntraced(function* (budget: Budget, message: Doc<"messages">) {
-  const pieces = assistantPieces(message);
-  if (pieces.length === 0) return pieces;
+  const unused = new Set(assistantPieces(message));
+  if (unused.size === 0) return [];
   const owner = partsOwnerOf(message);
-  const [copies, original] = yield* Effect.all([
-    dbRead((db) => db
+  const original = message.partsOwner ? yield* dbRead((db) => db
+    .query("messages")
+    .withIndex("by_thread_message_id", (q) => q.eq("threadId", owner.threadId).eq("messageId", owner.messageId))
+    .first()) : null;
+  for (const piece of original ? assistantPieces(original) : []) unused.delete(piece);
+  let read = original ? getConvexSize(original) : 0;
+  yield* dbRead(async (db) => {
+    const copies = db
       .query("messages")
-      .withIndex("by_parts_owner", (q) => q.eq("partsOwner.threadId", owner.threadId).eq("partsOwner.messageId", owner.messageId))
-      .take(2)),
-    dbRead((db) => db
-      .query("messages")
-      .withIndex("by_thread_message_id", (q) => q.eq("threadId", owner.threadId).eq("messageId", owner.messageId))
-      .first()),
-  ], { concurrency: "unbounded" });
-  const holders = original ? [...copies, original] : copies;
-  budget.bytes -= holders.reduce((total, holder) => total + getConvexSize(holder), 0);
-  return holders.some((holder) => holder._id !== message._id) ? [] : pieces;
+      .withIndex("by_parts_owner", (q) => q.eq("partsOwner.threadId", owner.threadId).eq("partsOwner.messageId", owner.messageId));
+    for await (const copy of copies) {
+      if (unused.size === 0) return;
+      read += getConvexSize(copy);
+      if (read > MAX_HOLDER_BYTES) return unused.clear();
+      if (copy._id !== message._id) for (const piece of assistantPieces(copy)) unused.delete(piece);
+    }
+  });
+  budget.bytes -= read;
+  return [...unused];
 });
 
 const purgeMessages = (budget: Budget, query: (db: DatabaseReader) => AsyncIterable<Doc<"messages">>) =>
@@ -109,7 +112,8 @@ const purgeMessages = (budget: Budget, query: (db: DatabaseReader) => AsyncItera
     const pieces = yield* unusedPieces(budget, message);
     const batch = pieces.slice(0, budget.objects);
     if (batch.length < pieces.length) {
-      yield* dbWrite((db) => db.patch(message._id, { partsPieces: message.partsPieces?.slice(batch.length) }));
+      const deleted = new Set(batch);
+      yield* dbWrite((db) => db.patch(message._id, { partsPieces: message.partsPieces?.filter((piece) => !deleted.has(piece)) }));
     } else {
       yield* dbWrite((db) => db.delete(message._id));
     }
@@ -118,17 +122,11 @@ const purgeMessages = (budget: Budget, query: (db: DatabaseReader) => AsyncItera
   }));
 
 const deleteThreadRow = Effect.fnUntraced(function* (thread: Doc<"threads">) {
-  const [environments, latestUserMessage] = yield* Effect.all([
-    dbRead((db) => db.query("threadEnvironments").withIndex("by_thread_id", (q) => q.eq("threadId", thread.threadId)).collect()),
-    dbRead((db) => db
-      .query("messages")
-      .withIndex("by_thread_role_created", (q) => q.eq("threadId", thread.threadId).eq("role", "user"))
-      .order("desc")
-      .first()),
-  ], { concurrency: "unbounded" });
+  const environments = yield* dbRead((db) => db
+    .query("threadEnvironments")
+    .withIndex("by_thread_id", (q) => q.eq("threadId", thread.threadId))
+    .collect());
   for (const row of [...environments, thread]) yield* dbWrite((db) => db.delete(row._id));
-  if (latestUserMessage) yield* dbWrite((db) => db.patch(latestUserMessage._id, { authorId: "" }));
-  return latestUserMessage ? getConvexSize(latestUserMessage) : 0;
 });
 
 const purgeThread = (budget: Budget, authorId: string, threadId: string) => inOrder([
@@ -149,7 +147,7 @@ const purgeProjectThreads = (budget: Budget, { authorId, projectId }: { authorId
     if (thread.pilot && !(yield* purgeDrive(budget, authorId, pilotDrive(thread.threadId)))) return;
     if (!(yield* purgeGitOperations(budget, thread.threadId))) return;
     budget.reads -= 1;
-    budget.bytes -= yield* deleteThreadRow(thread);
+    yield* deleteThreadRow(thread);
   })),
 ]);
 
@@ -160,42 +158,59 @@ const purgeProject = (budget: Budget, project: { authorId: string; projectId: st
   purgeMessages(budget, (db) => db.query("messages").withIndex("by_project", (q) => q.eq("projectId", project.projectId))),
 ]);
 
-export const purgeBatch = Effect.fnUntraced(function* (target: PurgeTarget, attempt: number) {
+const purgeBatch = Effect.fnUntraced(function* ({ authorId, target, attempt }: Doc<"purges">): Effect.fn.Return<PurgeTarget | null, ConvexFailure, MutationServices> {
   const budget = batchBudget(attempt);
-  if ("projectId" in target) return (yield* purgeProject(budget, target)) ? null : target;
+  if ("projectId" in target) return (yield* purgeProject(budget, { authorId, projectId: target.projectId })) ? null : target;
   for (const [index, threadId] of target.threadIds.entries()) {
-    if (!(yield* purgeThread(budget, target.authorId, threadId))) return { ...target, threadIds: target.threadIds.slice(index) };
+    if (yield* purgeThread(budget, authorId, threadId)) continue;
+    return index === 0 ? target : { threadIds: target.threadIds.slice(index) };
   }
   return null;
 });
 
-export const watchPurge = Effect.fnUntraced(function* (jobId: Id<"_scheduled_functions">, target: PurgeTarget, attempt: number) {
-  const retryDelay = Math.min(MAX_RETRY_DELAY_MS, RETRY_DELAY_MS * 2 ** attempt);
-  const watch = (watched: Id<"_scheduled_functions">, delay: number) =>
-    withMutationCtx((ctx): Promise<Id<"_scheduled_functions">> =>
-      ctx.scheduler.runAfter(delay, internal.purge.retryInternal, { jobId: watched, target, attempt }));
-  const watcherId = yield* watch(jobId, retryDelay);
-  yield* watch(watcherId, retryDelay * BACKUP_DELAY_FACTOR);
+const schedulePurge = (purgeId: Id<"purges">) =>
+  withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.purge.runInternal, { purgeId }));
+
+export const runPurge = Effect.fnUntraced(function* (purgeId: Id<"purges">) {
+  const purge = yield* dbRead((db) => db.get(purgeId));
+  if (!purge) return;
+  const target = yield* purgeBatch(purge);
+  if (!target) return yield* dbWrite((db) => db.delete(purgeId));
+  const progressedAt = yield* Clock.currentTimeMillis;
+  if (target !== purge.target || purge.attempt > 0 || progressedAt - purge.progressedAt >= PROGRESS_INTERVAL_MS) {
+    yield* dbWrite((db) => db.patch(purgeId, { target, attempt: 0, progressedAt }));
+  }
+  yield* schedulePurge(purgeId);
 });
 
-export const schedulePurge = Effect.fnUntraced(function* (target: PurgeTarget, attempt = 0) {
-  const jobId = yield* withMutationCtx((ctx): Promise<Id<"_scheduled_functions">> =>
-    ctx.scheduler.runAfter(0, internal.purge.runInternal, { target, attempt }));
-  yield* watchPurge(jobId, target, attempt);
+export const restartStalledPurges = Effect.gen(function* () {
+  const progressedAt = yield* Clock.currentTimeMillis;
+  const stalled = yield* dbRead((db) => db
+    .query("purges")
+    .withIndex("by_progressed", (q) => q.lt("progressedAt", progressedAt - PURGE_STALLED_MS))
+    .take(MAX_RESTARTS_AT_ONCE));
+  for (const { _id, attempt } of stalled) {
+    yield* dbWrite((db) => db.patch(_id, { attempt: attempt + 1, progressedAt }));
+    yield* schedulePurge(_id);
+  }
+});
+
+const startPurge = Effect.fnUntraced(function* (authorId: string, target: PurgeTarget) {
+  const progressedAt = yield* Clock.currentTimeMillis;
+  yield* schedulePurge(yield* dbWrite((db) => db.insert("purges", { authorId, target, attempt: 0, progressedAt })));
 });
 
 export const deleteThreads = Effect.fnUntraced(function* (authorId: string, threads: ReadonlyArray<Doc<"threads">>) {
   for (const thread of threads) yield* deleteThreadRow(thread);
-  yield* schedulePurge({ authorId, threadIds: threads.map((thread) => thread.threadId) });
+  yield* startPurge(authorId, { threadIds: threads.map((thread) => thread.threadId) });
 });
 
-export const deleteProject = Effect.fnUntraced(function* (project: Doc<"projects">) {
-  const target = { authorId: project.authorId, projectId: project.projectId };
+export const deleteProject = Effect.fnUntraced(function* ({ _id, authorId, projectId }: Doc<"projects">) {
   const environments = yield* dbRead((db) => db
     .query("projectEnvironments")
-    .withIndex("by_project_id", (q) => q.eq("projectId", project.projectId))
+    .withIndex("by_project_id", (q) => q.eq("projectId", projectId))
     .collect());
-  for (const row of [...environments, project]) yield* dbWrite((db) => db.delete(row._id));
-  yield* purgeProjectThreads(batchBudget(0), target);
-  yield* schedulePurge(target);
+  for (const row of environments) yield* dbWrite((db) => db.delete(row._id));
+  yield* dbWrite((db) => db.delete(_id));
+  yield* startPurge(authorId, { projectId });
 });

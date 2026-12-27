@@ -2,28 +2,17 @@ import { v } from "convex/values";
 import { Effect } from "effect";
 
 import { internalMutation } from "./_generated/server";
-import { purgeBatch, purgeTargetValidator, schedulePurge, watchPurge } from "./lib/cascadeDelete";
-import { runMutationHandler, withMutationCtx } from "./lib/functions";
+import { restartStalledPurges, runPurge } from "./lib/cascadeDelete";
+import { runMutationHandler } from "./lib/functions";
 
 export const runInternal = internalMutation({
-  args: { target: purgeTargetValidator, attempt: v.number() },
+  args: { purgeId: v.id("purges") },
   returns: v.null(),
-  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const left = yield* purgeBatch(args.target, args.attempt);
-    if (left) yield* schedulePurge(left, args.attempt);
-    return null;
-  })),
+  handler: (ctx, { purgeId }) => runMutationHandler(ctx, Effect.as(runPurge(purgeId), null)),
 });
 
-export const retryInternal = internalMutation({
-  args: { jobId: v.id("_scheduled_functions"), target: purgeTargetValidator, attempt: v.number() },
+export const restartStalledInternal = internalMutation({
+  args: {},
   returns: v.null(),
-  handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
-    const job = yield* withMutationCtx((ctx) => ctx.db.system.get(args.jobId));
-    const state = job?.state.kind;
-    if (state === "success") return null;
-    if (state === "pending" || state === "inProgress") yield* watchPurge(args.jobId, args.target, args.attempt);
-    else yield* schedulePurge(args.target, args.attempt + 1);
-    return null;
-  })),
+  handler: (ctx) => runMutationHandler(ctx, Effect.as(restartStalledPurges, null)),
 });

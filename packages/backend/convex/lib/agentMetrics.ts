@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect";
 
 import type { Doc } from "../_generated/dataModel";
+import { findOwnedThreads } from "./auth";
 import { dbRead, dbWrite } from "./functions";
 import { scoreRole, type AgentMetricRole, type AgentRunMetric, type ThreadCiOutcome } from "./modelScorecard";
 
@@ -55,14 +56,10 @@ export const loadRoleScorecard = Effect.fnUntraced(function* (userId: string, ro
     }
   }
   const entries = Array.from(lastFixes.entries());
-  const threads = yield* Effect.forEach(entries, ([threadId]) =>
-    dbRead((db) => db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique()), {
-    concurrency: "unbounded",
-  });
+  const threads = yield* findOwnedThreads(entries.map(([threadId]) => threadId), userId);
   const outcomes = new Map<string, ThreadCiOutcome>();
   for (const [index, [threadId, lastFix]] of entries.entries()) {
-    const thread = threads[index] ?? null;
-    const outcome = thread?.authorId === userId ? ciOutcome(thread, lastFix) : undefined;
+    const outcome = ciOutcome(threads[index] ?? null, lastFix);
     if (outcome) outcomes.set(threadId, outcome);
   }
   return scoreRole(role, rows, outcomes);

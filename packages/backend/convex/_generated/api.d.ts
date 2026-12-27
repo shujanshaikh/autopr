@@ -29,6 +29,7 @@ import type * as lib_boatCredentials from "../lib/boatCredentials.js";
 import type * as lib_boatOAuth from "../lib/boatOAuth.js";
 import type * as lib_pilot from "../lib/pilot.js";
 import type * as lib_cascadeDelete from "../lib/cascadeDelete.js";
+import type * as lib_deletions from "../lib/deletions.js";
 import type * as lib_drive from "../lib/drive.js";
 import type * as lib_driveValidators from "../lib/driveValidators.js";
 import type * as lib_errors from "../lib/errors.js";
@@ -100,6 +101,7 @@ declare const fullApi: ApiFromModules<{
   "lib/boatOAuth": typeof lib_boatOAuth;
   "lib/pilot": typeof lib_pilot;
   "lib/cascadeDelete": typeof lib_cascadeDelete;
+  "lib/deletions": typeof lib_deletions;
   "lib/drive": typeof lib_drive;
   "lib/driveValidators": typeof lib_driveValidators;
   "lib/errors": typeof lib_errors;
