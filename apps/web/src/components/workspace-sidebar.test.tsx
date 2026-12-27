@@ -89,14 +89,16 @@ function drawn() {
   return [...new Set(mocks.drawnRows.splice(0))].sort();
 }
 
-async function choose(title: string, item: string) {
-  fireEvent.click(screen.getByRole("button", { name: `Actions for ${title}` }));
+async function choose(title: string, ...items: string[]) {
+  fireEvent.click(screen.getByLabelText(`Actions for ${title}`));
   await act(() => vi.advanceTimersByTimeAsync(100));
-  const menuItem = screen.getByRole("menuitem", { name: item });
-  fireEvent.mouseMove(menuItem);
-  await act(() => vi.advanceTimersByTimeAsync(100));
-  fireEvent.click(menuItem);
-  await act(() => vi.advanceTimersByTimeAsync(100));
+  for (const item of items) {
+    const menuItem = screen.getByText(item, { selector: "[role=menuitem], [role=menuitem] *" });
+    fireEvent.mouseMove(menuItem);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    fireEvent.click(menuItem);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+  }
 }
 
 beforeEach(() => {
@@ -118,8 +120,10 @@ describe("WorkspaceSidebar", () => {
     const { rerender } = render(sidebar(pushed()));
     expect(drawn()).toHaveLength(20);
 
-    rerender(sidebar(pushed({ 5: { updatedAt: NOW + 1, activity: "working" } })));
+    rerender(sidebar(pushed({ 5: { updatedAt: NOW + 1, pinnedAt: NOW, activity: "working" } })));
     expect(drawn()).toEqual(["thread-5"]);
+    expect(screen.getAllByTestId(/^thread-/).slice(0, 6).map((row) => row.dataset.testid))
+      .toEqual(["thread-5", "thread-1", "thread-2", "thread-3", "thread-4", "thread-6"]);
     expect(screen.getByTestId("thread-5").textContent).toContain("Working");
   });
 
@@ -139,7 +143,7 @@ describe("WorkspaceSidebar", () => {
 
   it("keeps the time labels moving on rows that do not change", async () => {
     render(sidebar(pushed({ 3: { settledOverride: "settled" } })));
-    fireEvent.click(screen.getByRole("button", { name: /^Settled/ }));
+    fireEvent.click(screen.getByText(/^Settled/, { selector: "button, button *" }));
     expect(screen.getByTestId("thread-2").textContent).toContain("2m");
     expect(screen.getByTestId("thread-3").textContent).toContain("3m");
     drawn();
@@ -166,20 +170,19 @@ describe("WorkspaceSidebar", () => {
   it("saves the typed name when another thread updates during a rename", async () => {
     const { rerender } = render(sidebar(pushed()));
     await choose("Thread 4", "Rename thread");
-    fireEvent.change(screen.getByRole("textbox", { name: "Thread title" }), { target: { value: "Better name" } });
+    fireEvent.change(screen.getByLabelText("Thread title"), { target: { value: "Better name" } });
     rerender(sidebar(pushed({ 9: { updatedAt: NOW + 1 } }), "thread-2"));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Thread title" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByLabelText("Thread title"), { key: "Enter" });
 
     expect(mocks.mutate).toHaveBeenCalledWith("threads:updateTitle", { threadId: "thread-4", title: "Better name" });
   });
 
-  it("offers a Pilot that arrived after the row was drawn", async () => {
+  it("adds a thread to a Pilot that arrived after the row was drawn", async () => {
     const { rerender } = render(sidebar(pushed()));
     rerender(sidebar([...pushed(), thread(30, { title: "Atlas", pilot: { face: "" } } as Partial<WorkspaceThread>)]));
-    drawn();
 
-    fireEvent.click(screen.getByRole("button", { name: "Actions for Thread 4" }));
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(screen.getByRole("menuitem", { name: "Add to Pilot" })).toBeTruthy();
+    await choose("Thread 4", "Add to Pilot", "Atlas");
+
+    expect(mocks.mutate).toHaveBeenCalledWith("pilots:addToCrew", { pilotThreadId: "thread-30", threadId: "thread-4" });
   });
 });
