@@ -711,8 +711,9 @@ describe("thread Git status", () => {
 
   describe("on a repository with other branches", () => {
     const busyMachine = Effect.map(pushMachine(), (machine) => {
+      const elsewhere = `file://${machine.remote}`;
       const publish = (name: string, commitSha = machine.commit(`feat: ${name}`)) => {
-        git(machine.path, "push", "-q", "-f", machine.remote, `${commitSha}:refs/heads/${name}`);
+        git(machine.path, "push", "-q", "-f", elsewhere, `${commitSha}:refs/heads/${name}`);
         return commitSha;
       };
       const unpublish = (name: string) => git(machine.remote, "update-ref", "-d", `refs/heads/${name}`);
