@@ -5,6 +5,7 @@
 ## Decisions
 
 - Web and mobile read every chunk of a turn, including the first, from the indexed GET stream, so Vercel never holds a request open for the length of a turn (`apps/web/src/lib/trigger-chat-transport.ts`).
+- The web asks for the stream with `merged=1`. The server then joins the deltas that are already waiting and puts a `data-position` chunk before each joined one, holding the index of the last stored chunk in it, so a reconnect continues from the right stored chunk. The position goes first because a drop between the two must repeat the joined chunk, not skip it. Clients that do not send the parameter count every chunk to reconnect, so they get the stored chunks unchanged (`apps/web/src/lib/trigger-agent-stream-server.ts`, `packages/shared/src/run-stream.ts`).
 - Mobile aborts its input stream in `Stream.ensuring`, because AI SDK's `readUIMessageStream` does not cancel its input on error (`apps/mobile/src/lib/agentStream.ts`).
 - A user's stop is never reported as a run failure, because Trigger.dev marks a canceled run as both completed and failed and may call `onFailure` on abort (`apps/web/src/trigger/agent.ts`).
 - A second or third attempt of the agent task never runs the turn, because it would replay chunks the client already received. It only moves the turn to a new run ([ADR 0011](0011-own-harness-outside-the-vm.md)).

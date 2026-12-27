@@ -1,3 +1,4 @@
+import { positionChunk } from "@autopr/shared/run-stream";
 import type { ThreadRun } from "@autopr/shared/thread-run";
 import "@tanstack/react-start/server-only";
 
@@ -15,7 +16,7 @@ import {
   type TriggerAgentRunLookup,
   TriggerRuns,
 } from "#/lib/trigger-agent-run-server";
-import { agentUIStream } from "#/trigger/streams";
+import { agentUIStream, joinDeltas } from "#/trigger/streams";
 
 const REALTIME_REQUEST_TIMEOUT_SECONDS = 55;
 
@@ -24,6 +25,29 @@ export function parseStartIndex(value: string | undefined) {
   const startIndex = Number.parseInt(value, 10);
   return Number.isSafeInteger(startIndex) && startIndex >= 0 ? startIndex : null;
 }
+
+const joinWaiting = (prior: UIMessageChunk, next: UIMessageChunk) =>
+  prior.type === "tool-input-delta" && next.type === "tool-input-available" && prior.toolCallId === next.toolCallId
+    ? next
+    : joinDeltas(prior, next);
+
+function mergeWaiting(startIndex: number, waiting: ReadonlyArray<UIMessageChunk>): UIMessageChunk[] {
+  const merged: Array<{ chunk: UIMessageChunk; from: number; index: number }> = [];
+  waiting.forEach((chunk, offset) => {
+    const index = startIndex + offset;
+    const prior = merged.at(-1);
+    const joined = prior && joinWaiting(prior.chunk, chunk);
+    if (joined) merged[merged.length - 1] = { chunk: joined, from: prior.from, index };
+    else merged.push({ chunk, from: index, index });
+  });
+  return merged.flatMap(({ chunk, from, index }) => index === from ? [chunk] : [positionChunk(index), chunk]);
+}
+
+const mergeBacklog = <E, R>(chunks: Stream.Stream<UIMessageChunk, E, R>, startIndex: number): Stream.Stream<UIMessageChunk, E, R> =>
+  chunks.pipe(
+    Stream.buffer({ capacity: "unbounded" }),
+    Stream.mapAccumArray(() => startIndex, (index, waiting) => [index + waiting.length, mergeWaiting(index, waiting)]),
+  );
 
 export const ensureTerminalRunFinishes = <E, R, E2, R2>(
   chunks: Stream.Stream<UIMessageChunk, E, R>,
@@ -79,6 +103,7 @@ export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(functi
   thread: StreamThread;
   runId: string;
   startIndex: number;
+  merged: boolean;
   signal: AbortSignal;
 }) {
   const { thread, runId } = options;
@@ -94,7 +119,8 @@ export const agentRunStreamResponse = Effect.fn("agentRunStreamResponse")(functi
   if (Option.isNone(read)) return yield* triggerNotFound(thread, runId, reconcile);
 
   const chunks = Stream.fromReadableStream({ evaluate: () => read.value, onError: (cause) => TriggerError.fromCause(cause) });
-  const settled = ensureTerminalRunFinishes(chunks, runId, (terminalRun) => reconcile(thread.threadId, runId, terminalRun));
+  const sent = options.merged ? mergeBacklog(chunks, options.startIndex) : chunks;
+  const settled = ensureTerminalRunFinishes(sent, runId, (terminalRun) => reconcile(thread.threadId, runId, terminalRun));
   return createUIMessageStreamResponse({ stream: yield* Stream.toReadableStreamEffect(settled) });
 });
 
