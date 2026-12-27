@@ -8,6 +8,36 @@ import { markdownComponents } from "./markdown-components";
 import { MessageResponse } from "./message";
 import { useStreamdownPlugins } from "./streamdown-plugins";
 
+const charactersRead = vi.hoisted(() => ({ total: 0 }));
+
+vi.mock("shiki/core", async (importOriginal) => {
+  const shiki = await importOriginal<typeof import("shiki/core")>();
+  return {
+    ...shiki,
+    createHighlighterCore: async (options: Parameters<typeof shiki.createHighlighterCore>[0]) => {
+      const highlighter = await shiki.createHighlighterCore(options);
+      const { codeToTokens } = highlighter;
+      highlighter.codeToTokens = (code, tokenOptions) => {
+        charactersRead.total += code.length;
+        return codeToTokens(code, tokenOptions);
+      };
+      return highlighter;
+    },
+  };
+});
+
+const sqlDownload = vi.hoisted(() => ({ fails: false }));
+
+vi.mock("shiki/langs/sql.mjs", async (importOriginal) => {
+  const sql = await importOriginal<typeof import("shiki/langs/sql.mjs")>();
+  return {
+    get default() {
+      if (sqlDownload.fails) throw new TypeError("Failed to fetch dynamically imported module: /assets/sql-old.js");
+      return sql.default;
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -41,6 +71,39 @@ describe("MessageResponse", () => {
 
     expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe("x");
     await findByText("const", { selector: "pre code span" }, { timeout: 10_000 });
+  });
+
+  it("keeps streamed code readable when its language fails to download and highlights it once that works", async () => {
+    sqlDownload.fails = true;
+    const { container, findByText, rerender } = render(<MessageResponse isAnimating>{"```sql\nselect 1"}</MessageResponse>);
+    await waitFor(() => expect(container.querySelector("pre")?.textContent?.trim()).toBe("select 1"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container.querySelector("pre code span span")?.textContent).toBe("select 1");
+
+    sqlDownload.fails = false;
+    rerender(<MessageResponse isAnimating>{"```sql\nselect 1 from users"}</MessageResponse>);
+
+    await findByText("select", { selector: "pre code span span" }, { timeout: 10_000 });
+    expect(container.querySelector("pre")?.textContent?.trim()).toBe("select 1 from users");
+  });
+
+  it("reads each finished line of streamed code a fixed number of times", async () => {
+    const code = Array.from({ length: 60 }, (_, index) => `const value${index} = load(${index});\n`).join("");
+    const message = (end: number) => (
+      <MessageResponse isAnimating>{`\`\`\`ts\n${code.slice(0, end)}`}</MessageResponse>
+    );
+    const { container, findByText, rerender } = render(message(30));
+    await findByText("value0", { selector: "pre code span span" }, { timeout: 10_000 });
+    charactersRead.total = 0;
+
+    for (let end = 30; end <= code.length; end += 30) {
+      rerender(message(end));
+      await waitFor(() => expect(container.querySelector("pre")?.textContent).toContain(code.slice(0, end).trim().split("\n").at(-1)));
+    }
+    await findByText("value59", { selector: "pre code span span" });
+
+    expect(charactersRead.total).toBeGreaterThan(code.length);
+    expect(charactersRead.total).toBeLessThan(code.length * 10);
   });
 
   it("renders display math with KaTeX in a finished message", async () => {

@@ -34,7 +34,6 @@ overrides:
   "katex@0.16": ^0.19.1
   "seroval@1": ^1.6.11
   vite@*: "catalog:"
-  "@streamdown/code>shiki": "catalog:"
 peerDependencyRules:
   allowAny:
     - vite
