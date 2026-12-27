@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@autopr/ui/components/dropdown-menu";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import type { FileUIPart } from "ai";
 import { ArrowUp, CircleAlert, Loader, PicturePlus, Plus, X } from "@autopr/ui/components/icons";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -44,6 +44,7 @@ import {
 import type { GithubOAuthBranch } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
+import { useSignedIn } from "#/lib/signed-in";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
 import { revokeObjectUrl } from "#/components/ai-elements/prompt-input";
@@ -75,7 +76,7 @@ function ProjectOverviewPage() {
   const { projectId } = Route.useParams();
   const router = useRouter();
   const navigate = useNavigate();
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const { projects, project } = useProjectRecord(projectId, isAuthenticated);
   const { addRepository } = useRepositoryDraft();
   const deleteProject = useDeleteProject();

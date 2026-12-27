@@ -1,13 +1,14 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ArrowLeft, Loader } from "@autopr/ui/components/icons";
 
 import { ProjectAgentSettingsForm } from "#/components/project-agent-settings";
 import { ENVIRONMENT_DESCRIPTION, SandboxEnvironmentView } from "#/components/thread/sandbox-environment-view";
 import { useModelProviders } from "#/lib/model-providers";
+import { useSignedIn } from "#/lib/signed-in";
 
 export function SettingsProject({ projectId, onBack }: { projectId: string; onBack: () => void }) {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const project = useQuery(api.projects.get, { projectId });
   const { modelOptions } = useModelProviders(isAuthenticated);
   const scorecards = useQuery(api.agentMetrics.scorecards, {});

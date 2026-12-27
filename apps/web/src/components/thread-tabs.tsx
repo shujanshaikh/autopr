@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PilotFace } from "#/components/pilot/pilot-face";
 
 import type { WorkspaceProject, WorkspaceThread } from "#/components/workspace-sidebar";
+import { useSignedIn } from "#/lib/signed-in";
 import {
   knownThreadTabs,
   parseThreadTabs,
@@ -56,10 +57,11 @@ export function ThreadTabs({
   const navigate = useNavigate();
   const convex = useConvex();
   const matchRoute = useMatchRoute();
+  const signedIn = useSignedIn();
   const { isAuthenticated } = useConvexAuth();
   const [tabs, setTabs] = useState<readonly ThreadTab[]>(readStoredTabs);
   const tabThreadIds = useMemo(() => tabs.map((tab) => tab.threadId), [tabs]);
-  const loadedTabThreads = useQuery(api.threads.listForTabs, isAuthenticated ? { threadIds: tabThreadIds } : "skip");
+  const loadedTabThreads = useQuery(api.threads.listForTabs, signedIn ? { threadIds: tabThreadIds } : "skip");
   const warmTabThreadIds = useMemo(() => recentThreadTabIds(tabs, activeThreadId), [activeThreadId, tabs]);
   useKeepThreadsWarm(isAuthenticated ? warmTabThreadIds : undefined);
 
@@ -131,7 +133,7 @@ export function ThreadTabs({
                 <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
               ) : null}
             </span>
-            <span className="fade-truncate pointer-events-none relative min-w-0 flex-1">{title}</span>
+            <span className="fade-truncate pointer-events-none relative min-w-0 flex-1">{threads ? title : null}</span>
             <Tooltip>
               <TooltipTrigger
                 render={

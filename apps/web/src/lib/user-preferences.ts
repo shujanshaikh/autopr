@@ -1,10 +1,12 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { userPreferencesFrom, type UserPreferences } from "@autopr/backend/convex/lib/userPreferences";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 
+import { useSignedIn } from "#/lib/signed-in";
+
 export function useUserPreferences() {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const settings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const setPreferences = useMutation(api.userSettings.setPreferences).withOptimisticUpdate((store, patch) => {
     const current = store.getQuery(api.userSettings.get, {});

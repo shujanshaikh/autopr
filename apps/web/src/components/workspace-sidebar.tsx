@@ -35,7 +35,7 @@ import { PilotRow } from "#/components/pilot/pilot-row";
 import { CommandPalette } from "#/components/command-palette";
 import { AutoprIcon } from "#/components/icons/autopr-logo";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { useConvex, useConvexAuth, useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { useConvex, useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import {
   ArrowRightLeft,
@@ -90,6 +90,7 @@ import { formatRelativeTime } from "@autopr/shared/relative-time";
 import { threadApi } from "@autopr/shared/web-api";
 import { isThreadSettled, mergeThreadLists } from "@autopr/shared/thread-settled";
 import type { PullRequestSignal, ThreadActivity } from "@autopr/backend/convex/lib/threadListRow";
+import { useSignedIn } from "#/lib/signed-in";
 import { sidebarSettledBefore } from "#/lib/sidebar-threads";
 import { prefetchThread } from "#/lib/thread-messages-query";
 import { requestGeneratedThreadTitle } from "#/lib/thread-title-generation";
@@ -1298,7 +1299,7 @@ export function WorkspaceSidebar({
     [nowTimestamp],
   );
 
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const settledPages = usePaginatedQuery(
     api.threads.listSettledForSidebar,
     isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip",

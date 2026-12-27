@@ -12,11 +12,12 @@ import {
 } from "@autopr/ui/components/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@autopr/ui/components/select";
 import { useNavigate } from "@tanstack/react-router";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { ExternalLink, GitFork, GitPullRequest, Loader } from "@autopr/ui/components/icons";
 import { useMemo, useState } from "react";
 
 import { fetchJson } from "#/lib/fetch-json";
+import { useSignedIn } from "#/lib/signed-in";
 
 type PullRequestPreview = {
   number: number;
@@ -50,7 +51,7 @@ export function OpenGithubPullRequestDialog({
   initialReference?: string;
 }) {
   const navigate = useNavigate();
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const threads = useQuery(api.threads.listByProject, open && isAuthenticated ? { projectId } : "skip");
   const [reference, setReference] = useState(initialReference);
   const [preview, setPreview] = useState<PullRequestPreview>();
