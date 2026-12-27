@@ -3,6 +3,7 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useQuery } from "convex/react";
+import { useLayoutEffect } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -36,22 +37,30 @@ const token = (name: string) =>
   ["{}", JSON.stringify({ name, iat: now, exp: now + 300 }), name].map((part) => btoa(part)).join(".");
 const accepted = token("accepted");
 
-class FakeConvexSocket {
+class FakeConvexSocket extends EventTarget {
+  static OPEN = 1;
   static opened: FakeConvexSocket[] = [];
   static queriesByUser: Array<[identity: string, queries: number]> = [];
   static messages: string[] = [];
-  onopen?: () => void;
+  readyState = 0;
+  onopen: (() => void) | null = null;
   onmessage?: (event: { data: string }) => void;
   onclose?: (event: { code: number }) => void;
   version = { querySet: 0, identity: 0, ts: TIMESTAMP };
   identity = "nobody";
 
   constructor() {
+    super();
     FakeConvexSocket.opened.push(this);
-    queueMicrotask(() => this.onopen?.());
+    queueMicrotask(() => {
+      this.readyState = FakeConvexSocket.OPEN;
+      this.addEventListener("open", () => this.onopen?.());
+      this.dispatchEvent(new Event("open"));
+    });
   }
 
   close() {
+    this.readyState = 3;
     queueMicrotask(() => this.onclose?.({ code: 1000 }));
   }
 
@@ -90,6 +99,13 @@ const replace = vi.fn();
 function Frame() {
   const projects = useQuery(api.projects.list, {});
   return <p>Frame: {projects ? projects.map(({ repoFullName }) => repoFullName).join() || "empty account" : "loading"}</p>;
+}
+
+function Drawn({ path, drawn }: { path: string; drawn: string[] }) {
+  useLayoutEffect(() => {
+    drawn.push(document.body.textContent);
+  }, [path, drawn]);
+  return null;
 }
 
 function hydrateRootOutsideAct(element: React.ReactElement) {
@@ -204,6 +220,52 @@ it("fills the frame once a failed token request can be answered", async () => {
   expect(screen.getByText("Frame: loading")).toBeDefined();
   await screen.findByText("Frame: user-1/app", undefined, { timeout: 3_000 });
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("asks for nothing as nobody when the connection drops and returns before the token arrives", async () => {
+  const pending = Promise.withResolvers<string>();
+  tokens.getAccessToken.mockReturnValue(pending.promise);
+  render(await page());
+  await waitFor(() => expect(FakeConvexSocket.opened).toHaveLength(1));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  FakeConvexSocket.opened[0]?.close();
+  await waitFor(() => expect(FakeConvexSocket.opened).toHaveLength(2), { timeout: 3_000 });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(FakeConvexSocket.messages).toEqual([]);
+
+  pending.resolve(accepted);
+  await screen.findByText("Frame: user-1/app");
+  expect(FakeConvexSocket.messages.slice(0, 3)).toEqual(["Connect", "Authenticate", "ModifyQuerySet"]);
+  expect(FakeConvexSocket.queriesByUser).toEqual([["user-1", 1]]);
+});
+
+it("asks for nothing as nobody when the connection drops while an ended session is being checked", async () => {
+  const pending = Promise.withResolvers<undefined>();
+  tokens.getAccessToken.mockResolvedValue(undefined);
+  tokens.refresh.mockReturnValue(pending.promise);
+  render(await page());
+  await waitFor(() => expect(tokens.refresh).toHaveBeenCalled());
+  FakeConvexSocket.opened[0]?.close();
+  await waitFor(() => expect(FakeConvexSocket.opened).toHaveLength(2), { timeout: 3_000 });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(FakeConvexSocket.messages).toEqual([]);
+
+  pending.resolve(undefined);
+  await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(FakeConvexSocket.queriesByUser).toEqual([]);
+});
+
+it("does not blank the page when a confirmed user moves to another page", async () => {
+  const drawn: string[] = [];
+  const { Providers } = await import("../providers");
+  const { AuthGate } = await import("./auth-gate");
+  const pageAt = (path: string) => <Providers><AuthGate key={path}><Frame /></AuthGate><Drawn path={path} drawn={drawn} /></Providers>;
+  const { rerender } = render(pageAt("dashboard"));
+  await screen.findByText("Frame: user-1/app");
+  drawn.length = 0;
+  rerender(pageAt("project"));
+  expect(drawn[0]).toContain("Frame");
 });
 
 it("keeps the page hidden while it is unknown who is signed in, then sends a visitor to sign in", async () => {

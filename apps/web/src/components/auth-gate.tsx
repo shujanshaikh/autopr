@@ -1,4 +1,4 @@
-import { Unauthenticated } from "convex/react";
+import { Unauthenticated, useConvexAuth } from "convex/react";
 import { useDeferredValue, useEffect, type ReactNode } from "react";
 
 import { useSignedIn } from "#/lib/signed-in";
@@ -13,11 +13,12 @@ function SignInRedirect() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  const { isAuthenticated } = useConvexAuth();
   const signedIn = useSignedIn();
   const started = useDeferredValue(signedIn, false);
   return (
     <>
-      {signedIn && started ? children : null}
+      {isAuthenticated || (signedIn && started) ? children : null}
       <Unauthenticated>
         <SignInRedirect />
       </Unauthenticated>

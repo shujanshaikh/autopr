@@ -6,13 +6,15 @@ import { ThemeProvider } from 'next-themes'
 import { useCallback, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { holdSocketFor, SignedInSocket } from '#/lib/signed-in-socket'
+
 const convexUrl = import.meta.env.VITE_CONVEX_URL
 
 if (!convexUrl) {
   throw new Error('Missing VITE_CONVEX_URL in your web environment')
 }
 
-const convex = new ConvexReactClient(convexUrl)
+const convex = new ConvexReactClient(convexUrl, { webSocketConstructor: SignedInSocket })
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const initialAuth = useMatches({
@@ -71,7 +73,7 @@ function useAuthFromAuthKit() {
   const fetchAccessToken = useCallback(
     async ({ forceRefreshToken }: { forceRefreshToken?: boolean } = {}) => {
       if (!user) return null
-      const token = await retryUntilAnswered(forceRefreshToken ? refresh : getAccessToken)
+      const token = await holdSocketFor(retryUntilAnswered(forceRefreshToken ? refresh : getAccessToken))
       if (forceRefreshToken && !token) flushSync(() => setEndedFor(user))
       return token ?? null
     },
