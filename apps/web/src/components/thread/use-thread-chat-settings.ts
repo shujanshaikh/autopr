@@ -13,31 +13,32 @@ import type { AgentChatClientInput } from "#/lib/trigger-agent-contract";
 
 export function useThreadModelSelection({
   threadId,
+  loading,
   initialProvider,
   initialModel,
   initialReasoningEffort,
 }: {
   threadId: string;
+  loading: boolean;
   initialProvider?: string;
   initialModel?: string;
   initialReasoningEffort?: string;
 }) {
   const initialHarness = storedAgentProvider(initialProvider);
-  const { modelOptions, modelsLoaded } = useModelProviders(true);
-  const [selectedModelChoice, setSelectedModelChoice] = useState<string | undefined>(() =>
-    initialHarness && initialModel ? agentModelKey({ provider: initialHarness, modelId: initialModel }) : undefined,
-  );
+  const { modelOptions, modelsLoaded } = useModelProviders(!loading);
+  const [selectedModelChoice, setSelectedModelChoice] = useState<string>();
   const setAgentModelSelection = useMutation(api.threads.setAgentModelSelection);
   const selectedModel = useMemo(() => {
     const requested = modelOptions.find((option) => option.key === selectedModelChoice)
       ?? (initialHarness ? { provider: initialHarness, modelId: initialModel } : undefined);
     return selectAgentModel(modelOptions, requested);
   }, [initialHarness, initialModel, modelOptions, selectedModelChoice]);
-  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort | undefined>(
-    () => storedReasoningEffort(initialReasoningEffort),
-  );
+  const [selectedReasoningEffortChoice, setSelectedReasoningEffortChoice] = useState<ReasoningEffort>();
   const selectedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
-  const selectedReasoningEffort = selectAgentReasoningEffort(selectedModel, selectedReasoningEffortChoice);
+  const selectedReasoningEffort = selectAgentReasoningEffort(
+    selectedModel,
+    selectedReasoningEffortChoice ?? storedReasoningEffort(initialReasoningEffort),
+  );
 
   const handleModelSelectionChange = useCallback((value: string) => {
     const model = modelOptions.find((option) => option.key === value);

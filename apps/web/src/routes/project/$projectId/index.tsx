@@ -44,6 +44,7 @@ import {
 import type { GithubOAuthBranch } from "#/lib/github-api";
 import { useGithubBranches } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
+import { useProjects } from "#/lib/projects";
 import { useSignedIn } from "#/lib/signed-in";
 import { buildThreadStartNavigation, writeThreadPromptHandoff } from "#/lib/thread-start-navigation";
 import { OpenGithubPullRequestDialog } from "#/components/github/open-pull-request-dialog";
@@ -77,7 +78,7 @@ function ProjectOverviewPage() {
   const router = useRouter();
   const navigate = useNavigate();
   const isAuthenticated = useSignedIn();
-  const { projects, project } = useProjectRecord(projectId, isAuthenticated);
+  const { projects, project, saved } = useProjectRecord(projectId, isAuthenticated);
   const { addRepository } = useRepositoryDraft();
   const deleteProject = useDeleteProject();
   const modelProviders = useModelProviders(isAuthenticated);
@@ -131,7 +132,7 @@ function ProjectOverviewPage() {
   );
   const displayedError = error ?? branchesError;
   const modelConnectionIssue = modelProviders.issue;
-  const promptReady = Boolean(project && modelProviders.connected && selectedModel);
+  const promptReady = Boolean(project && !saved && modelProviders.connected && selectedModel);
   const promptControlsDisabled = !promptReady || isCreatingThread;
 
   useEffect(() => {
@@ -342,11 +343,11 @@ function ProjectOverviewPage() {
 
 function useProjectRecord(projectId: string, isAuthenticated: boolean) {
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
-  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
+  const { projects, live } = useProjects();
   const project = loadedProject === undefined
     ? projects?.find((entry) => entry.projectId === projectId)
     : loadedProject;
-  return { projects, project };
+  return { projects, project, saved: loadedProject === undefined && !live };
 }
 
 function useProjectModelSelection({

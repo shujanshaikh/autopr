@@ -123,11 +123,12 @@ const LOAD_EARLIER_MARGIN = "4000px 0px 0px 0px";
 
 export type ConversationLoadEarlierProps = {
   loading: boolean;
+  waiting?: boolean;
   failed: boolean;
   onLoad: () => void;
 };
 
-export const ConversationLoadEarlier = ({ loading, failed, onLoad }: ConversationLoadEarlierProps) => {
+export const ConversationLoadEarlier = ({ loading, waiting, failed, onLoad }: ConversationLoadEarlierProps) => {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -159,6 +160,13 @@ export const ConversationLoadEarlier = ({ loading, failed, onLoad }: Conversatio
         >
           Could not load earlier messages. Try again
         </button>
+      ) : waiting ? (
+        <span
+          role="status"
+          className="rounded-full bg-[color:var(--project-panel-soft,var(--popover))] px-3 py-1 [animation:message-enter_280ms_400ms_both]"
+        >
+          Loading earlier messages
+        </span>
       ) : null}
     </div>
   );

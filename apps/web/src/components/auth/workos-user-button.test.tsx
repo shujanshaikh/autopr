@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ signOut: vi.fn(async () => undefined), setTheme: vi.fn() }));
@@ -53,5 +53,5 @@ it("opens the Appearance page from All themes", async () => {
 it("signs out to the landing page", async () => {
   openMenu();
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
-  expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ returnTo: "/" });
+  await waitFor(() => expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ returnTo: "/" }));
 });

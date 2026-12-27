@@ -87,7 +87,7 @@ vi.mock("#/components/new-thread/new-repository-composer", () => ({ NewRepositor
 vi.mock("#/components/pilot/pilot-face", () => ({ PilotFace: () => null }));
 vi.mock("#/lib/github-branches", () => ({ useGithubBranches: () => undefined }));
 vi.mock("#/lib/github-repositories", () => ({ useGithubRepositories: () => undefined }));
-vi.mock("#/lib/sidebar-threads", () => ({ useLiveSidebarThreads: () => mocks.sidebarThreads }));
+vi.mock("#/lib/sidebar-threads", () => ({ useSidebarThreads: () => ({ threads: mocks.sidebarThreads, live: true }) }));
 
 const { WorkspaceShell } = await import("./workspace-shell");
 

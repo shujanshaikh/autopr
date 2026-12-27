@@ -5,6 +5,9 @@ import type { ChatStatus, UIMessage } from "ai";
 import type { ComponentProps, FormEvent, KeyboardEvent, PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { Doc } from "@autopr/backend/convex/_generated/dataModel";
+import type { SavedThread } from "#/lib/saved-data";
+
 import type { ThreadMessages } from "./thread-messages";
 
 const mocks = vi.hoisted(() => ({
@@ -18,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     clearError: vi.fn(),
   },
   reloadForStaleChunk: vi.fn(),
+  useModelProviders: vi.fn((_enabled: boolean) => ({ modelOptions: [], modelsLoaded: true, connected: true })),
   loadDiffPanel: vi.fn(),
   staleChunkReloadPending: false,
   getAccessToken: vi.fn().mockResolvedValue("test-token"),
@@ -57,11 +61,17 @@ vi.mock("#/lib/project-pull-requests", () => ({
   useProjectPullRequestChecks: () => mocks.pullRequestChecks,
 }));
 vi.mock("#/lib/model-providers", () => ({
-  useModelProviders: () => ({ modelOptions: [], modelsLoaded: true, connected: true }),
+  useModelProviders: mocks.useModelProviders,
 }));
 vi.mock("./thread-messages", () => ({
-  ThreadMessages: ({ activeRunStartedAt, onSubmitMessage }: ComponentProps<typeof ThreadMessages>) => (
+  ThreadMessages: ({ messages, earlierMessages, activeRunStartedAt, diffEntries, onForkReply, onSelectChangedFile, onSubmitMessage }: ComponentProps<typeof ThreadMessages>) => (
     <>
+      <output data-testid="shown">{messages.map(({ id }) => id).join()}</output>
+      <output data-testid="earlier">{earlierMessages?.waiting ? "waiting" : earlierMessages?.more ? "more" : "none"}</output>
+      {onForkReply ? <button>Fork</button> : null}
+      {diffEntries.map(({ id, file, additions, deletions }) => (
+        <button key={id} onClick={() => void onSelectChangedFile?.({ file, additions, deletions })}>{file}</button>
+      ))}
       <output data-testid="run-start">{activeRunStartedAt ?? "idle"}</output>
       <button onClick={() => void onSubmitMessage("Continue")}>Send message</button>
     </>
@@ -158,6 +168,69 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("ThreadChat with a saved copy", () => {
+  const reply = (id: string) => ({ id, role: "assistant" as const, parts: [], changes: [{ file: `${id}.ts`, additions: 1, deletions: 0 }] });
+  const saved = { thread: { projectId: "project-1", title: "Saved" }, messages: [reply("a1"), reply("a2")] } as unknown as SavedThread;
+  const thread = { threadId: "thread-1", featureBranch: "live" } as Doc<"threads">;
+  const running = { currentRunId: "run-1", thread };
+
+  it("shows the copy without acting on it, then gives way to live messages", async () => {
+    const onDiffPanelOpenChange = vi.fn();
+    const { rerender } = render(<ThreadChat {...props} {...running} loading saved={saved} onDiffPanelOpenChange={onDiffPanelOpenChange} />);
+    expect(screen.getByTestId("shown").textContent).toBe("a1,a2");
+    expect(screen.getByTestId("run-start").textContent).toBe("idle");
+    expect(screen.queryByRole("button", { name: "Fork" })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send message" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Composer submit" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "a2.ts" })));
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.chat.resumeStream).not.toHaveBeenCalled();
+    expect(mocks.mutation).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(onDiffPanelOpenChange).toHaveBeenCalledExactlyOnceWith(true);
+    expect(mocks.useModelProviders).not.toHaveBeenCalledWith(true);
+
+    mocks.chat.messages = [{ id: "a2", role: "assistant", parts: [] }];
+    await act(async () => rerender(<ThreadChat {...props} thread={thread} saved={saved} />));
+    expect(screen.getByTestId("shown").textContent).toBe("a1,a2");
+    expect(screen.queryByRole("button", { name: "a2.ts" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Fork" })).toBeDefined();
+    expect(mocks.useModelProviders).toHaveBeenLastCalledWith(true);
+
+    await act(async () => rerender(<ThreadChat {...props} thread={thread} saved={saved} historyLoaded initialMessages={mocks.chat.messages} />));
+    expect(screen.getByTestId("shown").textContent).toBe("a2");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send message" })));
+    expect(mocks.chat.sendMessage).toHaveBeenLastCalledWith({ text: "Continue" });
+  });
+
+  it("says that earlier messages are missing from the copy until the live history is there", async () => {
+    const earlier = { more: false, loading: false, failed: false, load: () => {} };
+    const chat = (extra: Partial<ComponentProps<typeof ThreadChat>>) => <ThreadChat {...props} earlierMessages={earlier} saved={{ ...saved, more: true }} {...extra} />;
+    const missing = () => screen.getByTestId("earlier").textContent;
+    const { rerender } = render(chat({ loading: true }));
+    expect(missing()).toBe("waiting");
+
+    mocks.chat.messages = [{ id: "a2", role: "assistant", parts: [] }];
+    await act(async () => rerender(chat({ thread, earlierMessages: { ...earlier, more: true } })));
+    expect(missing()).toBe("waiting");
+    await act(async () => rerender(chat({ thread, historyLoaded: true, initialMessages: mocks.chat.messages, earlierMessages: { ...earlier, more: true } })));
+    expect(missing()).toBe("more");
+
+    mocks.chat.messages = [];
+    await act(async () => rerender(chat({ loading: true, saved: { ...saved, more: false } })));
+    expect(missing()).toBe("none");
+    await act(async () => rerender(chat({ loading: true, saved: undefined })));
+    expect(missing()).toBe("none");
+  });
+
+  it("does not load the changes panel for a saved copy", async () => {
+    render(<ThreadChat {...props} loading saved={saved} diffPanelOpen />);
+    expect(screen.getByLabelText("Loading workspace panel")).toBeDefined();
+    await act(async () => undefined);
+    expect(screen.queryByTestId("lazy-diff-panel")).toBeNull();
+  });
 });
 
 describe("ThreadChat follow-ups while the agent runs", () => {

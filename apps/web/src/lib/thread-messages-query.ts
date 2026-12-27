@@ -321,7 +321,7 @@ function useAssistantPieces(
 }
 
 export type ThreadMessagesState = ReturnType<typeof useThreadMessages>;
-export type EarlierMessages = ThreadMessagesState["earlier"];
+export type EarlierMessages = ThreadMessagesState["earlier"] & { waiting?: boolean };
 
 export function useThreadMessages(
   threadId: string,
@@ -392,6 +392,8 @@ export function useThreadMessages(
   }, [connected, loadMore, status, wholeHistory]);
 
   const more = started && !reachesStart;
+  const opened = initialMessages !== undefined && latestTurn !== undefined && connected
+    && (reachesStart || initialMessages.length > latestTurn.length);
   const failed = earlierPieces.error !== null;
   const loading = more && !failed && (status === "LoadingMore" || missingEarlier.length > 0);
   const retryEarlier = earlierPieces.retry;
@@ -406,5 +408,5 @@ export function useThreadMessages(
     ? undefined
     : lastRow?.role === "assistant" && (lastRow.parts.length > 0 || assistantPieces(lastRow).length > 0);
 
-  return { latestTurn, initialMessages, earlier, lastReplyPersisted, messageLoadError: latestPieces.error };
+  return { latestTurn, initialMessages, opened, earlier, lastReplyPersisted, messageLoadError: latestPieces.error };
 }

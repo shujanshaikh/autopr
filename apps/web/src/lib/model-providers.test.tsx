@@ -23,6 +23,11 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
 );
 
+const sharedWrapper = () => {
+  const client = new QueryClient();
+  return ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+};
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
@@ -41,6 +46,18 @@ describe("useModelProviders", () => {
     const switched = renderHook(() => useModelProviders(true), { wrapper });
     await waitFor(() => expect(switched.result.current.connected).toBe(true));
     expect(switched.result.current.modelOptions.map((model) => model.provider)).toEqual(["openai"]);
+  });
+
+  it("asks again for a status that failed once a chat goes from its saved copy to live data", async () => {
+    server.status = Promise.reject(new TypeError("Failed to fetch"));
+    const { result, rerender } = renderHook(({ live }) => {
+      useModelProviders(live);
+      return useModelProviders(true);
+    }, { initialProps: { live: false }, wrapper: sharedWrapper() });
+    await waitFor(() => expect(result.current.issue).toBe("unavailable"));
+    server.status = Promise.resolve({ keys: { openai: { hint: "9999" } }, catalog });
+    rerender({ live: true });
+    await waitFor(() => expect(result.current.connected).toBe(true));
   });
 
   it("uses the user's last known status while the status loads", async () => {

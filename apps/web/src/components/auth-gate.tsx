@@ -1,10 +1,12 @@
 import { Unauthenticated, useConvexAuth } from "convex/react";
-import { useDeferredValue, useEffect, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useState, type ReactNode } from "react";
 
+import { savedData, SavedDataShown, useSavedDataAfterFrame } from "#/lib/saved-data";
 import { useSignedIn } from "#/lib/signed-in";
 
 function SignInRedirect() {
   useEffect(() => {
+    void savedData.forget();
     const returnTo = `${window.location.pathname}${window.location.search}`;
     window.location.replace(`/api/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
   }, []);
@@ -13,15 +15,18 @@ function SignInRedirect() {
 }
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  useState(() => savedData.start());
   const { isAuthenticated } = useConvexAuth();
   const signedIn = useSignedIn();
   const started = useDeferredValue(signedIn, false);
+  const frameShown = isAuthenticated || (signedIn && started);
+  const savedDataShown = useSavedDataAfterFrame(frameShown);
   return (
-    <>
-      {isAuthenticated || (signedIn && started) ? children : null}
+    <SavedDataShown value={savedDataShown}>
+      {frameShown ? children : null}
       <Unauthenticated>
         <SignInRedirect />
       </Unauthenticated>
-    </>
+    </SavedDataShown>
   );
 }
