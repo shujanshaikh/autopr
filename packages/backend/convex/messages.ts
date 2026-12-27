@@ -11,8 +11,8 @@ import { firstUserMessageForTitle } from "@autopr/shared/thread-title";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { isToolUIPart, type UIMessage } from "ai";
-import { Clock, Effect, Schema, Stream, Struct } from "effect";
-import { HttpClient } from "effect/http";
+import { Clock, Effect, Schema, Semaphore, Stream, Struct } from "effect";
+import { HttpClient, type HttpClientResponse } from "effect/http";
 
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -322,10 +322,15 @@ export const listAssistantPieceMessagesForHydrationInternal = internalQuery({
   })),
 });
 
-const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, piece: string) {
+type RequestedPiece = { key: string; piece: string; response: HttpClientResponse.HttpClientResponse };
+
+const requestAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, piece: string) {
   const key = assistantPieceObjectKey(message, piece);
   const url = yield* R2Storage.use((storage) => storage.url(key, ASSISTANT_PARTS_URL_EXPIRES_IN_SECONDS));
-  const response = yield* HttpClient.get(url);
+  return { key, piece, response: yield* HttpClient.get(url) };
+});
+
+const openAssistantPiece = Effect.fnUntraced(function* ({ key, piece, response }: RequestedPiece) {
   if (response.status < 200 || response.status >= 300) {
     return yield* new AssistantPartsBlobError({ key, problem: "not_found", status: response.status });
   }
@@ -338,23 +343,43 @@ const readAssistantPiece = Effect.fnUntraced(function* (message: MessageDoc, pie
   return (yield* decodeAssistantParts(new TextDecoder().decode(bytes))) as UIMessage["parts"];
 });
 
-const readAssistantParts = (message: MessageDoc) =>
-  Effect.forEach(assistantPieces(message), (piece) => readAssistantPiece(message, piece), { concurrency: "unbounded" }).pipe(
-    Effect.map((loaded): UIMessage["parts"] => [...loaded.flat(), ...message.parts as UIMessage["parts"]]),
-  );
+const readAssistantPiece = (message: MessageDoc, piece: string) =>
+  Effect.flatMap(requestAssistantPiece(message, piece), openAssistantPiece);
 
-const readAssistantPartsForMessage = (message: MessageDoc) =>
-  readAssistantParts(message).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("Failed to hydrate assistant message parts").pipe(
-        Effect.annotateLogs({ messageId: message.messageId, error: error.message }),
-        Effect.as(fallbackAssistantParts(message)),
-      )),
-  );
+const MAX_HISTORY_PIECES_AT_ONCE = 200;
+
+const readHistory = (messages: readonly MessageDoc[], continuedMessageId?: string) =>
+  Stream.unwrap(Effect.map(Semaphore.make(MAX_HISTORY_PIECES_AT_ONCE), (room) => Stream.fromIterable(messages).pipe(
+    Stream.mapEffect((message) => {
+      const pieces = assistantPieces(message);
+      const size = Math.min(pieces.length, MAX_HISTORY_PIECES_AT_ONCE);
+      return Effect.as(room.take(size), { message, pieces, size });
+    }),
+    Stream.mapEffect(({ message, pieces, size }) =>
+      Effect.forEach(pieces, (piece) => requestAssistantPiece(message, piece), { concurrency: "unbounded" }).pipe(
+        Effect.exit,
+        Effect.map((requested) => ({ message, size, requested })),
+      ), { concurrency: "unbounded" }),
+    Stream.mapEffect(({ message, size, requested }) => {
+      const opened = Effect.flatMap(requested, (pieces) => Effect.forEach(pieces, openAssistantPiece, { concurrency: "unbounded" })).pipe(
+        Effect.map((loaded): UIMessage["parts"] => [...loaded.flat(), ...message.parts as UIMessage["parts"]]),
+      );
+      const parts = message.messageId === continuedMessageId ? opened : opened.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to hydrate assistant message parts").pipe(
+            Effect.annotateLogs({ messageId: message.messageId, error: error.message }),
+            Effect.as(fallbackAssistantParts(message)),
+          )),
+      );
+      return parts.pipe(
+        Effect.tap(room.release(size)),
+        Effect.map((parts) => ({ message, parts })),
+      );
+    }),
+  )));
 
 const MAX_AGENT_HISTORY_MESSAGES = 50;
 const MAX_AGENT_HISTORY_SKIP = 200;
-const AGENT_HISTORY_HYDRATION = 6;
 
 const agentHistoryArgs = {
   threadId: v.string(),
@@ -427,13 +452,7 @@ export const listThreadFromAgent = action({
         { ...args, tokenHash },
       );
       if (!found) return null;
-      const newestFirst = yield* Stream.fromIterable([...found.messages].reverse()).pipe(
-        Stream.mapEffect((message) => {
-          const continued = replay && message.messageId === args.assistantMessageId;
-          return Effect.map(continued ? readAssistantParts(message) : readAssistantPartsForMessage(message), (parts) => ({ message, parts }));
-        }, {
-          concurrency: AGENT_HISTORY_HYDRATION,
-        }),
+      const newestFirst = yield* readHistory([...found.messages].reverse(), replay ? args.assistantMessageId : undefined).pipe(
         Stream.mapAccum(() => ({ left: MAX_REPLAYED_CHARS, needed: Infinity }), (state, { message, parts }) => {
           const current = message.messageId === args.assistantMessageId;
           if (!replay) return [state, [{ message, parts: current ? parts : spokenParts(parts), done: false }]] as const;
@@ -461,9 +480,7 @@ export const listRecent = action({
     const identity = yield* currentIdentity;
     if (!identity) return [];
     const messages: MessageDoc[] = yield* runQuery(internal.messages.listRecentInternal, { authorId: identity.subject, ...args });
-    const parts = yield* Effect.forEach(messages, (message) => Effect.map(readAssistantPartsForMessage(message), spokenParts), {
-      concurrency: AGENT_HISTORY_HYDRATION,
-    });
+    const parts = yield* readHistory(messages).pipe(Stream.map((row) => spokenParts(row.parts)), Stream.runCollect);
     const urls = yield* loadOwnedR2Urls(identity.subject, parts);
     return messages.map((message, index): HydratedMessageDoc => ({ ...message, parts: applyR2FilePartUrls(parts[index]!, urls) }));
   })),

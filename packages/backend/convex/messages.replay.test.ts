@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { buildConversation } from "@autopr/agent/conversation";
 import type { UIMessage } from "ai";
 import type { FunctionReturnType } from "convex/server";
@@ -14,9 +16,10 @@ const summary = (kept: number) => ({
   type: "data-compaction",
   data: { summary: "Fixed.", readFiles: [], modifiedFiles: [], kept, tokensBefore: 100 },
 } as const);
-const row = (messageId: string, role: UIMessage["role"], ...parts: UIMessage["parts"]) => ({ messageId, role, parts });
+type Row = { messageId: string; role: UIMessage["role"]; parts: UIMessage["parts"]; partsPieces?: string[] };
+const row = (messageId: string, role: UIMessage["role"], ...parts: UIMessage["parts"]): Row => ({ messageId, role, parts });
 
-async function load(messages: ReturnType<typeof row>[], replay = true) {
+async function load(messages: Row[], replay = true) {
   const ctx = {
     runQuery: async () => ({ authorId: "owner", threadId: "t", title: "Title", older: false, messages }),
   };
@@ -25,7 +28,7 @@ async function load(messages: ReturnType<typeof row>[], replay = true) {
   return found?.messages ?? [];
 }
 
-const conversation = (rows: ReturnType<typeof row>[]) => buildConversation({
+const conversation = (rows: Row[]) => buildConversation({
   history: rows.map(({ messageId, role, parts }) => ({ id: messageId, role, parts })),
   request: { text: "Continue." },
   partial: [],
@@ -49,6 +52,95 @@ describe("a reply whose stored pieces cannot be read", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
     const replay = await load([row("u", "user", text("Start")), unreadable("earlier"), row("current", "assistant")]);
     expect(JSON.stringify(replay)).toContain("could not be loaded");
+  });
+});
+
+describe("a thread with many stored replies", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function storage() {
+    const stored = new Map<string, string>();
+    const waiting: Array<{ messageId: string; answer: () => void }> = [];
+    const opened: string[] = [];
+    vi.spyOn(r2, "getUrl").mockImplementation(async (key) => `https://r2.signed/${key}`);
+    vi.stubGlobal("fetch", vi.fn((url: string | URL) => new Promise<Response>((resolve) => {
+      const [messageId, file] = String(url).split("/").slice(-2) as [string, string];
+      const body = stored.get(file.replace(".json", ""));
+      waiting.push({
+        messageId,
+        answer: () => resolve(body === undefined ? new Response("unavailable", { status: 503 }) : new Response(new ReadableStream({
+          pull(controller) {
+            opened.push(messageId);
+            controller.enqueue(new TextEncoder().encode(body));
+            controller.close();
+          },
+        }, { highWaterMark: 0 }))),
+      });
+    })));
+    const reply = (messageId: string, pieces: number) => {
+      const saved = Array.from({ length: pieces }, (_, index) => [step, text(`${messageId} step ${index}`)]);
+      const partsPieces = saved.map((parts) => {
+        const json = JSON.stringify(parts);
+        const hash = createHash("sha256").update(json).digest("hex");
+        stored.set(hash, json);
+        return hash;
+      });
+      return {
+        stored: { ...row(messageId, "assistant", text(`${messageId} tail`)), authorId: "owner", threadId: "t", partsPieces },
+        whole: [...saved.flat(), text(`${messageId} tail`)],
+      };
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const asked = async (count: number) => {
+      await vi.waitFor(() => expect(waiting.length).toBeGreaterThanOrEqual(count), { timeout: 4_000 });
+      await settle();
+      expect(waiting).toHaveLength(count);
+      return waiting.splice(0);
+    };
+    return { stored, opened, reply, settle, asked };
+  }
+
+  it("asks for every reply at once and returns them whole and in order", async () => {
+    const { stored, reply, asked } = storage();
+    const turns = Array.from({ length: 24 }, (_, index) => ({ user: row(`u${index}`, "user", text(`Request ${index}`)), reply: reply(`a${index}`, 2) }));
+    stored.delete(turns[5]!.reply.stored.partsPieces[1]!);
+    const loading = load(turns.flatMap((turn) => [turn.user, turn.reply.stored]));
+    (await asked(48)).reverse().forEach((request) => request.answer());
+    const loaded = await loading;
+    expect(loaded.map((message) => message.messageId)).toEqual(turns.flatMap((_, index) => [`u${index}`, `a${index}`]));
+    for (const [index, turn] of turns.entries()) {
+      const parts = loaded[2 * index + 1]!.parts;
+      if (index === 5) expect(parts).toEqual([text(expect.stringContaining("could not be loaded")), text("a5 tail")]);
+      else expect(parts).toEqual(turn.reply.whole);
+    }
+  });
+
+  it("asks for a limited number of pieces at once, newest reply first", async () => {
+    const { reply, asked } = storage();
+    const replies = [reply("oldest", 1), reply("long", 250), reply("middle", 90), reply("newer", 90), reply("newest", 90)];
+    const loading = load(replies.map((each) => each.stored));
+    for (const [count, messageIds] of [[180, ["newest", "newer"]], [90, ["middle"]], [250, ["long"]], [1, ["oldest"]]] as const) {
+      const requests = await asked(count);
+      expect([...new Set(requests.map((request) => request.messageId))]).toEqual(messageIds);
+      requests.forEach((request) => request.answer());
+    }
+    expect((await loading).map((message) => message.parts)).toEqual(replies.map((each) => each.whole));
+  });
+
+  it("does not open an older reply while a newer one is still on its way", async () => {
+    const { opened, reply, settle, asked } = storage();
+    const loading = load([reply("older", 3).stored, reply("newer", 1).stored]);
+    const requests = await asked(4);
+    const answer = (messageId: string) => requests.filter((request) => request.messageId === messageId).forEach((request) => request.answer());
+    answer("older");
+    await settle();
+    expect(opened).toEqual([]);
+    answer("newer");
+    await loading;
+    expect(opened).toEqual(["newer", "older", "older", "older"]);
   });
 });
 
