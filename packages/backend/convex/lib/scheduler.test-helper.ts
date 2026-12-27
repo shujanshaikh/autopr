@@ -4,7 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { restartStalledInternal, runInternal } from "../purge";
 import { handlerOf } from "./fakeDb.test-helper";
 
-type Job = { name: string; args: { purgeId: Id<"purges"> }; at: number; state: { kind: "pending" | "success" | "failed" } };
+type Job = { name: string; args: { purgeId: Id<"purges">; run: number }; at: number; state: { kind: "pending" | "success" | "failed" } };
 
 const MAX_JOBS = 2_000;
 

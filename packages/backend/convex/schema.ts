@@ -69,6 +69,7 @@ export default defineSchema({
   purges: defineTable({
     authorId: v.string(),
     target: purgeTargetValidator,
+    run: v.number(),
     attempt: v.number(),
     progressedAt: v.number(),
   })

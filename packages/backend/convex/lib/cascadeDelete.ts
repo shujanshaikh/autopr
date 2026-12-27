@@ -168,10 +168,10 @@ const purgeBatch = Effect.fnUntraced(function* ({ authorId, target, attempt }: D
   return null;
 });
 
-const schedulePurge = (purgeId: Id<"purges">) =>
-  withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.purge.runInternal, { purgeId }));
+const schedulePurge = (purgeId: Id<"purges">, run: number) =>
+  withMutationCtx((ctx): Promise<unknown> => ctx.scheduler.runAfter(0, internal.purge.runInternal, { purgeId, run }));
 
-export const runPurge = Effect.fnUntraced(function* (purgeId: Id<"purges">) {
+export const runPurge = Effect.fnUntraced(function* (purgeId: Id<"purges">, run: number) {
   const purge = yield* dbRead((db) => db.get(purgeId));
   if (!purge) return;
   const target = yield* purgeBatch(purge);
@@ -180,7 +180,7 @@ export const runPurge = Effect.fnUntraced(function* (purgeId: Id<"purges">) {
   if (target !== purge.target || purge.attempt > 0 || progressedAt - purge.progressedAt >= PROGRESS_INTERVAL_MS) {
     yield* dbWrite((db) => db.patch(purgeId, { target, attempt: 0, progressedAt }));
   }
-  yield* schedulePurge(purgeId);
+  if (run === purge.run) yield* schedulePurge(purgeId, run);
 });
 
 export const restartStalledPurges = Effect.gen(function* () {
@@ -189,15 +189,15 @@ export const restartStalledPurges = Effect.gen(function* () {
     .query("purges")
     .withIndex("by_progressed", (q) => q.lt("progressedAt", progressedAt - PURGE_STALLED_MS))
     .take(MAX_RESTARTS_AT_ONCE));
-  for (const { _id, attempt } of stalled) {
-    yield* dbWrite((db) => db.patch(_id, { attempt: attempt + 1, progressedAt }));
-    yield* schedulePurge(_id);
+  for (const { _id, run, attempt } of stalled) {
+    yield* dbWrite((db) => db.patch(_id, { run: run + 1, attempt: attempt + 1, progressedAt }));
+    yield* schedulePurge(_id, run + 1);
   }
 });
 
 const startPurge = Effect.fnUntraced(function* (authorId: string, target: PurgeTarget) {
   const progressedAt = yield* Clock.currentTimeMillis;
-  yield* schedulePurge(yield* dbWrite((db) => db.insert("purges", { authorId, target, attempt: 0, progressedAt })));
+  yield* schedulePurge(yield* dbWrite((db) => db.insert("purges", { authorId, target, run: 0, attempt: 0, progressedAt })), 0);
 });
 
 export const deleteThreads = Effect.fnUntraced(function* (authorId: string, threads: ReadonlyArray<Doc<"threads">>) {

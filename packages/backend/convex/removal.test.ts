@@ -211,11 +211,14 @@ describe("a purge that stops", () => {
     }
   });
 
-  it("deletes everything exactly once when it runs twice at the same time", async () => {
+  it("deletes everything exactly once when it runs twice at the same time, and goes on as one", async () => {
     const purge = seededContext({ messages: turns("thread-1", 10, 20), recordingArtifacts: [] });
     await handlerOf(removeThread)(purge.ctx, { authorId: "author-1", threadId: "thread-1" });
     await restartLater(purge);
     expect(purge.jobs).toHaveLength(2);
+    await purge.runNext();
+    await purge.runNext();
+    expect(purge.jobs.filter((job) => job.state.kind === "pending")).toHaveLength(1);
     await purge.runAll();
     for (const table of ["messages", "purges"]) expect(purge.rows(table)).toEqual([]);
     expect(purge.deletedObjects()).toEqual(pieceKeys("thread-1", 10, 20));
