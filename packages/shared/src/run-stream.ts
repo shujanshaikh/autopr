@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { parseJsonEventStream, uiMessageChunkSchema, type UIMessageChunk } from "ai";
-import { Duration, Effect, Ref, Schedule, Schema, Stream } from "effect";
+import { Context, Duration, Effect, Ref, Schedule, Schema, Stream } from "effect";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { isRetryableStatus } from "./retryable-status";
@@ -46,12 +46,20 @@ export interface RunChunksOptions<E, R> {
   readonly request: (startIndex: number) => Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>;
   readonly reconnectDelay?: Duration.Input;
   readonly onStatus?: (status: RunStreamStatus) => Effect.Effect<void>;
+  readonly readSignal?: Effect.Effect<AbortSignal>;
 }
 
-const responseChunks = (response: HttpClientResponse.HttpClientResponse) =>
+const aborted = (signal: AbortSignal) => Effect.callback<void>((resume) => {
+  const onAbort = () => resume(Effect.void);
+  if (signal.aborted) return onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+});
+
+const responseChunks = (response: HttpClientResponse.HttpClientResponse, signal: AbortSignal | undefined) =>
   Stream.fromReadableStream({
     evaluate: () =>
-      parseJsonEventStream({ stream: Stream.toReadableStream(response.stream), schema: uiMessageChunkSchema }),
+      parseJsonEventStream({ stream: Stream.toReadableStreamWith(response.stream, Context.empty(), { signal }), schema: uiMessageChunkSchema }),
     onError: readFailed,
   }).pipe(Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))));
 
@@ -73,7 +81,7 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
       const chunkIndex = yield* Ref.make(0);
       const firstRead = yield* Ref.make(true);
 
-      const openRead = Effect.gen(function* () {
+      const openRead = Effect.fnUntraced(function* (signal: AbortSignal | undefined) {
         const startIndex = yield* Ref.get(chunkIndex);
         const first = yield* Ref.getAndSet(firstRead, false);
         yield* onStatus(startIndex === 0 && first ? "connecting" : "reconnecting");
@@ -84,11 +92,18 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
           return yield* new RunStreamError({ reason: new RunStreamBadStatus({ status: response.status, body }) });
         }
         yield* onStatus("streaming");
-        return responseChunks(response);
+        return responseChunks(response, signal);
       });
 
-      return Stream.unwrap(openRead).pipe(
-        Stream.orElseIfEmpty(() => Stream.fail(new EmptyRead())),
+      const read = Effect.gen(function* () {
+        const signal = options.readSignal && (yield* options.readSignal);
+        const opened = openRead(signal);
+        return Stream.unwrap(signal ? Effect.raceFirst(opened, Effect.as(aborted(signal), Stream.empty)) : opened).pipe(
+          Stream.orElseIfEmpty(() => signal?.aborted ? Stream.empty : Stream.fail(new EmptyRead())),
+        );
+      });
+
+      return Stream.unwrap(read).pipe(
         Stream.forever,
         Stream.tap(() => Ref.update(chunkIndex, (index) => index + 1)),
         Stream.takeUntil((chunk) => chunk.type === "finish"),

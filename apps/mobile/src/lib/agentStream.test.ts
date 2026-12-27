@@ -7,8 +7,9 @@ import { vi } from "vite-plus/test";
 import { WebApi } from "../api/WebApi";
 import { SESSION_KEY } from "../auth/Session";
 import type { FakeHandler, FakeRequest } from "../testing/fakeWeb";
+import { everyKindOfChunk } from "../testing/replyChunks";
 import { layerTestSession, sessionJson, TestKeychain } from "../testing/session";
-import { agentRunMessages } from "./agentStream";
+import { agentRunMessages, ReplyConnection } from "./agentStream";
 import { shouldReconnectAfterStreamError } from "./threadStreamState";
 
 vi.mock("expo-secure-store", () => ({}));
@@ -37,13 +38,14 @@ const streaming = (responses: ReadonlyArray<Effect.Effect<Response, Error>>) => 
   return { requests, layer };
 };
 
-const readRun = (assistantMessageId?: string) => {
+const readRun = (assistantMessageId?: string, connection = new ReplyConnection("active")) => {
   const statuses: string[] = [];
   const messages = agentRunMessages({
     projectId: "project-1",
     threadId: "thread-1",
     runId: "run-1",
     assistantMessageId,
+    connection,
     onStatus: (status) => Effect.sync(() => void statuses.push(status)),
   }).pipe(Stream.map((copyMessage) => copyMessage()));
   return { statuses, messages };
@@ -192,6 +194,127 @@ describe("agentRunMessages", () => {
       yield* advance(5_000);
       assert.strictEqual(requests.length, 1);
       assert.strictEqual(shown.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("leaving the app during a reply", () => {
+  const sse = (chunks: UIMessageChunk[]) => chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("");
+
+  const hangingServer = (textFor: (startIndex: number, request: number) => string) => {
+    const keychain = new TestKeychain();
+    keychain.items.set(SESSION_KEY, JSON.stringify(sessionJson("a")));
+    const requests: { readonly startIndex: number; closed: boolean }[] = [];
+    const handler: FakeHandler = ({ url }) => Effect.sync(() => {
+      const request = { startIndex: Number(url.searchParams.get("startIndex")), closed: false };
+      const text = textFor(request.startIndex, requests.push(request));
+      return new Response(new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          if (text) controller.enqueue(new TextEncoder().encode(text));
+        },
+        cancel: () => {
+          request.closed = true;
+        },
+      }));
+    });
+    return { requests, layer: WebApi.layer.pipe(Layer.provideMerge(layerTestSession({ keychain, handler }))) };
+  };
+
+  it.effect("continues from the next chunk wherever the reply was cut", () => Effect.gen(function* () {
+    const turn = everyKindOfChunk();
+    const whole = hangingServer(() => sse(turn));
+    const expected = (yield* Stream.runCollect(readRun().messages).pipe(Effect.provide(whole.layer))).at(-1);
+
+    for (let cut = 0; cut < turn.length; cut++) {
+      const next = sse([turn[cut]!]);
+      for (const half of ["", next.slice(0, next.length / 2)]) {
+        const connection = new ReplyConnection("active");
+        const { requests, layer } = hangingServer((startIndex, request) =>
+          request === 1 ? sse(turn.slice(0, cut)) + half : sse(turn.slice(startIndex)));
+        const fiber = yield* Effect.forkChild(Stream.runCollect(readRun(undefined, connection).messages).pipe(Effect.provide(layer)));
+        yield* advance(50);
+        connection.follow("background");
+        yield* advance(100);
+        assert.deepStrictEqual(requests, [{ startIndex: 0, closed: true }]);
+
+        connection.follow("active");
+        yield* advance(50);
+        assert.deepStrictEqual(requests.map(({ startIndex }) => startIndex), [0, cut]);
+        assert.deepStrictEqual((yield* Fiber.join(fiber)).at(-1), expected);
+      }
+    }
+  }), 30_000);
+
+  it.effect("keeps the same request while the app is only inactive", () => {
+    const connection = new ReplyConnection("active");
+    const { requests, layer } = hangingServer(() => sse(everyKindOfChunk().slice(0, 5)));
+    return Effect.gen(function* () {
+      yield* Effect.forkChild(Stream.runDrain(readRun(undefined, connection).messages));
+      yield* advance(50);
+      for (const state of ["inactive", "active", "inactive", "active"] as const) {
+        connection.follow(state);
+        yield* advance(50);
+      }
+      assert.deepStrictEqual(requests, [{ startIndex: 0, closed: false }]);
+
+      connection.follow("background");
+      yield* advance(50);
+      assert.deepStrictEqual(requests, [{ startIndex: 0, closed: true }]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("replaces a request that never answers, even when the app returns at once", () => {
+    const connection = new ReplyConnection("active");
+    const turn = everyKindOfChunk();
+    const { requests, layer } = hangingServer((startIndex, request) => request < 4 ? "" : sse(turn.slice(startIndex)));
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(Stream.runDrain(readRun(undefined, connection).messages));
+      for (let away = 0; away < 3; away++) {
+        yield* advance(50);
+        connection.follow("background");
+        connection.follow("inactive");
+        connection.follow("active");
+      }
+      yield* advance(50);
+      yield* Fiber.join(fiber);
+      assert.deepStrictEqual(requests.map(({ closed }) => closed), [true, true, true, true]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("sends nothing while the app is in the background or after the reader leaves", () => {
+    const connection = new ReplyConnection("background");
+    const { requests, layer } = hangingServer(() => "");
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(Stream.runDrain(readRun(undefined, connection).messages));
+      yield* advance(5_000);
+      assert.strictEqual(requests.length, 0);
+
+      yield* Fiber.interrupt(fiber);
+      connection.follow("active");
+      yield* advance(5_000);
+      assert.strictEqual(requests.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("drops a request whose answer has not arrived", () => {
+    const connection = new ReplyConnection("active");
+    let dropped = false;
+    const { requests, layer } = streaming([
+      Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => {
+        dropped = true;
+      }))),
+      Effect.sync(() => chunkResponse(...everyKindOfChunk())),
+    ]);
+    return Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(Stream.runCollect(readRun(undefined, connection).messages));
+      yield* advance(50);
+      connection.follow("background");
+      yield* advance(50);
+      assert.isTrue(dropped);
+
+      connection.follow("active");
+      assert.strictEqual((yield* Fiber.join(fiber)).at(-1)?.id, "assistant-1");
+      assert.deepStrictEqual(startIndexes(requests), ["0", "0"]);
     }).pipe(Effect.provide(layer));
   });
 });
