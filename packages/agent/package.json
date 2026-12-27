@@ -11,7 +11,7 @@
   },
   "scripts": {
     "check-types": "tsc --noEmit",
-    "test": "vp test run"
+    "test": "node ../../scripts/require-execution.mjs && vp test run"
   },
   "dependencies": {
     "@autopr/config": "workspace:*",

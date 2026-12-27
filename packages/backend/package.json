@@ -10,7 +10,7 @@
     "dev:setup": "convex dev --configure --until-success",
     "deploy": "convex deploy",
     "deploy:vercel": "convex deploy --cmd \"pnpm --filter web build\" --cmd-url-env-var-name VITE_CONVEX_URL",
-    "test": "vp test run"
+    "test": "node ../../scripts/require-execution.mjs && vp test run"
   },
   "dependencies": {
     "@autopr/agent": "workspace:*",
