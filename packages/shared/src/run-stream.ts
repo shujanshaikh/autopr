@@ -6,6 +6,12 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { isRetryableStatus } from "./retryable-status";
 
+export const MERGED_PARAM = "merged";
+
+const POSITION_CHUNK = "data-position";
+
+export const positionChunk = (index: number): UIMessageChunk => ({ type: POSITION_CHUNK, data: index });
+
 export type RunStreamStatus = "connecting" | "reconnecting" | "streaming";
 
 export class RunStreamBadStatus extends Schema.TaggedError<RunStreamBadStatus>()("RunStreamBadStatus", {
@@ -48,12 +54,18 @@ export interface RunChunksOptions<E, R> {
   readonly onStatus?: (status: RunStreamStatus) => Effect.Effect<void>;
 }
 
-const responseChunks = (response: HttpClientResponse.HttpClientResponse) =>
+const responseChunks = (response: HttpClientResponse.HttpClientResponse, startIndex: number) =>
   Stream.fromReadableStream({
     evaluate: () =>
       parseJsonEventStream({ stream: Stream.toReadableStream(response.stream), schema: uiMessageChunkSchema }),
     onError: readFailed,
-  }).pipe(Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))));
+  }).pipe(
+    Stream.mapEffect((chunk) => (chunk.success ? Effect.succeed(chunk.value) : Effect.fail(readFailed(chunk.error)))),
+    Stream.mapAccum(() => startIndex, (index, chunk) =>
+      chunk.type === POSITION_CHUNK && "data" in chunk && typeof chunk.data === "number"
+        ? [chunk.data, []]
+        : [index + 1, [{ chunk, nextIndex: index + 1 }]]),
+  );
 
 export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<UIMessageChunk, RunStreamError, R> => {
   const onStatus = options.onStatus ?? (() => Effect.void);
@@ -84,13 +96,14 @@ export const runChunks = <E, R>(options: RunChunksOptions<E, R>): Stream.Stream<
           return yield* new RunStreamError({ reason: new RunStreamBadStatus({ status: response.status, body }) });
         }
         yield* onStatus("streaming");
-        return responseChunks(response);
+        return responseChunks(response, startIndex);
       });
 
       return Stream.unwrap(openRead).pipe(
         Stream.orElseIfEmpty(() => Stream.fail(new EmptyRead())),
         Stream.forever,
-        Stream.tap(() => Ref.update(chunkIndex, (index) => index + 1)),
+        Stream.tap(({ nextIndex }) => Ref.set(chunkIndex, nextIndex)),
+        Stream.map(({ chunk }) => chunk),
         Stream.takeUntil((chunk) => chunk.type === "finish"),
         Stream.retry(backoff),
         Stream.catchTag("EmptyRead", (error) => Stream.die(error)),

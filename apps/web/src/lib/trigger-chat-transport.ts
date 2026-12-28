@@ -1,4 +1,4 @@
-import { runChunks } from "@autopr/shared/run-stream";
+import { MERGED_PARAM, runChunks } from "@autopr/shared/run-stream";
 import { TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import {
   type ChatRequestOptions,
@@ -144,6 +144,7 @@ export class TriggerChatTransport<UI_MESSAGE extends UIMessage>
         request: (startIndex) => {
           const url = appUrl(baseUrl);
           url.searchParams.set("startIndex", String(startIndex));
+          url.searchParams.set(MERGED_PARAM, "1");
           return HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(new Headers(requestConfig?.headers)))).pipe(
             Effect.provideService(FetchHttpClient.RequestInit, { credentials: requestConfig?.credentials }),
           );
