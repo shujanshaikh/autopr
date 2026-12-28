@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import { lazy } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -71,6 +74,16 @@ describe("MessageResponse", () => {
 
     expect(container.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe("x");
     await findByText("const", { selector: "pre code span" }, { timeout: 10_000 });
+  });
+
+  it("has a style for every class that colors highlighted code", async () => {
+    const { findByText } = render(<MessageResponse>{"```ts\nconst x = 1;\n```"}</MessageResponse>);
+    const keyword = await findByText("const", { selector: "pre code span span" }, { timeout: 10_000 });
+    const styles = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
+    const generated = /@source inline\("(.*)"\)/.exec(styles)?.[1]?.split(" ");
+
+    expect(keyword.style.getPropertyValue("--sdm-c")).not.toBe("");
+    expect(generated).toEqual([...keyword.classList]);
   });
 
   it("keeps streamed code readable when its language fails to download and highlights it once that works", async () => {
