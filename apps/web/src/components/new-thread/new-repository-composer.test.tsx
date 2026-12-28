@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
+vi.mock("#/lib/signed-in", () => ({ useSignedIn: () => true }));
 vi.mock("convex/react", () => ({
-  useConvexAuth: () => ({ isAuthenticated: true }),
   useQuery: () => [],
   useMutation: () => mocks.createThread,
 }));

@@ -21,13 +21,5 @@ export function LatestProjectEntry() {
     });
   }, [latestProject, navigate]);
 
-  if (latestProject === undefined || latestProject) {
-    return null;
-  }
-
-  return (
-    <WorkspaceShell>
-      <NewRepositoryComposer />
-    </WorkspaceShell>
-  );
+  return <WorkspaceShell>{latestProject === null ? <NewRepositoryComposer /> : null}</WorkspaceShell>;
 }

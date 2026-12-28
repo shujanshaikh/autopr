@@ -4,7 +4,7 @@ import type { ReasoningEffort } from "@autopr/backend/convex/lib/projectSettings
 import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree";
 import { useMutation as useReactMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { ArrowUp, ExternalLink, Loader } from "@autopr/ui/components/icons";
 import { useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 
@@ -21,13 +21,14 @@ import { fetchJson } from "#/lib/fetch-json";
 import type { GithubOAuthBranch, GithubRepositoryChoice } from "#/lib/github-api";
 import { useGithubBranches, useGithubInstallation, type GithubAppInstallation } from "#/lib/github-branches";
 import { useModelProviders } from "#/lib/model-providers";
+import { useSignedIn } from "#/lib/signed-in";
 import { buildThreadStartNavigation } from "#/lib/thread-start-navigation";
 
 const EMPTY_BRANCHES: GithubOAuthBranch[] = [];
 
 export function NewRepositoryComposer() {
   const navigate = useNavigate();
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const createThread = useMutation(api.threads.create);
   const modelProviders = useModelProviders(isAuthenticated);

@@ -16,7 +16,6 @@ vi.mock("convex/react", async () => {
   const convex = {};
   return {
     useConvex: () => convex,
-    useConvexAuth: () => ({ isAuthenticated: true }),
     useQuery: () => undefined,
     usePaginatedQuery: () => settled,
     useMutation: (mutation: Parameters<typeof getFunctionName>[0]) => {
@@ -38,6 +37,7 @@ vi.mock("@autopr/ui/components/hover-card", () => ({
     return <li data-testid={payload}>{children}</li>;
   },
 }));
+vi.mock("#/lib/signed-in", () => ({ useSignedIn: () => true }));
 vi.mock("#/lib/user-preferences", () => ({ useUserPreferences: () => ({ preferences: {}, loaded: false }) }));
 vi.mock("#/lib/thread-messages-query", () => ({ prefetchThread: async () => undefined }));
 vi.mock("#/components/auth/workos-user-button", () => ({ WorkOSUserButton: () => null }));

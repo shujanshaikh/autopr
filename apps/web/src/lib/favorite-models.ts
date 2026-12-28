@@ -1,11 +1,13 @@
 import { api } from "@autopr/backend/convex/_generated/api";
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { useCallback } from "react";
+
+import { useSignedIn } from "#/lib/signed-in";
 
 const NO_FAVORITES: readonly string[] = [];
 
 export function useFavoriteModels() {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const settings = useQuery(api.userSettings.get, isAuthenticated ? {} : "skip");
   const setFavoriteModel = useMutation(api.userSettings.setFavoriteModel).withOptimisticUpdate((store, args) => {
     const current = store.getQuery(api.userSettings.get, {});

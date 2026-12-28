@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { THREAD_TABS_STORAGE_KEY } from "#/lib/thread-tabs";
 
 const mocks = vi.hoisted(() => ({
+  confirmed: true,
   sidebarThreads: [] as Array<{ threadId: string; projectId: string; title: string; updatedAt: number }>,
   turns: new Map<string, unknown[]>(),
   earlierByThread: new Map<string, unknown[]>(),
@@ -37,9 +38,10 @@ const convex = vi.hoisted(() => ({
   action: (_action: unknown, args: { pieces: Array<{ messageId: string; piece: string }> }) => mocks.hydrate(args),
 }));
 
+vi.mock("#/lib/signed-in", () => ({ useSignedIn: () => true }));
 vi.mock("convex/react", () => ({
   useConvex: () => convex,
-  useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+  useConvexAuth: () => ({ isAuthenticated: mocks.confirmed }),
   useQuery: (query: FunctionReference<"query">, args: unknown) => {
     if (args === "skip") return undefined;
     const name = getFunctionName(query);
@@ -106,6 +108,7 @@ function seedSidebarThreads(prefix: string, count: number) {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  mocks.confirmed = true;
   window.localStorage.clear();
   mocks.sidebarThreads = [];
   mocks.turns.clear();
@@ -158,6 +161,24 @@ describe("WorkspaceShell thread warming", () => {
     ]);
     expect(mocks.hydrate).toHaveBeenCalledTimes(5);
     expect(mocks.query.mock.calls.filter(([name]) => name === "messages:pageEarlierTurns")).toHaveLength(0);
+    view.unmount();
+  });
+
+  it("leaves open tabs cold until Convex has accepted the sign-in", async () => {
+    seedSidebarThreads("tab", 3);
+    window.localStorage.setItem(THREAD_TABS_STORAGE_KEY, JSON.stringify([{ projectId: "proj-1", threadId: "tab-1" }]));
+    vi.useFakeTimers();
+    mocks.confirmed = false;
+
+    const view = render(<WorkspaceShell activeProjectId="proj-1" />);
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect(mocks.watchers.size).toBe(0);
+    expect(mocks.query).not.toHaveBeenCalled();
+
+    mocks.confirmed = true;
+    view.rerender(<WorkspaceShell activeProjectId="proj-1" />);
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect([...mocks.watchers.keys()]).toContain("messages:listLatestTurn tab-1");
     view.unmount();
   });
 });

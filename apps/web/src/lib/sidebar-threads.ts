@@ -1,13 +1,15 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { settledThreadsBefore } from "@autopr/shared/thread-settled";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { useState } from "react";
+
+import { useSignedIn } from "#/lib/signed-in";
 
 export const sidebarSettledBefore = settledThreadsBefore(Date.now());
 
 export function useLiveSidebarThreads() {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   return useQuery(api.threads.listForSidebar, isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip");
 }
 

@@ -3,7 +3,7 @@ import { mostRecentProject } from "@autopr/backend/convex/lib/projectRecency";
 import { SidebarInset, SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
-import { useAction, useConvexAuth, useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import {
   createContext,
   lazy,
@@ -28,6 +28,7 @@ import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/compo
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
+import { useSignedIn } from "#/lib/signed-in";
 import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
 
 const SettingsDialog = lazy(() =>
@@ -54,7 +55,7 @@ export function WorkspaceShell({
   const settingsTab = isSettingsTab(settingsParam) ? settingsParam : undefined;
   const [settingsUsed, setSettingsUsed] = useState(Boolean(settingsTab));
   if (settingsTab && !settingsUsed) setSettingsUsed(true);
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
   const threads = useLiveSidebarThreads();
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);

@@ -17,8 +17,8 @@ vi.mock("@tanstack/react-router", () => ({
     select({ location: { pathname: "/project/project-1/thread/thread-1" } }),
 }));
 
+vi.mock("#/lib/signed-in", () => ({ useSignedIn: () => true }));
 vi.mock("convex/react", () => ({
-  useConvexAuth: () => ({ isAuthenticated: true }),
   useQuery: () => [
     {
       projectId: "project-1",

@@ -1,17 +1,18 @@
 import { api } from "@autopr/backend/convex/_generated/api";
 import { isThreadSettled } from "@autopr/shared/thread-settled";
-import { useConvexAuth, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { useMemo, useState } from "react";
 
 import { type PilotView, usePilotDigest } from "#/components/pilot/pilot-panel";
 import { useModelProviders } from "#/lib/model-providers";
+import { useSignedIn } from "#/lib/signed-in";
 import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
 
 export type ThreadPageData = ReturnType<typeof useThreadPageQueries>;
 export type PilotState = ReturnType<typeof usePilotState>;
 
 export function useThreadPageQueries(projectId: string, threadId: string) {
-  const { isAuthenticated } = useConvexAuth();
+  const isAuthenticated = useSignedIn();
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
   const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
