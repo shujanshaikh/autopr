@@ -70,12 +70,13 @@ function pushed(changes: Record<number, Partial<WorkspaceThread>> = {}) {
     .sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
-function sidebar(threads: WorkspaceThread[], activeThreadId = "thread-1") {
+function sidebar(threads: WorkspaceThread[], activeThreadId = "thread-1", saved = false) {
   return (
     <SidebarProvider>
       <WorkspaceSidebar
         projects={projects}
         threads={threads}
+        saved={saved}
         activeProjectId="p1"
         activeThreadId={activeThreadId}
         onCreateProject={() => undefined}
@@ -152,6 +153,15 @@ describe("WorkspaceSidebar", () => {
     expect(screen.getByTestId("thread-2").textContent).toContain("7m");
     expect(screen.getByTestId("thread-3").textContent).toContain("8m");
     expect(drawn()).toEqual([]);
+  });
+
+  it("turns the row actions on once live data confirms rows that look the same", () => {
+    const locked = () => screen.getByLabelText("Actions for Thread 1").closest("[inert]");
+    const { rerender } = render(sidebar(pushed(), "thread-1", true));
+    expect(locked()).not.toBeNull();
+
+    rerender(sidebar(pushed()));
+    expect(locked()).toBeNull();
   });
 
   it("settling the open thread opens the thread that another update put first", async () => {
