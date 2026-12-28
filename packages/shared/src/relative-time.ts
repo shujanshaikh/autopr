@@ -1,6 +1,6 @@
-export function formatRelativeTime(timestamp: number | undefined, { suffix = false } = {}) {
+export function formatRelativeTime(timestamp: number | undefined, { suffix = false, now = Date.now() } = {}) {
   if (!timestamp) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
   if (minutes < 1) return suffix ? "just now" : "now";
 
   const hours = Math.floor(minutes / 60);

@@ -2,24 +2,14 @@ import {
   createHighlighterCore,
   type HighlighterCore,
   type LanguageRegistration,
-  type ThemedToken,
+  type TokensResult,
 } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import githubDark from "shiki/themes/github-dark.mjs";
 import githubLight from "shiki/themes/github-light.mjs";
+import { forgetTokenizedBlocks, tokenizeStreamedCode } from "./streaming-tokenizer";
 
 type LanguageLoader = () => Promise<{ default: LanguageRegistration[] }>;
-
-export interface HighlightTokensResult {
-  bg?: string;
-  fg?: string;
-  tokens: ThemedToken[][];
-}
-
-const THEMES = {
-  dark: "github-dark",
-  light: "github-light",
-} as const;
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   bash: "shellscript",
@@ -169,7 +159,8 @@ async function loadLanguageGrammar(
     }
 
     const grammarModule = await loader();
-    await highlighter.loadLanguage(grammarModule.default);
+    highlighter.loadLanguageSync(grammarModule.default);
+    forgetTokenizedBlocks();
     const nextLoaded = highlighter.getLoadedLanguages();
     const resolvedLang = nextLoaded.includes(targetLang)
       ? targetLang
@@ -205,7 +196,7 @@ async function ensureLanguage(
 export function tokenizeCodeSync(
   code: string,
   normalizedLanguage: string
-): HighlightTokensResult | null {
+): TokensResult | null {
   if (!highlighterInstance) {
     return null;
   }
@@ -216,19 +207,13 @@ export function tokenizeCodeSync(
   if (!resolvedLang) {
     return null;
   }
-  return highlighterInstance.codeToTokens(code, {
-    lang: resolvedLang,
-    themes: THEMES,
-  });
+  return tokenizeStreamedCode(highlighterInstance, code, resolvedLang);
 }
 
 export async function tokenizeCode(
   code: string,
   normalizedLanguage: string
-): Promise<HighlightTokensResult> {
+): Promise<TokensResult> {
   const { highlighter, lang } = await ensureLanguage(normalizedLanguage);
-  return highlighter.codeToTokens(code, {
-    lang,
-    themes: THEMES,
-  });
+  return tokenizeStreamedCode(highlighter, code, lang);
 }

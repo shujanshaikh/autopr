@@ -6,23 +6,49 @@ import {
 } from "@autopr/shared/run-stream";
 import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import { threadApi } from "@autopr/shared/web-api";
-import { readUIMessageStream, type UIMessage } from "ai";
-import { Effect, Option, Schema, Stream } from "effect";
+import type { UIMessage } from "ai";
+import { Effect, Latch, Option, Queue, Schema, Stream } from "effect";
 import { HttpClientRequest } from "effect/http";
+import type { AppStateStatus } from "react-native";
 
 import { errorResponse } from "../api/http";
 import { WebApi } from "../api/WebApi";
+import { ReplyReader } from "./replyReader";
 
 const isRunStreamError = Schema.is(RunStreamError);
+
+export type CopyMessage = () => UIMessage;
+
+export class ReplyConnection {
+  private readonly allowed = Latch.makeUnsafe(true);
+  private request = new AbortController();
+
+  readonly signal = Effect.map(this.allowed.await, () => this.request.signal);
+
+  constructor(state: AppStateStatus) {
+    this.follow(state);
+  }
+
+  follow(state: AppStateStatus) {
+    if (state === "background") {
+      this.allowed.closeUnsafe();
+      this.request.abort();
+      return;
+    }
+    if (this.request.signal.aborted) this.request = new AbortController();
+    this.allowed.openUnsafe();
+  }
+}
 
 export const agentRunMessages = (options: {
   readonly projectId: string;
   readonly threadId: string;
   readonly runId: string;
-  readonly initialMessage?: UIMessage;
+  readonly assistantMessageId?: string;
+  readonly connection: ReplyConnection;
   readonly onStatus: (status: RunStreamStatus) => Effect.Effect<void>;
-}): Stream.Stream<UIMessage, RunStreamError, WebApi> =>
-  Stream.unwrap(Effect.gen(function* () {
+}): Stream.Stream<CopyMessage, RunStreamError, WebApi> =>
+  Stream.callback<CopyMessage, RunStreamError, WebApi>(Effect.fnUntraced(function* (updates) {
     const webApi = yield* WebApi;
     const path = threadApi(options.projectId, options.threadId, `/agent/${encodeURIComponent(options.runId)}/stream`);
     const chunks = runChunks({
@@ -32,19 +58,22 @@ export const agentRunMessages = (options: {
           HttpClientRequest.accept("text/event-stream"),
         )),
       onStatus: options.onStatus,
+      readSignal: options.connection.signal,
     });
-    const reading = new AbortController();
     const context = yield* Effect.context<never>();
-    return Stream.fromReadableStream({
-      evaluate: () =>
-        readUIMessageStream({
-          message: options.initialMessage,
-          stream: Stream.toReadableStreamWith(chunks, context, { signal: reading.signal }),
-          terminateOnError: true,
-        }),
-      onError: (error) => isRunStreamError(error) ? error : new RunStreamError({ reason: new RunStreamReadFailed({ cause: error }) }),
-    }).pipe(Stream.ensuring(Effect.sync(() => reading.abort())));
-  }));
+    const reader: ReplyReader = new ReplyReader({
+      messageId: options.assistantMessageId ?? "",
+      open: (signal) => Stream.toReadableStreamWith(chunks, context, { signal }),
+      onChange: () => Queue.offerUnsafe(updates, reader.copyMessage),
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => void reader.stop()));
+    yield* Effect.promise(() => reader.resumeStream());
+    const error = reader.error;
+    if (error) {
+      return yield* isRunStreamError(error) ? error : new RunStreamError({ reason: new RunStreamReadFailed({ cause: error }) });
+    }
+    yield* Queue.end(updates);
+  }), { bufferSize: 1, strategy: "sliding" });
 
 export class MissingRunId extends Schema.TaggedError<MissingRunId>()("MissingRunId", {}) {
   override get message() {

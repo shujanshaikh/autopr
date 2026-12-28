@@ -40,7 +40,7 @@ import { useThreadData } from "../hooks/useThreadData";
 import { useThreadGitStatus } from "../hooks/useThreadGit";
 import { MODEL_ISSUE_COPY, useAgentModelChoice } from "../hooks/useAgentModelChoice";
 import { extractDiffEntries } from "../lib/diff";
-import { agentRunMessages, startAgentRun } from "../lib/agentStream";
+import { agentRunMessages, ReplyConnection, startAgentRun } from "../lib/agentStream";
 import { reconcileThreadMessages, shouldReconnectAfterStreamError } from "../lib/threadStreamState";
 import {
   firstUserMessageForTitle,
@@ -259,9 +259,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const [renameSaving, setRenameSaving] = useState(false);
   const autoSubmitRef = useRef(false);
   const sentAnyMessageRef = useRef(false);
-  const appIsActiveRef = useRef(
-    AppState.currentState !== "background" && AppState.currentState !== "inactive",
-  );
+  const [connection] = useState(() => new ReplyConnection(AppState.currentState));
   const streamRef = useRef<AgentStreamHandle | null>(null);
   const activeStreamRunIdRef = useRef<string | null>(null);
   const completedStreamRunIdRef = useRef<string | null>(null);
@@ -273,7 +271,7 @@ export function ThreadScreen({ navigation, route }: Props) {
   const stoppedRunIdsRef = useRef<Set<string> | null>(null);
   stoppedRunIdsRef.current ??= new Set<string>();
   const messagesRef = useRef(messages);
-  const pendingStreamMessageRef = useRef<StreamingAssistantMessage | null>(null);
+  const readStreamMessageRef = useRef<(() => StreamingAssistantMessage) | null>(null);
   const streamRenderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentRunId = activeRun(thread)?.runId;
@@ -475,13 +473,12 @@ export function ThreadScreen({ navigation, route }: Props) {
     threadId,
   ]);
 
-  const publishStreamingMessage = useCallback((message: StreamingAssistantMessage) => {
-    pendingStreamMessageRef.current = message;
+  const publishStreamingMessage = useCallback((readMessage: () => StreamingAssistantMessage) => {
+    readStreamMessageRef.current = readMessage;
     if (streamRenderTimerRef.current) return;
     streamRenderTimerRef.current = setTimeout(() => {
       streamRenderTimerRef.current = null;
-      const latest = pendingStreamMessageRef.current;
-      if (latest) setStreamingAssistant(latest);
+      if (readStreamMessageRef.current) setStreamingAssistant(readStreamMessageRef.current());
     }, 48);
   }, []);
 
@@ -533,30 +530,27 @@ export function ThreadScreen({ navigation, route }: Props) {
     const resolvedAssistantMessageId = assistantMessageId
       ?? assistantMessageIdsByRunRef.current?.get(runId)
       ?? lastAssistant?.messageId;
-    const initialMessage = resolvedAssistantMessageId
-      ? {
-          id: resolvedAssistantMessageId,
-          role: "assistant" as const,
-          parts: [] as UIMessage["parts"],
-        }
-      : undefined;
 
     const fiber = runtime.runFork(agentRunMessages({
       projectId,
       threadId,
       runId,
-      initialMessage,
+      assistantMessageId: resolvedAssistantMessageId,
+      connection,
       onStatus: (status) => Effect.sync(() => {
         if (isCurrent()) setStreamStatus(status);
       }),
-    }).pipe(Stream.runForEach((message) => Effect.sync(() => {
+    }).pipe(Stream.runForEach((copyMessage) => Effect.sync(() => {
       if (!isCurrent()) return;
       setSendError(null);
-      publishStreamingMessage({
-        messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
-        role: "assistant",
-        parts: message.parts,
-        createdAt: Date.now(),
+      publishStreamingMessage(() => {
+        const message = copyMessage();
+        return {
+          messageId: message.id || resolvedAssistantMessageId || `stream:${runId}`,
+          role: "assistant",
+          parts: message.parts,
+          createdAt: Date.now(),
+        };
       });
     }))));
     handle.fiber = fiber;
@@ -568,8 +562,7 @@ export function ThreadScreen({ navigation, route }: Props) {
             clearTimeout(streamRenderTimerRef.current);
             streamRenderTimerRef.current = null;
           }
-          const latest = pendingStreamMessageRef.current;
-          if (latest) setStreamingAssistant(latest);
+          if (readStreamMessageRef.current) setStreamingAssistant(readStreamMessageRef.current());
           completedStreamRunIdRef.current = runId;
         }
       } else if (!Cause.hasInterruptsOnly(exit.cause)) {
@@ -587,7 +580,6 @@ export function ThreadScreen({ navigation, route }: Props) {
           && completedStreamRunIdRef.current !== runId
           && failedStreamRunIdRef.current !== runId
           && !stoppedRunIdsRef.current?.has(runId)
-          && appIsActiveRef.current
           && currentRunIdRef.current === runId
         );
         streamRef.current = null;
@@ -601,11 +593,10 @@ export function ThreadScreen({ navigation, route }: Props) {
         }
       }
     });
-  }, [projectId, publishStreamingMessage, runtime, stopAgentStream, threadId]);
+  }, [connection, projectId, publishStreamingMessage, runtime, stopAgentStream, threadId]);
 
   useEffect(() => {
     if (thread && currentRunId) {
-      if (!appIsActiveRef.current) return;
       if (streamReconnectTimerRef.current) return;
       beginAgentStream(currentRunId, thread.updatedAt);
       return;
@@ -673,21 +664,14 @@ export function ThreadScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      const isActive = state === "active";
-      appIsActiveRef.current = isActive;
-      if (isActive && currentRunId) {
+      connection.follow(state);
+      if (state === "active" && currentRunId) {
         failedStreamRunIdRef.current = null;
         setStreamReconnectTick((value) => value + 1);
-        return;
-      }
-      if (!isActive && activeStreamRunIdRef.current) {
-        stopAgentStream();
-        activeStreamRunIdRef.current = null;
-        setStreamStatus("idle");
       }
     });
     return () => subscription.remove();
-  }, [currentRunId, stopAgentStream]);
+  }, [connection, currentRunId]);
 
   useEffect(() => () => {
     stopAgentStream();
@@ -722,7 +706,7 @@ export function ThreadScreen({ navigation, route }: Props) {
     setSending(true);
     setSendError(null);
     setStreamingAssistant(null);
-    pendingStreamMessageRef.current = null;
+    readStreamMessageRef.current = null;
     if (streamRenderTimerRef.current) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
@@ -784,7 +768,7 @@ export function ThreadScreen({ navigation, route }: Props) {
       clearTimeout(streamRenderTimerRef.current);
       streamRenderTimerRef.current = null;
     }
-    const finalAssistant = pendingStreamMessageRef.current ?? streamingAssistant;
+    const finalAssistant = readStreamMessageRef.current?.() ?? streamingAssistant;
     if (finalAssistant) setStreamingAssistant(finalAssistant);
     try {
       await runtime.runPromise(WebApi.use((api) => api.post(

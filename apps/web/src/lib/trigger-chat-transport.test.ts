@@ -99,7 +99,7 @@ describe("TriggerChatTransport", () => {
       { type: "start", messageId: "assistant_1" },
       { type: "finish" },
     ]);
-    expect(urlOf(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1");
+    expect(urlOf(fetchMock.mock.calls[2]?.[0])).toContain("startIndex=1&merged=1");
   });
 
   it("reads a run stream when ReadableStream is not async iterable", async () => {
