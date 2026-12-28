@@ -280,7 +280,7 @@ describe("Boat provider for Sandbox SDK", () => {
       expect(inspected.value).toMatchObject({ id: "bx_1", name: "autopr-p1", labels: { "autopr-project-id": "p1" } });
 
       const connected = yield* onBoat(respond, Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: "bx_1" })));
-      expect(connected.requests).toEqual(["GET /sandboxes/bx_1", "PATCH /sandboxes/bx_1"]);
+      expect(connected.requests).toEqual(["PATCH /sandboxes/bx_1"]);
       expect(connected.value.sdk.id).toBe("bx_1");
       expect(connected.value.sdk.labels).toEqual({ "autopr-project-id": "p1" });
       expect(yield* Effect.promise(() => connected.value.sdk.usage())).toMatchObject({ createdAt: Date.parse(createdAt) });
@@ -300,5 +300,48 @@ describe("Boat provider for Sandbox SDK", () => {
     assert.strictEqual(deleted.value.reason._tag, "SandboxNotFound");
     assert.strictEqual(deletedAfterRead.value.reason._tag, "SandboxNotFound");
     assert.strictEqual(outage.value.reason._tag, "SandboxProviderFailure");
+    expect(deleted.requests).toEqual([RENEW, READ]);
+    expect(outage.requests.filter((request) => request.startsWith("POST"))).toEqual([]);
+  }));
+
+  const RENEW = "PATCH /sandboxes/bx_1";
+  const READ = "GET /sandboxes/bx_1";
+  const RESUME = "POST /sandboxes/bx_1/resume";
+  const refused = (status: number, error: string) => () => Response.json({ error }, { status });
+  const notRunning = refused(409, "sandbox_not_running");
+
+  const machine = (reported: string[], renewals: Array<() => Response> = []) => {
+    let states = reported;
+    return (request: string) => {
+      const renewal = request === RENEW && renewals.shift();
+      if (renewal) return renewal();
+      if (request === RESUME) {
+        if (states[0] === "archiving") return refused(409, "sandbox_stopping")();
+        states = ["provisioning", "ready"];
+      }
+      const state = request === READ && states.length > 1 ? states.shift() : states[0];
+      return Response.json({ sandbox: { id: "bx_1", state } });
+    };
+  };
+
+  it.live.each<[string, string[], Array<() => Response>, string[]]>([
+    ["running", ["ready"], [], [RENEW]],
+    ["running, when the first renewal fails", ["ready"], [refused(503, "service_unavailable")], [RENEW, READ, RENEW]],
+    ["running, when the renewal reports no state", ["ready"], [() => Response.json({ sandbox: { id: "bx_1" } })], [RENEW, READ, RENEW]],
+    ["stopped", ["archived"], [], [RENEW, RESUME, READ, READ]],
+    ["stopped, when the renewal is refused", ["archived"], [notRunning], [RENEW, READ, RESUME, READ, READ]],
+    ["stopping", ["archiving", "archiving", "archived"], [], [RENEW, READ, READ, READ, RESUME, READ, READ]],
+    ["stopping, when the renewal is refused", ["archiving", "archived"], [notRunning], [RENEW, READ, READ, RESUME, READ, READ]],
+    ["starting", ["provisioning", "ready"], [], [RENEW, READ, READ]],
+    ["starting, when the renewal is refused", ["provisioning", "provisioning", "ready"], [notRunning], [RENEW, READ, READ, READ]],
+  ])("connects to a machine that is %s", ([, states, renewals, requests]) => Effect.gen(function* () {
+    const connected = yield* onBoat(machine(states, renewals), Sandboxes.use((sandboxes) => sandboxes.connect({ sandboxId: "bx_1" })));
+    expect(connected.requests).toEqual(requests);
+    expect(connected.value.sdk.id).toBe("bx_1");
+  }));
+
+  it.effect.each(["ready", "archived", "archiving", "provisioning"])("only reads a machine that is %s when it inspects it or asks for its status", (state) => Effect.gen(function* () {
+    const passive = Sandboxes.use((sandboxes) => Effect.andThen(sandboxes.status("bx_1"), Effect.exit(sandboxes.inspect("bx_1"))));
+    expect((yield* onBoat(machine([state]), passive)).requests).toEqual([READ, READ]);
   }));
 });
