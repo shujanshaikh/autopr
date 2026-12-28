@@ -499,6 +499,18 @@ cat "$dir/steps"
 )`;
 };
 
+const MAX_KNOWN_BRANCHES = 100;
+export const FETCH_KNOWN_BRANCHES = `fetch_known_branches() {
+  tracking="refs/remotes/$1"
+  known=$(git for-each-ref --count=${MAX_KNOWN_BRANCHES + 1} --format='%(refname)' "$tracking")
+  if [ "$(git config --get-all "remote.$1.fetch")" = "+refs/heads/*:$tracking/*" ] && [ "$(printf '%s\\n' "$known" | wc -l)" -le ${MAX_KNOWN_BRANCHES} ]; then
+    printf '%s\\n' "$tracking/$2" "$known"
+    git for-each-ref --format='%(upstream)' "$(git symbolic-ref -q HEAD || echo HEAD)"
+  fi | while read -r ref; do
+    case "$ref" in "$tracking"/?*) printf '+refs/heads/%s*:%s*\\n' "\${ref#"$tracking"/}" "$ref" ;; esac
+  done | git fetch --prune --stdin "$1"
+}`;
+
 const recordRemoteHead = (repo: SandboxRepo, target: PushTarget, revision: string) =>
   repo.git(`update-ref ${shellQuote(`refs/remotes/autopr-pushed/${target.remoteBranch}`)} ${shellQuote(revision)}`);
 
@@ -595,12 +607,13 @@ export const pullBranch = Effect.fn("pullBranch")(function* (repo: SandboxRepo, 
     });
   }
 
-  yield* repo.withGitAuth(options.githubToken, (env) => repo.git(
+  const fetched = yield* repo.withGitAuth(options.githubToken, (env) => repo.run(
     options.target
-      ? `fetch ${shellQuote(options.target.remoteUrl)} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
-      : "fetch origin --prune",
+      ? `git fetch ${shellQuote(options.target.remoteUrl)} ${shellQuote(`refs/heads/${options.target.remoteBranch}`)}`
+      : `${FETCH_KNOWN_BRANCHES}\nfetch_known_branches origin`,
     { env },
   ));
+  yield* requireSuccess(fetched, repo.redact);
   if (options.target) yield* recordRemoteHead(repo, options.target, "FETCH_HEAD");
   yield* repo.git(`merge --ff-only ${shellQuote(options.target ? "FETCH_HEAD" : "@{upstream}")}`);
   return { branch: current, commitSha: yield* headSha(repo) };
