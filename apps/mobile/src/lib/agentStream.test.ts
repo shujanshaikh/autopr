@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { createUIMessageStreamResponse, type UIMessage, type UIMessageChunk } from "ai";
-import { Effect, Layer, Stream } from "effect";
+import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
+import { Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
@@ -37,15 +37,15 @@ const streaming = (responses: ReadonlyArray<Effect.Effect<Response, Error>>) => 
   return { requests, layer };
 };
 
-const readRun = (initialMessage?: UIMessage) => {
+const readRun = (assistantMessageId?: string) => {
   const statuses: string[] = [];
   const messages = agentRunMessages({
     projectId: "project-1",
     threadId: "thread-1",
     runId: "run-1",
-    initialMessage,
+    assistantMessageId,
     onStatus: (status) => Effect.sync(() => void statuses.push(status)),
-  });
+  }).pipe(Stream.map((copyMessage) => copyMessage()));
   return { statuses, messages };
 };
 
@@ -105,13 +105,32 @@ describe("agentRunMessages", () => {
       Effect.sync(() => chunkResponse({ type: "text-start", id: "text-1" }, { type: "text-delta", id: "text-1", delta: "Smooth" })),
       Effect.sync(() => chunkResponse({ type: "text-end", id: "text-1" }, { type: "finish" })),
     ]);
-    const { messages } = readRun({ id: "assistant-canonical", role: "assistant", parts: [] });
+    const { messages } = readRun("assistant-canonical");
     return Effect.gen(function* () {
       const last = (yield* Stream.runCollect(messages)).at(-1);
 
       assert.strictEqual(last?.id, "assistant-canonical");
       assert.deepStrictEqual(last?.parts, [{ type: "text", text: "Smooth", state: "done", providerMetadata: undefined }]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("never deep-copies the reply while chunks arrive", () => {
+    const { layer } = streaming([Effect.sync(() => chunkResponse(
+      { type: "start", messageId: "assistant-1" },
+      { type: "text-start", id: "text-1" },
+      ...Array.from({ length: 50 }, (): UIMessageChunk => ({ type: "text-delta", id: "text-1", delta: "word " })),
+      { type: "text-end", id: "text-1" },
+      { type: "finish" },
+    ))]);
+    const { messages } = readRun();
+    return Effect.gen(function* () {
+      const clone = vi.spyOn(globalThis, "structuredClone");
+      yield* Effect.addFinalizer(() => Effect.sync(() => clone.mockRestore()));
+      const read = yield* Stream.runCollect(messages);
+
+      assert.strictEqual(clone.mock.calls.length, 0);
+      assert.deepStrictEqual(read.at(-1)?.parts, [{ type: "text", text: "word ".repeat(50), state: "done", providerMetadata: undefined }]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
   });
 
   it.effect("fails with the run's error chunk and stops reading", () => {
@@ -127,6 +146,52 @@ describe("agentRunMessages", () => {
       const settled = requests.length;
       yield* advance(500);
       assert.strictEqual(requests.length, settled);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("shows the text that arrived before the run failed", () => {
+    const { layer } = streaming([Effect.sync(() => chunkResponse(
+      { type: "start", messageId: "assistant-1" },
+      { type: "text-start", id: "text-1" },
+      { type: "text-delta", id: "text-1", delta: "Half an answer" },
+      { type: "error", errorText: "The model refused." },
+    ))]);
+    const { messages } = readRun();
+    return Effect.gen(function* () {
+      const shown: unknown[] = [];
+      const error = yield* Effect.flip(Stream.runForEach(messages, (message) => Effect.sync(() => void shown.push(message.parts))));
+
+      assert.strictEqual(error.message, "The model refused.");
+      assert.deepStrictEqual(shown.at(-1), [{ type: "text", text: "Half an answer", state: "streaming", providerMetadata: undefined }]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("closes the request and ignores later chunks once the reader leaves", () => {
+    let body: ReadableStreamDefaultController<string> | undefined;
+    let closed = false;
+    const { requests, layer } = streaming([Effect.sync(() => new Response(new ReadableStream<string>({
+      start(controller) {
+        body = controller;
+        controller.enqueue(`data: ${JSON.stringify({ type: "start", messageId: "assistant-1" })}\n\n`);
+      },
+      cancel() {
+        closed = true;
+      },
+    }).pipeThrough(new TextEncoderStream())))]);
+    const { messages } = readRun();
+    return Effect.gen(function* () {
+      const shown: string[] = [];
+      const fiber = yield* Effect.forkChild(Stream.runForEach(messages, (message) => Effect.sync(() => void shown.push(message.id))));
+      yield* advance(100);
+      assert.deepStrictEqual(shown, ["assistant-1"]);
+
+      yield* Fiber.interrupt(fiber);
+      yield* advance(100);
+      assert.isTrue(closed);
+      assert.throws(() => body?.enqueue("data: late\n\n"));
+      yield* advance(5_000);
+      assert.strictEqual(requests.length, 1);
+      assert.strictEqual(shown.length, 1);
     }).pipe(Effect.provide(layer));
   });
 });
