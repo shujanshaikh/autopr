@@ -29,6 +29,7 @@ import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
 import { useProjects } from "#/lib/projects";
+import { useSavePage } from "#/lib/saved-page";
 import { useSidebarThreads } from "#/lib/sidebar-threads";
 
 const SettingsDialog = lazy(() =>
@@ -59,6 +60,7 @@ export function WorkspaceShell({
   const { threads, live: threadsLive } = useSidebarThreads();
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  useSavePage(pathname, projectsLive && threadsLive);
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});
   if (draft.pathname !== undefined && draft.pathname !== pathname) {
     setDraft({ ...draft, pathname: undefined });
