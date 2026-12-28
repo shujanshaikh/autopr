@@ -239,6 +239,19 @@ it("removes itself when the app has saved no page, or has left its pages alone f
   expect(await keys).toEqual([]);
 });
 
+it("keeps everything while any page is recent, even next to one left alone for a week", async () => {
+  const store = await visit(["/project/p1"]);
+  vi.setSystemTime(Date.now() + 7 * DAY_MS);
+  store.savePage("/project/p2", html());
+  await vi.advanceTimersByTimeAsync(11_000);
+  const { open, unregister } = runWorker();
+  expect(await open("/project/p2")).toContain('user("ada")');
+  expect(unregister).not.toHaveBeenCalled();
+  const kept = storedKeys();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(await kept).toContain("page:/project/p2");
+});
+
 it("fetches a page again after it was opened from the device, but not when it was saved moments ago", async () => {
   vi.stubEnv("PROD", true);
   const page = html().replace("/assets/one.js", join(import.meta.dirname, "saved-data.ts"));

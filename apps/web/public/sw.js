@@ -42,12 +42,18 @@ const openSavedPage = (pathname) => inRecords((records, answer) => {
   const owner = records.get(OWNER_KEY);
   const opened = records.get(PAGE_OPENED_KEY);
   const page = records.get(`page:${pathname}`);
-  const anyPage = records.openCursor(PAGE_KEYS);
-  anyPage.onsuccess = () => {
-    const savedAt = anyPage.result?.value.savedAt ?? 0;
-    if (savedAt < Date.now() - LEFT_ALONE_MS) {
-      if (savedAt) records.clear();
+  const recentPage = records.openCursor(PAGE_KEYS);
+  let leftAlone = false;
+  recentPage.onsuccess = () => {
+    const cursor = recentPage.result;
+    if (!cursor) {
+      if (leftAlone) records.clear();
       answer({ unused: true });
+      return;
+    }
+    if (cursor.value.savedAt < Date.now() - LEFT_ALONE_MS) {
+      leftAlone = true;
+      cursor.continue();
       return;
     }
     const copy = owner.result?.copy;
