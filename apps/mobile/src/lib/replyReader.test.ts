@@ -1,47 +1,8 @@
 import { readUIMessageStream, simulateReadableStream, type UIMessage, type UIMessageChunk } from "ai";
 import { describe, expect, it } from "vite-plus/test";
 
+import { everyKindOfChunk } from "../testing/replyChunks";
 import { ReplyReader } from "./replyReader";
-
-const metadata = { usage: { totalTokens: 3 } };
-
-const everyKindOfChunk = (): UIMessageChunk[] => [
-  { type: "start", messageId: "assistant-1", messageMetadata: { run: { startedAt: 1 } } },
-  { type: "start-step" },
-  { type: "reasoning-start", id: "reasoning-1" },
-  { type: "reasoning-delta", id: "reasoning-1", delta: "Think" },
-  { type: "reasoning-delta", id: "reasoning-1", delta: "ing", providerMetadata: { test: { signature: "a" } } },
-  { type: "reasoning-end", id: "reasoning-1" },
-  { type: "tool-input-start", toolCallId: "call-1", toolName: "bash" },
-  { type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: "{\"command\":\"ls" },
-  { type: "tool-input-delta", toolCallId: "call-1", inputTextDelta: " -la\"}" },
-  { type: "tool-input-available", toolCallId: "call-1", toolName: "bash", input: { command: "ls -la" } },
-  { type: "tool-output-available", toolCallId: "call-1", output: { text: "a" }, preliminary: true },
-  { type: "tool-output-available", toolCallId: "call-1", output: { text: "a b" } },
-  { type: "tool-input-start", toolCallId: "call-2", toolName: "search", dynamic: true },
-  { type: "tool-input-available", toolCallId: "call-2", toolName: "search", dynamic: true, input: { query: "x" } },
-  { type: "tool-approval-request", toolCallId: "call-2", approvalId: "approval-2" },
-  { type: "tool-approval-response", approvalId: "approval-2", approved: true },
-  { type: "tool-output-error", toolCallId: "call-2", errorText: "No network" },
-  { type: "tool-input-available", toolCallId: "call-3", toolName: "write", input: {} },
-  { type: "tool-approval-request", toolCallId: "call-3", approvalId: "approval-3" },
-  { type: "tool-output-denied", toolCallId: "call-3" },
-  { type: "finish-step" },
-  { type: "start-step" },
-  { type: "data-progress", id: "progress-1", data: { done: 1 } },
-  { type: "data-progress", id: "progress-1", data: { done: 2 } },
-  { type: "source-url", sourceId: "source-1", url: "https://example.com" },
-  { type: "file", mediaType: "image/png", url: "https://example.com/a.png" },
-  { type: "text-start", id: "text-1" },
-  { type: "text-delta", id: "text-1", delta: "Dropped" },
-  { type: "reset-step" },
-  { type: "text-start", id: "text-1" },
-  { type: "text-delta", id: "text-1", delta: "Do" },
-  { type: "text-delta", id: "text-1", delta: "ne" },
-  { type: "text-end", id: "text-1" },
-  { type: "message-metadata", messageMetadata: metadata },
-  { type: "finish", messageMetadata: { run: { completedAt: 2 } } },
-];
 
 const read = async (chunks: UIMessageChunk[], messageId = "") => {
   const copies: UIMessage[] = [];

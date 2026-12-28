@@ -7,8 +7,9 @@ import {
 import { ASSISTANT_MESSAGE_ID_HEADER, TRIGGER_RUN_ID_HEADER } from "@autopr/shared/run-stream-headers";
 import { threadApi } from "@autopr/shared/web-api";
 import type { UIMessage } from "ai";
-import { Effect, Option, Queue, Schema, Stream } from "effect";
+import { Effect, Latch, Option, Queue, Schema, Stream } from "effect";
 import { HttpClientRequest } from "effect/http";
+import type { AppStateStatus } from "react-native";
 
 import { errorResponse } from "../api/http";
 import { WebApi } from "../api/WebApi";
@@ -18,11 +19,33 @@ const isRunStreamError = Schema.is(RunStreamError);
 
 export type CopyMessage = () => UIMessage;
 
+export class ReplyConnection {
+  private readonly allowed = Latch.makeUnsafe(true);
+  private request = new AbortController();
+
+  readonly signal = Effect.map(this.allowed.await, () => this.request.signal);
+
+  constructor(state: AppStateStatus) {
+    this.follow(state);
+  }
+
+  follow(state: AppStateStatus) {
+    if (state === "background") {
+      this.allowed.closeUnsafe();
+      this.request.abort();
+      return;
+    }
+    if (this.request.signal.aborted) this.request = new AbortController();
+    this.allowed.openUnsafe();
+  }
+}
+
 export const agentRunMessages = (options: {
   readonly projectId: string;
   readonly threadId: string;
   readonly runId: string;
   readonly assistantMessageId?: string;
+  readonly connection: ReplyConnection;
   readonly onStatus: (status: RunStreamStatus) => Effect.Effect<void>;
 }): Stream.Stream<CopyMessage, RunStreamError, WebApi> =>
   Stream.callback<CopyMessage, RunStreamError, WebApi>(Effect.fnUntraced(function* (updates) {
@@ -35,6 +58,7 @@ export const agentRunMessages = (options: {
           HttpClientRequest.accept("text/event-stream"),
         )),
       onStatus: options.onStatus,
+      readSignal: options.connection.signal,
     });
     const context = yield* Effect.context<never>();
     const reader: ReplyReader = new ReplyReader({
