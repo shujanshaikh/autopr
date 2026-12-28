@@ -15,6 +15,7 @@ import { Clock, Effect, Redacted, Schema } from "effect";
 
 import {
   COMMAND_TIMEOUT_SECONDS,
+  FETCH_KNOWN_BRANCHES,
   gitFailure,
   MAX_STEP_OUTPUT_BYTES,
   SandboxGitError,
@@ -268,12 +269,13 @@ is_remote "$remote" || remote=origin
 is_remote "$remote" || remote=$(printf '%s\\n' "$remotes" | head -n 1)
 fetched=`;
 
-const fetchRemoteScript = (repositoryUrl: string) => `
+const fetchRemoteScript = (repositoryUrl: string, baseBranch: string) => `
+${FETCH_KNOWN_BRANCHES}
 [ -z "$remote" ] || fetched=$(
   code=0
   log=$(mktemp) &&
     trap 'rm -f -- "$log"' EXIT &&
-    { { [ "$remote" != origin ] || git remote set-url origin ${shellQuote(repositoryUrl)}; } && git fetch --prune "$remote"; } > "$log" 2>&1 ||
+    { { [ "$remote" != origin ] || git remote set-url origin ${shellQuote(repositoryUrl)}; } && fetch_known_branches "$remote" ${shellQuote(baseBranch)}; } > "$log" 2>&1 ||
     code=$?
   echo "$code"
   [ "$code" = 0 ] || head -c ${MAX_STEP_OUTPUT_BYTES} -- "$log" | tr -d '\\000'
@@ -307,7 +309,7 @@ export const readThreadGitStatus = Effect.fn("readThreadGitStatus")(function* (r
   const readStatus = readStatusScript(options.baseBranch);
   const refreshed = options.refreshRemote
     ? yield* Effect.result(repo.script(
-        `${findRemote}${fetchRemoteScript(options.repositoryUrl)}`,
+        `${findRemote}${fetchRemoteScript(options.repositoryUrl, options.baseBranch)}`,
         readStatus,
         options.githubToken,
         STATUS_TIMEOUT_SECONDS,

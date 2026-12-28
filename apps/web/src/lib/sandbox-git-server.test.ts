@@ -18,7 +18,7 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
 
-import { commitChanges, openSandboxRepo, prepareCommit, pushBranchIfNeeded, renameBranch, type SandboxRepo } from "./sandbox-git-server";
+import { commitChanges, openSandboxRepo, prepareCommit, pullBranch, pushBranchIfNeeded, renameBranch, type SandboxRepo } from "./sandbox-git-server";
 import { readThreadGitStatus } from "./thread-git-status-server";
 
 const worktree = "/home/.autopr/worktrees/autopr/thread-1";
@@ -471,7 +471,7 @@ const pushMachine = (branch = "autopr/fix") => Effect.map(committedRepo, (path) 
       githubToken: Redacted.make(token),
       ...options,
     }));
-  return { path, at, remote, script, commit, remoteHead, config, sandbox, push, status };
+  return { path, at, remote, script, commit, remoteHead, config, sandbox, onMachine, push, status };
 });
 
 const target = (remoteUrl: string, remoteBranch: string) => ({ remoteUrl, remoteBranch, canPush: true, isFork: true });
@@ -708,6 +708,113 @@ describe("thread Git status", () => {
     assert.notInclude(machine.sandbox.commands[0]!.command, token);
     assert.strictEqual(machine.sandbox.uploaded.size, 0);
   }).pipe(Effect.scoped));
+
+  describe("on a repository with other branches", () => {
+    const busyMachine = Effect.map(pushMachine(), (machine) => {
+      const elsewhere = `file://${machine.remote}`;
+      const publish = (name: string, commitSha = machine.commit(`feat: ${name}`)) => {
+        git(machine.path, "push", "-q", "-f", elsewhere, `${commitSha}:refs/heads/${name}`);
+        return commitSha;
+      };
+      const unpublish = (name: string) => git(machine.remote, "update-ref", "-d", `refs/heads/${name}`);
+      const known = () => Object.fromEntries(
+        git(machine.path, "for-each-ref", "--format=%(refname:lstrip=3) %(objectname)", "refs/remotes/origin").trim().split("\n").filter(Boolean).map((line) => line.split(" ")),
+      ) as Record<string, string>;
+      const start = git(machine.path, "rev-parse", "HEAD").trim();
+      const main = publish("main", start);
+      git(machine.path, "fetch", "-q", "origin", "main");
+      const other = publish("other");
+      git(machine.path, "reset", "-q", "--hard", start);
+      return { ...machine, start, main, other, publish, unpublish, known, status: () => machine.status({ baseBranch: "main" }) };
+    });
+
+    it.effect("downloads the base and the upstream, and none of the others", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      const main = machine.publish("main");
+      assert.deepInclude(yield* machine.status(), { remoteStatus: "available", hasUpstream: false, aheadOfBaseCount: 0 });
+      assert.deepStrictEqual(machine.known(), { main });
+
+      machine.commit("feat: ours");
+      yield* machine.push();
+      git(machine.path, "update-ref", "-d", "refs/remotes/origin/autopr/fix");
+      const theirs = machine.publish("autopr/fix");
+      git(machine.path, "reset", "-q", "--hard", "HEAD^");
+      assert.deepInclude(yield* machine.status(), { kind: "behind", behindCount: 1, remoteHeadSha: theirs });
+      assert.deepStrictEqual(machine.known(), { main, "autopr/fix": theirs });
+    }).pipe(Effect.scoped));
+
+    it.effect("follows a branch the machine already has, and forgets one deleted on the remote", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      git(machine.path, "fetch", "-q", "origin");
+      const moved = machine.publish("other", machine.publish("scratch"));
+      machine.unpublish("scratch");
+      assert.strictEqual((yield* machine.status()).remoteStatus, "available");
+      assert.deepStrictEqual(machine.known(), { main: machine.main, other: moved });
+
+      machine.unpublish("other");
+      machine.unpublish("main");
+      assert.strictEqual((yield* machine.status()).remoteStatus, "available");
+      assert.deepStrictEqual(machine.known(), {});
+    }).pipe(Effect.scoped));
+
+    it.effect("reads an upstream that was deleted on the remote as gone", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      machine.commit("feat: ours");
+      yield* machine.push();
+      machine.unpublish("autopr/fix");
+      for (const _ of [1, 2]) {
+        assert.deepInclude(yield* machine.status(), { remoteStatus: "available", aheadCount: null, aheadOfBaseCount: 1, remoteHeadSha: undefined });
+      }
+    }).pipe(Effect.scoped));
+
+    it.effect("replaces a branch by one whose name starts with it", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      machine.publish("team");
+      git(machine.path, "fetch", "-q", "origin", "team");
+      machine.unpublish("team");
+      const nested = machine.publish("team/it's-$(id)&%");
+      git(machine.path, "config", "branch.autopr/fix.remote", "origin");
+      git(machine.path, "config", "branch.autopr/fix.merge", "refs/heads/team/it's-$(id)&%");
+      assert.deepInclude(yield* machine.status(), { remoteStatus: "available", remoteHeadSha: nested });
+      assert.deepStrictEqual(machine.known(), { main: machine.main, "team/it's-$(id)&%": nested });
+    }).pipe(Effect.scoped));
+
+    it.effect("fetches what a repository with its own fetch settings asks for", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      git(machine.path, "config", "--add", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/copied");
+      assert.strictEqual((yield* machine.status()).remoteStatus, "available");
+      assert.deepStrictEqual(machine.known(), { main: machine.main, other: machine.other, copied: machine.other });
+    }).pipe(Effect.scoped));
+
+    it.effect("fetches everything on a machine that already has more than a hundred branches", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      const track = (count: number) => {
+        git(machine.path, "push", "-q", machine.remote, ...Array.from({ length: count }, (_, index) => `${machine.start}:refs/heads/topic/${index}`));
+        git(machine.path, "fetch", "-q", "origin", "+refs/heads/topic/*:refs/remotes/origin/topic/*");
+      };
+      track(99);
+      yield* machine.status();
+      assert.isUndefined(machine.known().other);
+      track(100);
+      yield* machine.status();
+      assert.strictEqual(machine.known().other, machine.other);
+    }).pipe(Effect.scoped));
+
+    it.effect("pulls the thread's branch without downloading the others", () => Effect.gen(function* () {
+      const machine = yield* busyMachine;
+      machine.commit("feat: ours");
+      yield* machine.push();
+      const theirs = machine.publish("autopr/fix");
+      git(machine.path, "reset", "-q", "--hard", "HEAD^");
+      const main = machine.publish("main", theirs);
+      const pulled = yield* machine.onMachine((repo) => pullBranch(
+        { ...repo, withGitAuth: (_token, use) => use({}) },
+        { branch: "autopr/fix", githubToken: Redacted.make(token) },
+      ));
+      assert.deepStrictEqual(pulled, { branch: "autopr/fix", commitSha: theirs });
+      assert.deepStrictEqual(machine.known(), { main, "autopr/fix": theirs });
+    }).pipe(Effect.scoped));
+  });
 
   it.effect("still reports local changes when the fetch fails, with a token it prints redacted", () => Effect.gen(function* () {
     const machine = yield* behindMachine;
