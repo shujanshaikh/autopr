@@ -23,7 +23,7 @@ export function VideoAttachmentCard({
   return (
     <div className="group/video relative flex h-14 w-60 max-w-full items-center gap-2.5 rounded-[var(--radius-lg)] border border-border/50 bg-muted/30 py-2 pl-2 pr-3 text-left">
       <span className="relative size-10 shrink-0 overflow-hidden rounded-[var(--radius-md)] bg-muted">
-        <video aria-hidden className="size-full object-cover" muted playsInline preload="metadata" src={`${url}#t=0.1`} />
+        <video aria-hidden className="size-full object-cover" muted playsInline preload="metadata" src={url ? `${url}#t=0.1` : undefined} />
         <span className="absolute inset-0 grid place-items-center bg-black/25">
           <Play className="size-3.5 text-white" aria-hidden />
         </span>
@@ -54,6 +54,7 @@ export function VideoAttachmentPreview({
         render={
           <button
             type="button"
+            disabled={!url}
             aria-label={`Play ${filename}`}
             className="block rounded-[var(--radius-lg)] transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
           />

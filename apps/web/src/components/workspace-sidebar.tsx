@@ -226,6 +226,7 @@ interface ThreadRowActions {
 
 type ThreadRowProps = {
   thread: WorkspaceThread;
+  saved: boolean;
   hoverCard: HoverCardHandle<string>;
   project: WorkspaceProject | undefined;
   active: boolean;
@@ -471,7 +472,7 @@ function ThreadActivityStatus({
   );
 }
 
-type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "hoverCard" | "active" | "shortcut" | "actionsRef"> & {
+type ThreadRowLayoutProps = Pick<ThreadRowProps, "thread" | "saved" | "hoverCard" | "active" | "shortcut" | "actionsRef"> & {
   unread: boolean;
   repoName: string;
   sandboxDescription: string | undefined;
@@ -499,6 +500,7 @@ function ThreadRowItem({ thread, hoverCard, children }: Pick<ThreadRowProps, "th
 
 function ShelvedThreadRow({
   thread,
+  saved,
   hoverCard,
   active,
   snoozed,
@@ -545,7 +547,7 @@ function ShelvedThreadRow({
               ? <ThreadWakeLabel snoozedUntil={thread.snoozedUntil} />
               : <ThreadUpdatedLabel updatedAt={thread.updatedAt} />)}
           </span>
-          <span className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:opacity-100">
+          <span inert={saved} className="pointer-events-auto absolute right-0 opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:opacity-100">
             {actions}
           </span>
         </div>
@@ -556,6 +558,7 @@ function ShelvedThreadRow({
 
 function ActiveThreadRow({
   thread,
+  saved,
   hoverCard,
   active,
   pinned,
@@ -598,7 +601,7 @@ function ActiveThreadRow({
             <span className="flex items-center transition-opacity group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:opacity-0 group-has-[[data-popup-open]]/thread:opacity-0">
               <ThreadActivityStatus shortcut={shortcut} activity={activity} updatedAt={thread.updatedAt} />
             </span>
-            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:ml-1 pointer-coarse:opacity-100">
+            <span inert={saved} className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:ml-1 pointer-coarse:opacity-100">
               {actions}
             </span>
           </span>
@@ -617,6 +620,7 @@ function ActiveThreadRow({
 
 function ThreadRow({
   thread,
+  saved,
   hoverCard,
   project,
   active,
@@ -679,7 +683,7 @@ function ThreadRow({
   );
 
   const handleDoubleClick = (event: ReactMouseEvent) => {
-    if ((event.target as HTMLElement).closest("button, input")) return;
+    if (saved || (event.target as HTMLElement).closest("button, input")) return;
     event.preventDefault();
     actionsRef.current.startRename(thread);
   };
@@ -697,6 +701,7 @@ function ThreadRow({
 
   const layoutProps = {
     thread,
+    saved,
     hoverCard,
     active,
     shortcut,
@@ -1179,7 +1184,8 @@ function SidebarActionError({ error, hidden }: { error: string | null; hidden: b
 
 export function WorkspaceSidebar({
   projects,
-  threads: liveThreads,
+  threads: unsettledThreads,
+  saved,
   activeProjectId,
   activeThreadId,
   onCreateProject,
@@ -1187,14 +1193,15 @@ export function WorkspaceSidebar({
 }: {
   projects: WorkspaceProject[] | undefined;
   threads: WorkspaceThread[] | undefined;
+  saved: boolean;
   activeProjectId?: string;
   activeThreadId?: string;
   onCreateProject: () => void;
   onOpenSettings: (tab?: SettingsTab) => void;
 }) {
   const navigate = useNavigate();
-  const { preferences, loaded: preferencesLoaded } = useUserPreferences();
-  const sidebarPages = preferencesLoaded ? orderedSidebarPages(preferences.sidebarPages) : [];
+  const { preferences, known: preferencesKnown } = useUserPreferences();
+  const sidebarPages = preferencesKnown ? orderedSidebarPages(preferences.sidebarPages) : [];
   const convex = useConvex();
   const router = useRouter();
   const { isMobile, openMobile, setOpenMobile, toggleSidebar } = useSidebar();
@@ -1238,8 +1245,8 @@ export function WorkspaceSidebar({
   const serverSearch = useDeferredValue((paletteOpen ? paletteQuery : searchQuery).trim());
   const searchResults = useQuery(api.threads.searchForSidebar, isAuthenticated && serverSearch ? { search: serverSearch } : "skip");
   const threads = useUnchangedThreads(useMemo(
-    () => liveThreads && mergeThreadLists([liveThreads, settledPages.results, searchResults]),
-    [liveThreads, searchResults, settledPages.results],
+    () => unsettledThreads && mergeThreadLists([unsettledThreads, settledPages.results, searchResults]),
+    [unsettledThreads, searchResults, settledPages.results],
   ));
   const crewPilots = useMemo(
     () => (threads ?? []).filter((thread) => thread.pilot && !thread.pilot.archivedAt),
@@ -1354,11 +1361,11 @@ export function WorkspaceSidebar({
   }, []);
 
   useEffect(() => {
-    if (!pageVisible || !activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
+    if (saved || !pageVisible || !activeThreadId || !activeThreadUnreadAt || keptUnreadThreadIdRef.current === activeThreadId) return;
     void setUnread({ threadId: activeThreadId, unread: false, seenUnreadAt: activeThreadUnreadAt }).catch((error) => {
       setActionError(error instanceof Error ? error.message : "Could not mark the thread read.");
     });
-  }, [activeThreadId, activeThreadUnreadAt, pageVisible, setUnread]);
+  }, [activeThreadId, activeThreadUnreadAt, pageVisible, saved, setUnread]);
 
   const openNewThread = (prompt?: string) => {
     const resolvedProjectId = resolveNewThreadProjectId(orderedProjects ?? [], { activeProjectId });
@@ -1588,6 +1595,7 @@ export function WorkspaceSidebar({
     <ThreadRow
       key={thread.threadId}
       thread={thread}
+      saved={saved}
       hoverCard={hoverCard}
       crew={options.crew}
       project={projectsById.get(thread.projectId)}
@@ -1706,6 +1714,7 @@ export function WorkspaceSidebar({
                           <PilotRow
                             key={pilot.threadId}
                             pilot={pilot}
+                             saved={saved}
                             active={pilot.threadId === activeThreadId}
                             expanded={!collapsedPilotIds.has(pilot.threadId)}
                             crewCount={visibleCrew.length}

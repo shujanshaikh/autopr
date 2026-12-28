@@ -166,6 +166,7 @@ export function ImageAttachmentPreview({
               "block overflow-hidden rounded-[var(--radius-lg)] border border-border/50 bg-muted/30 transition hover:border-border/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
               className
             )}
+            disabled={!src}
             aria-label="Open image preview"
           />
         }
@@ -173,7 +174,7 @@ export function ImageAttachmentPreview({
         <img
           alt={alt}
           className="h-20 w-28 object-cover sm:h-24 sm:w-36"
-          src={src}
+          src={src || undefined}
         />
       </DialogTrigger>
       <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden rounded-[var(--radius-xl)] border-border/60 bg-background p-0 sm:max-w-[calc(100vw-2rem)]" showCloseButton>

@@ -6,6 +6,7 @@ import { ThemeProvider } from 'next-themes'
 import { useCallback, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 
+import { savedData } from '#/lib/saved-data'
 import { holdSocketFor, SignedInSocket } from '#/lib/signed-in-socket'
 
 const convexUrl = import.meta.env.VITE_CONVEX_URL
@@ -74,6 +75,7 @@ function useAuthFromAuthKit() {
     async ({ forceRefreshToken }: { forceRefreshToken?: boolean } = {}) => {
       if (!user) return null
       const token = await holdSocketFor(retryUntilAnswered(forceRefreshToken ? refresh : getAccessToken))
+      if (token) savedData.signedInWith(token)
       if (forceRefreshToken && !token) flushSync(() => setEndedFor(user))
       return token ?? null
     },

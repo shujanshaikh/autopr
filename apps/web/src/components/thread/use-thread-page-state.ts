@@ -5,19 +5,22 @@ import { useMemo, useState } from "react";
 
 import { type PilotView, usePilotDigest } from "#/components/pilot/pilot-panel";
 import { useModelProviders } from "#/lib/model-providers";
+import { useProjects } from "#/lib/projects";
+import type { SavedThread } from "#/lib/saved-data";
 import { useSignedIn } from "#/lib/signed-in";
-import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
+import { useSidebarThreads } from "#/lib/sidebar-threads";
 
 export type ThreadPageData = ReturnType<typeof useThreadPageQueries>;
+export type ShownThread = SavedThread["thread"] | ThreadPageData["thread"];
 export type PilotState = ReturnType<typeof usePilotState>;
 
 export function useThreadPageQueries(projectId: string, threadId: string) {
   const isAuthenticated = useSignedIn();
   const loadedProject = useQuery(api.projects.get, isAuthenticated ? { projectId } : "skip");
   const thread = useQuery(api.threads.get, isAuthenticated ? { threadId } : "skip");
-  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const sidebarThreads = useLiveSidebarThreads();
-  const project = loadedProject === undefined
+  const { projects, live: projectsLive } = useProjects();
+  const { threads: sidebarThreads } = useSidebarThreads();
+  const project = loadedProject === undefined && projectsLive
     ? projects?.find((entry) => entry.projectId === projectId)
     : loadedProject;
   const modelProviders = useModelProviders(isAuthenticated);
@@ -31,8 +34,9 @@ export function useThreadPageQueries(projectId: string, threadId: string) {
   };
 }
 
-export function usePilotState({ threadId, thread, sidebarThreads, isAuthenticated }: Pick<ThreadPageData, "thread" | "sidebarThreads" | "isAuthenticated"> & {
+export function usePilotState({ threadId, thread, sidebarThreads, isAuthenticated }: Pick<ThreadPageData, "sidebarThreads" | "isAuthenticated"> & {
   threadId: string;
+  thread: ShownThread;
 }) {
   const isPilot = Boolean(thread?.pilot);
   const [pilotView, setPilotView] = useState<PilotView>("chat");

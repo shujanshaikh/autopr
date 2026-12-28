@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PilotFace } from "#/components/pilot/pilot-face";
 
 import type { WorkspaceProject, WorkspaceThread } from "#/components/workspace-sidebar";
+import { savedData } from "#/lib/saved-data";
 import { useSignedIn } from "#/lib/signed-in";
 import {
   knownThreadTabs,
@@ -86,6 +87,10 @@ export function ThreadTabs({
   useEffect(() => {
     storeTabs(tabs);
   }, [tabs]);
+  const tabsChecked = loadedTabThreads !== undefined;
+  useEffect(() => {
+    if (tabsChecked) savedData.keepOnlyThreads(tabThreadIds);
+  }, [tabThreadIds, tabsChecked]);
 
   const newThreadProjectId = resolveNewThreadProjectId(projects ?? [], { activeProjectId });
   const openNewThread = () => {
@@ -133,7 +138,7 @@ export function ThreadTabs({
                 <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--framer-success)]" aria-label="Working" />
               ) : null}
             </span>
-            <span className="fade-truncate pointer-events-none relative min-w-0 flex-1">{threads ? title : null}</span>
+            <span className="fade-truncate pointer-events-none relative min-w-0 flex-1">{thread || syncedFrom.tabThreads ? title : null}</span>
             <Tooltip>
               <TooltipTrigger
                 render={

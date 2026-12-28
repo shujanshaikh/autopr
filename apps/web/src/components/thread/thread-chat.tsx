@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -95,6 +96,7 @@ import { appendQuote, composerQuote, type ComposerInsert } from "#/lib/composer-
 import { useLatestRef } from "#/lib/use-latest-ref";
 import { type EarlierMessages, useStreamingReply } from "#/lib/thread-messages-query";
 import { composerEnterAction, midRunPlaceholder } from "#/lib/composer-keys";
+import { savedChanges, type SavedThread, withSavedMessages } from "#/lib/saved-data";
 import { useUserPreferences } from "#/lib/user-preferences";
 import { useProjectPullRequestChecks } from "#/lib/project-pull-requests";
 import { buildFixCiPrompt, summarizePullRequestChecks } from "#/lib/pull-request-ci";
@@ -107,6 +109,9 @@ import {
 type ThreadChatProps = {
   projectId: string;
   threadId: string;
+  loading?: boolean;
+  saved?: SavedThread;
+  historyLoaded?: boolean;
   currentRunId?: string;
   initialMessages: UIMessage[];
   earlierMessages?: EarlierMessages;
@@ -413,7 +418,8 @@ type ThreadChatQueueProps = {
 
 export function ThreadChat(threadChatProps: ThreadChatProps) {
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
-  return <ThreadChatRuntime {...threadChatProps} queuedPrompts={queuedPrompts} setQueuedPrompts={setQueuedPrompts} />;
+  const notLiveYet = threadChatProps.loading ? { disabled: true, currentRunId: undefined, thread: undefined } : {};
+  return <ThreadChatRuntime {...threadChatProps} {...notLiveYet} queuedPrompts={queuedPrompts} setQueuedPrompts={setQueuedPrompts} />;
 }
 
 type ThreadChatRuntimeProps = ThreadChatProps & ThreadChatQueueProps;
@@ -734,6 +740,7 @@ function ThreadChatComposerStatus({
   messages,
   sideThread,
   thread,
+  savedBranch,
   composerGitStatusQuery,
   composerGitStatus,
   modelPicker,
@@ -743,6 +750,7 @@ function ThreadChatComposerStatus({
   modelPicker: ReactNode;
   sideThread: boolean;
   thread: ThreadDoc;
+  savedBranch?: string;
   composerGitStatusQuery: ThreadGitStatusQuery;
   composerGitStatus: ComposerGitStatus;
 }) {
@@ -759,7 +767,7 @@ function ThreadChatComposerStatus({
       {model.selectedModel?.chatgpt ? <ComposerPlanUsage /> : null}
       {sideThread ? null : (
         <ComposerEnvironmentStatus
-          branch={checkedOutBranch}
+          branch={savedBranch ?? checkedOutBranch}
           expectedBranch={thread?.featureBranch}
           isFetching={composerGitStatusQuery.isFetching}
           readFailed={composerGitStatusQuery.isError}
@@ -775,6 +783,7 @@ function ThreadChatComposerDock({
   projectId,
   threadId,
   thread,
+  savedBranch,
   sideThread,
   messages,
   pilotStart,
@@ -803,6 +812,7 @@ function ThreadChatComposerDock({
   projectId: string;
   threadId: string;
   thread: ThreadDoc;
+  savedBranch?: string;
   sideThread: boolean;
   messages: UIMessage[];
   pilotStart: boolean;
@@ -883,6 +893,7 @@ function ThreadChatComposerDock({
             modelPicker={<ThreadChatModelPicker ready={ready} model={model} />}
             sideThread={sideThread}
             thread={thread}
+            savedBranch={savedBranch}
             composerGitStatusQuery={composerGitStatusQuery}
             composerGitStatus={composerGitStatus}
           />
@@ -930,6 +941,9 @@ function useSelectionQuote({
 function ThreadChatRuntime({
   projectId,
   threadId,
+  loading = false,
+  saved,
+  historyLoaded = false,
   currentRunId,
   initialMessages,
   earlierMessages,
@@ -971,7 +985,7 @@ function ThreadChatRuntime({
     thread,
     enabled: gitStatusEnabled,
   });
-  const model = useThreadModelSelection({ threadId, initialProvider, initialModel, initialReasoningEffort });
+  const model = useThreadModelSelection({ threadId, loading, initialProvider, initialModel, initialReasoningEffort });
   const imageUploads = usePromptImageUploadManager();
   const { transport, getRunApi } = useThreadChatTransport({
     projectId,
@@ -981,7 +995,7 @@ function ThreadChatRuntime({
   });
 
   const chat = useDeferredChat<UIMessage>({
-    id: threadId,
+    id: loading ? `${threadId}:loading` : threadId,
     messages: initialMessages,
     transport,
     onError: (chatError) => {
@@ -991,6 +1005,19 @@ function ThreadChatRuntime({
     },
   });
   const { messages, setMessages, sendMessage, resumeStream, status, error, clearError } = chat;
+  const { shownMessages, savedDiffEntries, waitingForEarlier } = useMemo(() => {
+    const shown = withSavedMessages(saved?.messages, messages, historyLoaded ? initialMessages : undefined);
+    return {
+      shownMessages: shown.messages,
+      savedDiffEntries: savedChanges(shown.saved),
+      waitingForEarlier: saved?.more === true && shown.saved.length > 0 && !historyLoaded,
+    };
+  }, [historyLoaded, initialMessages, messages, saved]);
+  const shownEarlier = useMemo(
+    () => earlierMessages && waitingForEarlier ? { ...earlierMessages, more: true, loading: true, waiting: true } : earlierMessages,
+    [earlierMessages, waitingForEarlier],
+  );
+  const shownThread = thread ?? saved?.thread;
   const serverStreaming = Boolean(currentRunId);
   useThreadTitleGeneration({
     projectId,
@@ -1092,7 +1119,8 @@ function ThreadChatRuntime({
     setOpenedSubagent({ ...subagent });
     onDiffPanelOpenChange(true);
   }, [navigate, onDiffPanelOpenChange, panelTabsHidden, projectId, sideThread]);
-  const subagents = useThreadSubagents(threadId, !thread?.pilot);
+  const subagents = useThreadSubagents(threadId, !shownThread?.pilot);
+  const openChanges = useCallback(async () => onDiffPanelOpenChange(true), [onDiffPanelOpenChange]);
   const onOpenSubagentRef = useCallback((ref: string) => {
     const subagent = findSubagent(subagents, ref);
     if (subagent) onOpenSubagent(subagentLink(subagent));
@@ -1104,6 +1132,15 @@ function ThreadChatRuntime({
   }, [forkThread, navigate, projectId, threadId]);
   const forkable = thread && !thread.pilot && !thread.parentThreadId && thread.subagent?.placement !== "shared";
 
+  const loadingPanel = diffPanelOpen ? (
+    <aside
+      id="thread-changes-panel"
+      aria-label="Loading workspace panel"
+      aria-busy="true"
+      className="flex-1 bg-background lg:w-[calc(100%-420px)] lg:flex-none lg:border-l lg:border-border/70"
+    />
+  ) : null;
+
   return (
     <section
       className="relative flex h-full min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:flex-row"
@@ -1112,8 +1149,8 @@ function ThreadChatRuntime({
         <ThreadChatMessagesPane
           sideThread={sideThread}
           pilotStart={pilotStart}
-          messages={messages}
-          earlierMessages={earlierMessages}
+          messages={shownMessages}
+          earlierMessages={shownEarlier}
           ready={ready}
           chatError={error}
           workspaceDiffError={diff.workspaceDiffError}
@@ -1122,13 +1159,13 @@ function ThreadChatRuntime({
           activeAssistantMessageId={activeAssistantMessageId}
           activeRunStartedAt={run.startedAt}
           onSubmitMessage={submitMessage}
-          diffEntries={diff.toolDiffEntries}
+          diffEntries={savedDiffEntries.length > 0 ? [...savedDiffEntries, ...diff.toolDiffEntries] : diff.toolDiffEntries}
           composerGitStatus={composerGitStatus}
           workspaceDiffLoadingFile={diff.workspaceDiffLoadingFile}
-          onSelectChangedFile={diff.handleSelectChangedFile}
+          onSelectChangedFile={loading ? openChanges : diff.handleSelectChangedFile}
           onOpenSubagent={onOpenSubagentRef}
           onForkReply={forkable ? onForkReply : undefined}
-          forkedFrom={thread?.forkedFrom && { projectId, ...thread.forkedFrom }}
+          forkedFrom={shownThread?.forkedFrom && { projectId, ...shownThread.forkedFrom }}
           openMarkdownLink={openMarkdownLink}
           onCite={quote.cite}
           onAskInSideThread={quote.askInSideThread}
@@ -1137,8 +1174,9 @@ function ThreadChatRuntime({
           projectId={projectId}
           threadId={threadId}
           thread={thread}
+          savedBranch={thread ? undefined : saved?.thread.branchLabel}
           sideThread={sideThread}
-          messages={messages}
+          messages={shownMessages}
           pilotStart={pilotStart}
           status={status}
           busy={busy}
@@ -1163,15 +1201,8 @@ function ThreadChatRuntime({
           onOpenSubagent={onOpenSubagent}
         />
       </ThreadChatPanel>
-      {sideThread || !panelOpened ? null : (
-        <Suspense fallback={diffPanelOpen ? (
-          <aside
-            id="thread-changes-panel"
-            aria-label="Loading workspace panel"
-            aria-busy="true"
-            className="flex-1 bg-background lg:w-[calc(100%-420px)] lg:flex-none lg:border-l lg:border-border/70"
-          />
-        ) : null}>
+      {sideThread || !panelOpened ? null : loading ? loadingPanel : (
+        <Suspense fallback={loadingPanel}>
           <ThreadDiffPanel
             entries={diff.diffEntries}
             open={diffPanelOpen}

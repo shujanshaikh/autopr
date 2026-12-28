@@ -5,6 +5,8 @@ import type { UIMessage } from "ai";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { EarlierMessages } from "#/lib/thread-messages-query";
+
 const preferences = vi.hoisted(() => ({ scrollMessagesToTop: false }));
 
 vi.mock("#/lib/user-preferences", () => ({
@@ -86,9 +88,10 @@ describe("ThreadMessages progress notes", () => {
 });
 
 describe("ThreadMessages earlier history", () => {
-  const chat = (messages: UIMessage[]) => (
+  const chat = (messages: UIMessage[], earlierMessages?: EarlierMessages) => (
     <ThreadMessages
       messages={messages}
+      earlierMessages={earlierMessages}
       ready
       awaitingAgentResponse={false}
       onSubmitMessage={() => {}}
@@ -111,6 +114,25 @@ describe("ThreadMessages earlier history", () => {
     expect(animates("Earlier request")).toBe(false);
     expect(animates("Clean up the branch")).toBe(false);
     expect(animates("Next request")).toBe(true);
+  });
+
+  it("says at the top that earlier messages are on their way only while a saved copy waits for them", () => {
+    const loading = { more: true, loading: true, failed: false, load: vi.fn() };
+    const { rerender, container } = render(chat(turn, loading));
+    const room = () => container.querySelector("[data-slot=waited-above]");
+    expect(screen.queryByText("Loading earlier messages")).toBeNull();
+    expect(room()).toBeNull();
+    rerender(chat(turn, { ...loading, waiting: true }));
+    expect(screen.getByText("Loading earlier messages")).toBeTruthy();
+    expect(room()).not.toBeNull();
+    rerender(chat(turn, { ...loading, waiting: true, failed: true }));
+    expect(screen.queryByText("Loading earlier messages")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Could not load earlier messages/ }));
+    expect(loading.load).toHaveBeenCalledOnce();
+    rerender(chat(turn, loading));
+    expect(room()).not.toBeNull();
+    rerender(chat([earlier, ...turn]));
+    expect(room()).toBeNull();
   });
 
   const layOutMessages = (viewport: Element) => {

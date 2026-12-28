@@ -325,6 +325,8 @@ export function ThreadMessages({
 }) {
   const { scrollMessagesToTop } = useUserPreferences().preferences;
   const { shown: messages, earlier: earlierMessages } = useShownMessages(allMessages, unloadedMessages);
+  const [waitedAbove, setWaitedAbove] = useState<string>();
+  if (earlierMessages?.waiting && waitedAbove !== messages[0]?.id) setWaitedAbove(messages[0]?.id);
   const displayedMessages = useMemo<UIMessage[]>(
     () => messages.length === 0 && initialPrompt
       ? [{ id: "thread-start-prompt", role: "user", parts: [{ type: "text", text: initialPrompt }] }]
@@ -363,6 +365,7 @@ export function ThreadMessages({
       loadEarlier={earlierMessages?.more ? (
         <ConversationLoadEarlier
           loading={earlierMessages.loading}
+          waiting={earlierMessages.waiting}
           failed={earlierMessages.failed}
           onLoad={earlierMessages.load}
         />
@@ -371,6 +374,7 @@ export function ThreadMessages({
     {displayedMessages !== messages
       ? <div aria-hidden="true" className="h-16 shrink-0" />
       : null}
+    {waitedAbove !== undefined && waitedAbove === messages[0]?.id ? <div aria-hidden="true" data-slot="waited-above" className="h-8 shrink-0" /> : null}
     {keyedMessages.length === 0 && emptyState ? emptyState : keyedMessages.length === 0 ? (
       <ConversationEmptyState className="mx-auto max-w-4xl items-start px-4 py-10 text-left">
         <div className="max-w-xl">

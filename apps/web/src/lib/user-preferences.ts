@@ -3,6 +3,7 @@ import { userPreferencesFrom, type UserPreferences } from "@autopr/backend/conve
 import { useMutation, useQuery } from "convex/react";
 import { useCallback, useMemo } from "react";
 
+import { savedPreferences, useLiveOrSaved } from "#/lib/saved-data";
 import { useSignedIn } from "#/lib/signed-in";
 
 export function useUserPreferences() {
@@ -13,8 +14,9 @@ export function useUserPreferences() {
     if (current) store.setQuery(api.userSettings.get, {}, { ...current, ...patch });
   });
 
-  const preferences = useMemo(() => userPreferencesFrom(settings), [settings]);
+  const known = useLiveOrSaved("preferences", settings, savedPreferences);
+  const preferences = useMemo(() => userPreferencesFrom(known), [known]);
   const update = useCallback((patch: Partial<UserPreferences>) => setPreferences(patch), [setPreferences]);
 
-  return { preferences, loaded: settings !== undefined, update };
+  return { preferences, loaded: settings !== undefined, known: known !== undefined, update };
 }

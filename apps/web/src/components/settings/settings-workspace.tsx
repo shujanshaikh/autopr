@@ -31,6 +31,7 @@ import { WorkOSUserButton } from "#/components/auth/workos-user-button";
 import { SettingsGithub } from "#/components/settings/settings-github";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SIDEBAR_PAGE_DISPLAY } from "#/lib/sidebar-pages";
+import { signOutOfDevice } from "#/lib/sign-out";
 import { useUserPreferences } from "#/lib/user-preferences";
 import {
   orderedSidebarPages,
@@ -258,7 +259,7 @@ function GeneralSettings() {
         <SettingsRow label="Sign out" description="End your session on this device.">
           <button
             type="button"
-            onClick={() => void signOut({ returnTo: "/" })}
+            onClick={() => void signOutOfDevice(signOut)}
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/80 px-3 text-xs font-medium text-foreground/85 outline-none transition-colors hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <LogOut className="size-3.5" aria-hidden="true" />

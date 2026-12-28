@@ -118,6 +118,7 @@ function PilotActionsMenu({
 
 export function PilotRow({
   pilot,
+  saved,
   active,
   expanded,
   crewCount,
@@ -137,6 +138,7 @@ export function PilotRow({
   children,
 }: {
   pilot: SidebarPilot;
+  saved: boolean;
   active: boolean;
   expanded: boolean;
   crewCount: number;
@@ -230,7 +232,7 @@ export function PilotRow({
                 crewCount={crewCount}
               />
             </span>
-            <span className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/pilot:opacity-100 group-has-[:focus-visible]/pilot:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:ml-1 pointer-coarse:opacity-100">
+            <span inert={saved} className="pointer-events-auto absolute right-[-4px] opacity-0 transition-opacity group-hover/pilot:opacity-100 group-has-[:focus-visible]/pilot:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:static pointer-coarse:-my-1 pointer-coarse:-mr-1 pointer-coarse:ml-1 pointer-coarse:opacity-100">
               <PilotActionsMenu
                 title={pilot.title}
                 archived={archived}

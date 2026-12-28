@@ -236,6 +236,26 @@ describe("useThreadMessages", () => {
     await waitFor(() => expect(shownIds(view)).toEqual(["a20b", "u21", "a21"]));
   });
 
+  it("does not call a conversation complete while turns are missing in the middle", async () => {
+    const turns = (...ids: string[]) => ids.map((id) => textRow(id, id.startsWith("a") ? "assistant" : "user"));
+    const page = (results: unknown[], status: string) => ({ results: results.toReversed(), status, loadMore: vi.fn() });
+    mocks.rows = turns("u5", "a5");
+    mocks.earlier = page(turns("u4", "a4"), "CanLoadMore");
+    const view = renderHook(() => useThreadMessages("t23", true, uncached));
+    expect(view.result.current.opened).toBe(true);
+
+    mocks.rows = turns("u9", "a9");
+    mocks.earlier = page([], "LoadingFirstPage");
+    view.rerender();
+    expect(shownIds(view)).toEqual(["u4", "a4", "u5", "a5", "u9", "a9"]);
+    expect(view.result.current.opened).toBe(false);
+
+    mocks.earlier = page(turns("u4", "a4", "u5", "a5", "u6", "a6", "u7", "a7", "u8", "a8"), "CanLoadMore");
+    view.rerender();
+    expect(shownIds(view)).toHaveLength(12);
+    expect(view.result.current.opened).toBe(true);
+  });
+
   it("loads one more page on request, and every page when the whole history is needed", () => {
     mocks.rows = [textRow("u22")];
     const loadMore = vi.fn();

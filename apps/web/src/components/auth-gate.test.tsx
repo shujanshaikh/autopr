@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { api } from "@autopr/backend/convex/_generated/api";
+import { IDBFactory } from "fake-indexeddb";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useQuery } from "convex/react";
 import { useLayoutEffect } from "react";
@@ -36,12 +37,14 @@ const now = Math.floor(Date.now() / 1000);
 const token = (name: string) =>
   ["{}", JSON.stringify({ name, iat: now, exp: now + 300 }), name].map((part) => btoa(part)).join(".");
 const accepted = token("accepted");
+const tokenOf = (sub: string) => ["{}", JSON.stringify({ sub, iat: now, exp: now + 300 }), sub].map((part) => btoa(part)).join(".");
 
 class FakeConvexSocket extends EventTarget {
   static OPEN = 1;
   static opened: FakeConvexSocket[] = [];
   static queriesByUser: Array<[identity: string, queries: number]> = [];
   static messages: string[] = [];
+  static answerAfterMs = 0;
   readyState = 0;
   onopen: (() => void) | null = null;
   onmessage?: (event: { data: string }) => void;
@@ -68,7 +71,7 @@ class FakeConvexSocket extends EventTarget {
     const message = JSON.parse(data) as ClientMessage;
     FakeConvexSocket.messages.push(message.type);
     if (message.type === "Authenticate") {
-      if (message.tokenType === "User" && message.value !== accepted) {
+      if (message.tokenType === "User" && message.value !== accepted && message.value !== tokenOf("user-1")) {
         return this.reply({ type: "AuthError", error: "refused", baseVersion: message.baseVersion, authUpdateAttempted: true });
       }
       this.identity = message.tokenType === "User" ? "user-1" : "nobody";
@@ -90,7 +93,7 @@ class FakeConvexSocket extends EventTarget {
   }
 
   reply(message: unknown) {
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify(message) }));
+    setTimeout(() => this.onmessage?.({ data: JSON.stringify(message) }), FakeConvexSocket.answerAfterMs);
   }
 }
 
@@ -132,6 +135,8 @@ beforeEach(() => {
   FakeConvexSocket.opened = [];
   FakeConvexSocket.queriesByUser = [];
   FakeConvexSocket.messages = [];
+  FakeConvexSocket.answerAfterMs = 0;
+  window.localStorage.clear();
   replace.mockClear();
 });
 
@@ -290,4 +295,76 @@ it("leaves the frame out of the server's page and hydrates it without a mismatch
   await waitFor(() => expect(container.textContent).toContain("Frame: user-1/app"));
   expect(mismatch).not.toHaveBeenCalled();
   act(() => root.unmount());
+});
+
+async function savedPage() {
+  vi.resetModules();
+  const { Providers } = await import("../providers");
+  const { AuthGate } = await import("./auth-gate");
+  const { useProjects } = await import("#/lib/projects");
+  const Projects = () => {
+    const { projects, live } = useProjects();
+    return <p>{live ? "Live" : "Saved"}: {projects?.map(({ repoFullName }) => repoFullName).join() ?? "nothing"}</p>;
+  };
+  return <Providers><AuthGate><Projects /></AuthGate></Providers>;
+}
+
+const savedKeys = () => new Promise<IDBValidKey[]>((resolve, reject) => {
+  const request = window.indexedDB.open("autopr-saved-data");
+  request.onerror = () => reject(request.error);
+  request.onupgradeneeded = () => request.transaction?.abort();
+  request.onsuccess = () => {
+    const keys = request.result.transaction("records").objectStore("records").getAllKeys();
+    keys.onsuccess = () => resolve(keys.result);
+  };
+});
+
+async function visitAndLeave() {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  tokens.getAccessToken.mockResolvedValue(tokenOf("user-1"));
+  tokens.refresh.mockResolvedValue(tokenOf("user-1"));
+  render(await savedPage());
+  await screen.findByText("Live: user-1/app");
+  await waitFor(async () => expect(await savedKeys()).toContain("projects"), { timeout: 3_000 });
+  cleanup();
+  FakeConvexSocket.messages = [];
+}
+
+it("shows the data seen last once the token says whose it is, then live data", async () => {
+  await visitAndLeave();
+  FakeConvexSocket.answerAfterMs = 200;
+  const pending = Promise.withResolvers<string>();
+  tokens.getAccessToken.mockReturnValue(pending.promise);
+  render(await savedPage());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.getByText("Saved: nothing")).toBeDefined();
+  pending.resolve(tokenOf("user-1"));
+  await screen.findByText("Saved: user-1/app");
+  await screen.findByText("Live: user-1/app");
+});
+
+it("shows nothing of the data seen last when the account changed after the page was made", async () => {
+  await visitAndLeave();
+  tokens.getAccessToken.mockResolvedValue(tokenOf("user-2"));
+  tokens.refresh.mockReturnValue(new Promise(() => {}));
+  const element = await savedPage();
+  const seen: string[] = [];
+  const watcher = new MutationObserver(() => seen.push(document.body.textContent));
+  watcher.observe(document.body, { childList: true, characterData: true, subtree: true });
+  render(element);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  watcher.disconnect();
+  expect(seen.join()).toContain("Saved: nothing");
+  expect(seen.join()).not.toContain("user-1");
+  expect(window.localStorage.getItem("autopr.savedDataOwner")).toContain("user-2");
+});
+
+it("removes the data seen last when the session has ended", async () => {
+  await visitAndLeave();
+  tokens.getAccessToken.mockResolvedValue(undefined);
+  tokens.refresh.mockResolvedValue(undefined);
+  render(await savedPage());
+  await waitFor(() => expect(replace).toHaveBeenCalled());
+  expect(screen.queryByText(/user-1/)).toBeNull();
+  expect(window.localStorage.getItem("autopr.savedDataOwner")).toBeNull();
 });

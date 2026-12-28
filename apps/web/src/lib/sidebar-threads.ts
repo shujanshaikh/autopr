@@ -4,13 +4,15 @@ import { replaceEqualDeep } from "@tanstack/react-query";
 import { useQuery } from "convex/react";
 import { useState } from "react";
 
+import { savedThreadRows, useLiveOrSaved } from "#/lib/saved-data";
 import { useSignedIn } from "#/lib/signed-in";
 
 export const sidebarSettledBefore = settledThreadsBefore(Date.now());
 
-export function useLiveSidebarThreads() {
+export function useSidebarThreads() {
   const isAuthenticated = useSignedIn();
-  return useQuery(api.threads.listForSidebar, isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip");
+  const live = useQuery(api.threads.listForSidebar, isAuthenticated ? { settledBefore: sidebarSettledBefore } : "skip");
+  return { live: live !== undefined, threads: useLiveOrSaved("threads", live, savedThreadRows) };
 }
 
 export function keepUnchangedThreads<T extends { threadId: string }>(known: readonly T[], latest: readonly T[]): T[] {

@@ -4,6 +4,7 @@ import { DEFAULT_THREAD_TITLE } from "@autopr/backend/convex/lib/threadWorktree"
 import { cn } from "@autopr/ui/lib/utils";
 import { useSidebar } from "@autopr/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@autopr/ui/components/tooltip";
+import type { UIMessage } from "ai";
 import { useMutation } from "convex/react";
 import { activeRun } from "@autopr/shared/thread-run";
 import { PanelRight, Plus } from "@autopr/ui/components/icons";
@@ -23,18 +24,20 @@ import { CHANGES_PANEL_SHORTCUT, isChangesPanelShortcut, ThreadHeaderMenu } from
 import { ThreadHeaderBar, ThreadHeaderTitle, ThreadStartPreview, ThreadViewTabs } from "#/components/thread/thread-start-preview";
 import { isAgentProvider, isReasoningEffort, type AgentProvider } from "@autopr/backend/convex/lib/projectSettings";
 import { ThreadCost } from "#/components/thread/thread-cost";
+import { useSavedThread, useSaveThread } from "#/lib/saved-data";
 import type { ComposerInsert } from "#/lib/composer-quote";
 import { changeCountLabel } from "#/lib/thread-diff";
 import { parseThreadDiffSearch, type ThreadDiffSearch } from "#/lib/thread-diff-search";
 import { type ThreadMessagesState, useThreadMessages } from "#/lib/thread-messages-query";
 import {
   type PilotState,
+  type ShownThread,
   type ThreadPageData,
   usePilotState,
   useThreadPageQueries,
 } from "#/components/thread/use-thread-page-state";
 
-type PageThread = NonNullable<ThreadPageData["thread"]>;
+const NO_MESSAGES: UIMessage[] = [];
 
 function initialAgentSelection(search: ThreadSearch) {
   const initialProvider = search.provider;
@@ -49,7 +52,7 @@ function initialAgentSelection(search: ThreadSearch) {
 
 function threadChatAgentSelection(
   selection: ReturnType<typeof initialAgentSelection>,
-  thread: PageThread | null | undefined,
+  thread: ShownThread,
 ) {
   return {
     initialProvider: selection.initialModel ? selection.initialProvider : thread?.agentProvider,
@@ -183,6 +186,7 @@ function PilotCrewLink({ pilot }: { pilot: PilotState["pilotOfThread"] }) {
 function ThreadPageHeaderSummary({
   threadId,
   thread,
+  shownThread,
   listedTitle,
   startingPrompt,
   pilotOfThread,
@@ -190,6 +194,7 @@ function ThreadPageHeaderSummary({
 }: {
   threadId: string;
   thread: ThreadPageData["thread"];
+  shownThread: ShownThread;
   listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
@@ -199,10 +204,10 @@ function ThreadPageHeaderSummary({
   return (
     <div className="min-w-0 flex-1 px-1.5 md:pl-3 lg:flex lg:items-center lg:gap-1 lg:pl-2.5">
       <ThreadHeaderTitle
-        title={thread?.title ?? listedTitle ?? untitled}
-        subtitle={thread?.featureBranch}
-        icon={thread?.pilot
-          ? <PilotFace face={thread.pilot.face} className="hidden size-4 rounded-[5px] lg:inline-flex" />
+        title={shownThread?.title ?? listedTitle ?? untitled}
+        subtitle={shownThread?.featureBranch}
+        icon={shownThread?.pilot
+          ? <PilotFace face={shownThread.pilot.face} className="hidden size-4 rounded-[5px] lg:inline-flex" />
           : undefined}
       />
       {thread && thread.subagent?.placement !== "shared" ? <NewSideThreadButton threadId={threadId} onOpen={onOpenSideThread} /> : null}
@@ -282,6 +287,7 @@ function ThreadPageHeader({
   projectId,
   threadId,
   thread,
+  shownThread,
   listedTitle,
   startingPrompt,
   pilotOfThread,
@@ -296,6 +302,7 @@ function ThreadPageHeader({
   projectId: string;
   threadId: string;
   thread: ThreadPageData["thread"];
+  shownThread: ShownThread;
   listedTitle?: string;
   startingPrompt?: string;
   pilotOfThread: PilotState["pilotOfThread"];
@@ -312,6 +319,7 @@ function ThreadPageHeader({
       <ThreadPageHeaderSummary
         threadId={threadId}
         thread={thread}
+        shownThread={shownThread}
         listedTitle={listedTitle}
         startingPrompt={startingPrompt}
         pilotOfThread={pilotOfThread}
@@ -412,7 +420,10 @@ function ProjectThreadPageContent() {
   const diffDeepLink = useThreadDiffDeepLink(search);
   const { isAuthenticated, project, thread, sidebarThreads, modelProviders } =
     useThreadPageQueries(projectId, threadId);
-  const pilot = usePilotState({ threadId, thread, sidebarThreads, isAuthenticated });
+  const savedCopy = useSavedThread(threadId, thread);
+  const saved = savedCopy?.thread.projectId === projectId ? savedCopy : undefined;
+  const shownThread = thread === undefined ? saved?.thread : thread;
+  const pilot = usePilotState({ threadId, thread: shownThread, sidebarThreads, isAuthenticated });
   const diffPanel = useThreadDiffPanel({
     diffDeepLink,
     isPilot: pilot.isPilot,
@@ -424,6 +435,8 @@ function ProjectThreadPageContent() {
     wholeHistory: diffPanel.diffPanelOpen,
   });
   const status = threadPageStatus({ projectId, project, thread, initialPrompt: selection.initialPrompt, messages });
+  useSaveThread(threadId, thread, messages.opened ? messages.initialMessages : undefined, messages.earlier.more);
+  const loading = status.loading;
   const projectDisabled = !project;
   const diffCount = changeCountLabel(diffPanel.diffCount.count, diffPanel.diffCount.estimated);
   const [sideThreadLink, setSideThreadLink] = useState<ThreadSideThreadLink>();
@@ -438,6 +451,7 @@ function ProjectThreadPageContent() {
         projectId={projectId}
         threadId={threadId}
         thread={thread}
+        shownThread={shownThread}
         listedTitle={sidebarThreads?.find((entry) => entry.threadId === threadId)?.title}
         startingPrompt={status.startingPrompt}
         pilotOfThread={pilot.pilotOfThread}
@@ -469,7 +483,7 @@ function ProjectThreadPageContent() {
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ThreadPageBody
           notFound={status.notFound}
-          loading={status.loading}
+          loading={loading && !saved}
           startingPrompt={status.startingPrompt}
           messageLoadFailed={status.messageLoadFailed}
         >
@@ -477,12 +491,15 @@ function ProjectThreadPageContent() {
             <ThreadChat
               projectId={projectId}
               threadId={threadId}
+              loading={loading}
+              saved={saved}
+              historyLoaded={messages.opened && !loading}
               currentRunId={activeRun(thread)?.runId}
-              initialMessages={messages.initialMessages ?? []}
+              initialMessages={messages.initialMessages ?? NO_MESSAGES}
               earlierMessages={messages.earlier}
               lastReplyPersisted={messages.lastReplyPersisted}
               initialPrompt={status.shouldAutoSubmitInitialPrompt ? selection.initialPrompt : undefined}
-              {...threadChatAgentSelection(selection, thread)}
+              {...threadChatAgentSelection(selection, shownThread)}
               disabled={projectDisabled || !modelProviders.connected}
               modelConnectionIssue={modelProviders.issue}
               diffPanelOpen={diffPanel.diffPanelOpen}

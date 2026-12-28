@@ -3,7 +3,7 @@ import { mostRecentProject } from "@autopr/backend/convex/lib/projectRecency";
 import { SidebarInset, SidebarProvider } from "@autopr/ui/components/sidebar";
 import { TooltipProvider } from "@autopr/ui/components/tooltip";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
-import { useAction, useQuery } from "convex/react";
+import { useAction } from "convex/react";
 import {
   createContext,
   lazy,
@@ -28,8 +28,8 @@ import { SidebarResizeHandle, sidebarWidthValue, useSidebarWidth } from "#/compo
 import { ThreadTabs } from "#/components/thread-tabs";
 import { WorkspaceSidebar } from "#/components/workspace-sidebar";
 import type { GithubRepositoryChoice } from "#/lib/github-api";
-import { useSignedIn } from "#/lib/signed-in";
-import { useLiveSidebarThreads } from "#/lib/sidebar-threads";
+import { useProjects } from "#/lib/projects";
+import { useSidebarThreads } from "#/lib/sidebar-threads";
 
 const SettingsDialog = lazy(() =>
   import("#/components/settings/settings-workspace").then((module) => ({ default: module.SettingsDialog })),
@@ -55,9 +55,8 @@ export function WorkspaceShell({
   const settingsTab = isSettingsTab(settingsParam) ? settingsParam : undefined;
   const [settingsUsed, setSettingsUsed] = useState(Boolean(settingsTab));
   if (settingsTab && !settingsUsed) setSettingsUsed(true);
-  const isAuthenticated = useSignedIn();
-  const projects = useQuery(api.projects.list, isAuthenticated ? {} : "skip");
-  const threads = useLiveSidebarThreads();
+  const { projects, live: projectsLive } = useProjects();
+  const { threads, live: threadsLive } = useSidebarThreads();
   const removeProjectWithSandbox = useAction(api.projectActions.removeWithSandbox);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [draft, setDraft] = useState<RepositoryDraft & { pathname?: string }>({});
@@ -81,8 +80,8 @@ export function WorkspaceShell({
   }), [addRepository, closeDraft, draft.repository]);
 
   const projectToDelete = useMemo(
-    () => projects?.find((p) => p.projectId === projectIdToDelete),
-    [projectIdToDelete, projects],
+    () => projectsLive ? projects?.find((p) => p.projectId === projectIdToDelete) : undefined,
+    [projectIdToDelete, projects, projectsLive],
   );
 
   async function deleteProject() {
@@ -132,6 +131,7 @@ export function WorkspaceShell({
         <WorkspaceSidebar
           projects={projects}
           threads={threads}
+          saved={!threadsLive || !projectsLive}
           activeProjectId={activeProjectId}
           activeThreadId={activeThreadId}
           onCreateProject={() => addRepository()}
