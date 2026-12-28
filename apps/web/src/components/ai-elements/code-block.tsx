@@ -11,25 +11,7 @@ const isUnderline = (fontStyle: number | undefined) =>
   // oxlint-disable-next-line eslint(no-bitwise)
   fontStyle && fontStyle & 4;
 
-interface KeyedToken {
-  token: ThemedToken;
-  key: string;
-}
-interface KeyedLine {
-  tokens: KeyedToken[];
-  key: string;
-}
-
 type CodeBlockColorPalette = "shiki" | "diff";
-
-const addKeysToTokens = (lines: ThemedToken[][]): KeyedLine[] =>
-  lines.map((line, lineIdx) => ({
-    key: `line-${lineIdx}`,
-    tokens: line.map((token, tokenIdx) => ({
-      key: `line-${lineIdx}-${tokenIdx}`,
-      token,
-    })),
-  }));
 
 function diffPaletteColorForToken(token: ThemedToken) {
   const content = token.content.trim();
@@ -134,21 +116,25 @@ const TokenSpan = ({
   </span>
 );
 
-const LineSpan = ({
-  colorPalette,
-  keyedLine,
-}: {
-  colorPalette: CodeBlockColorPalette;
-  keyedLine: KeyedLine;
-}) => (
-  <span className="block">
-    {keyedLine.tokens.length === 0
-      ? "\n"
-      : keyedLine.tokens.map(({ token, key }) => (
-          <TokenSpan colorPalette={colorPalette} key={key} token={token} />
-        ))}
-  </span>
+const LineSpan = memo(
+  ({
+    colorPalette,
+    tokens,
+  }: {
+    colorPalette: CodeBlockColorPalette;
+    tokens: ThemedToken[];
+  }) => (
+    <span className="block">
+      {tokens.length === 0
+        ? "\n"
+        : tokens.map((token, index) => (
+            <TokenSpan colorPalette={colorPalette} key={index} token={token} />
+          ))}
+    </span>
+  )
 );
+
+LineSpan.displayName = "LineSpan";
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string;
@@ -178,22 +164,10 @@ const PLAIN_TEXT_STYLE = {
 let highlighterModule: CodeBlockHighlighterModule | null = null;
 let highlighterModulePromise: Promise<CodeBlockHighlighterModule> | null = null;
 
-const tokensCache = new Map<string, TokenizedCode>();
-
-const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
-
-const inFlightTokenizations = new Set<string>();
-
 const normalizeLanguage = (language: string) => language.trim().toLowerCase();
 
 const isPlainTextLanguage = (normalizedLanguage: string) =>
   PLAIN_TEXT_LANGUAGES.has(normalizedLanguage);
-
-const getTokensCacheKey = (code: string, normalizedLanguage: string) => {
-  const start = code.slice(0, 100);
-  const end = code.length > 100 ? code.slice(-100) : "";
-  return `${normalizedLanguage}:${code.length}:${start}:${end}`;
-};
 
 async function importHighlighterModule(): Promise<CodeBlockHighlighterModule> {
   try {
@@ -301,85 +275,19 @@ const highlightCodeSync = (
     return createPlainTextTokens(code);
   }
 
-  const tokensCacheKey = getTokensCacheKey(code, normalizedLanguage);
-  const cached = tokensCache.get(tokensCacheKey);
-  if (cached) {
-    return cached;
-  }
-
   const result = highlighterModule?.tokenizeCodeSync(code, normalizedLanguage);
-  if (!result) {
-    return null;
-  }
-
-  const tokenized = tokenizedFromResult(result);
-  tokensCache.set(tokensCacheKey, tokenized);
-  return tokenized;
+  return result ? tokenizedFromResult(result) : null;
 };
 
-async function runHighlightCode(
+async function highlightCode(
   code: string,
-  normalizedLanguage: string,
-  tokensCacheKey: string
-): Promise<void> {
-  try {
-    const loadedModule = await loadHighlighterModule();
-    const result = await loadedModule.tokenizeCode(code, normalizedLanguage);
-    const tokenized = tokenizedFromResult(result);
-
-    tokensCache.set(tokensCacheKey, tokenized);
-
-    const subs = subscribers.get(tokensCacheKey);
-    if (subs) {
-      for (const sub of subs) {
-        sub(tokenized);
-      }
-      subscribers.delete(tokensCacheKey);
-    }
-  } catch (error) {
-    console.error("Failed to highlight code:", error);
-    subscribers.delete(tokensCacheKey);
-  } finally {
-    inFlightTokenizations.delete(tokensCacheKey);
-  }
+  language: BundledLanguage
+): Promise<TokenizedCode> {
+  const loadedModule = await loadHighlighterModule();
+  return tokenizedFromResult(
+    await loadedModule.tokenizeCode(code, normalizeLanguage(language))
+  );
 }
-
-const subscribeHighlightCode = (
-  code: string,
-  language: BundledLanguage,
-  onResult: (result: TokenizedCode) => void
-): (() => void) | null => {
-  const syncResult = highlightCodeSync(code, language);
-  if (syncResult) {
-    onResult(syncResult);
-    return null;
-  }
-
-  const normalizedLanguage = normalizeLanguage(language);
-  const tokensCacheKey = getTokensCacheKey(code, normalizedLanguage);
-  let subs = subscribers.get(tokensCacheKey);
-  if (!subs) {
-    subs = new Set();
-    subscribers.set(tokensCacheKey, subs);
-  }
-  subs.add(onResult);
-
-  if (!inFlightTokenizations.has(tokensCacheKey)) {
-    inFlightTokenizations.add(tokensCacheKey);
-    void runHighlightCode(code, normalizedLanguage, tokensCacheKey);
-  }
-
-  return () => {
-    const activeSubs = subscribers.get(tokensCacheKey);
-    if (!activeSubs) {
-      return;
-    }
-    activeSubs.delete(onResult);
-    if (activeSubs.size === 0) {
-      subscribers.delete(tokensCacheKey);
-    }
-  };
-};
 
 function withoutShikiBackground(style: CSSProperties): CSSProperties {
   const { backgroundColor: _backgroundColor, ...rest } =
@@ -411,11 +319,6 @@ const CodeBlockBody = memo(
       [tokenized.style, useShikiBackground]
     );
 
-    const keyedLines = useMemo(
-      () => addKeysToTokens(tokenized.tokens),
-      [tokenized.tokens]
-    );
-
     return (
       <pre
         className={cn(
@@ -431,12 +334,8 @@ const CodeBlockBody = memo(
             codeClassName
           )}
         >
-          {keyedLines.map((keyedLine) => (
-            <LineSpan
-              colorPalette={colorPalette}
-              key={keyedLine.key}
-              keyedLine={keyedLine}
-            />
+          {tokenized.tokens.map((tokens, index) => (
+            <LineSpan colorPalette={colorPalette} key={index} tokens={tokens} />
           ))}
         </code>
       </pre>
@@ -511,15 +410,17 @@ const CodeBlockContent = ({
 
     let cancelled = false;
 
-    const unsubscribe = subscribeHighlightCode(code, language, (result) => {
-      if (!cancelled) {
-        setAsyncResult({ code, language, tokens: result });
-      }
-    });
+    highlightCode(code, language).then(
+      (tokens) => {
+        if (!cancelled) {
+          setAsyncResult({ code, language, tokens });
+        }
+      },
+      (error: unknown) => console.error("Failed to highlight code:", error)
+    );
 
     return () => {
       cancelled = true;
-      unsubscribe?.();
     };
   }, [code, language, syncTokens]);
 

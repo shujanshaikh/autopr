@@ -112,6 +112,17 @@ describe("CodeBlock", () => {
     ).toBe(true);
   });
 
+  it("shows its own text when another block differs only in the middle", async () => {
+    const block = (middle: string) =>
+      `const start = "${"a".repeat(100)}";\nconst middle = "${middle}";\nconst end = "${"z".repeat(100)}";`;
+    const first = render(<CodeBlock code={block("one")} language="typescript" />);
+    await waitFor(() => expect(tokenSpans(first.container).length).toBeGreaterThan(3), { timeout: 10_000 });
+
+    const second = render(<CodeBlock code={block("two")} language="typescript" />);
+
+    expect(second.container.textContent).toContain('const middle = "two"');
+  });
+
   it("renders plain text synchronously with GitHub theme colors", () => {
     const { container } = render(
       <CodeBlock code={"line 1\n\nline 3"} language={"text" as BundledLanguage} />
