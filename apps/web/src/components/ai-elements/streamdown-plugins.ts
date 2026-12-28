@@ -30,9 +30,7 @@ function lazyModule<T>(load: () => Promise<T>) {
   };
 }
 
-const codeModule = lazyModule(() =>
-  import("@streamdown/code").then((module) => module.code)
-);
+const highlighterModule = lazyModule(() => import("./code-block-highlighter"));
 const mathModule = lazyModule(() =>
   import("@streamdown/math").then((module) => module.math)
 );
@@ -43,30 +41,17 @@ const mermaidModule = lazyModule(() =>
   import("@streamdown/mermaid").then((module) => module.mermaid)
 );
 
-const codeThemes: ReturnType<CodeHighlighterPlugin["getThemes"]> = [
-  "github-light",
-  "github-dark",
-];
-
 const code: CodeHighlighterPlugin = {
   name: "shiki",
   type: "code-highlighter",
-  getThemes: () => codeModule.current()?.getThemes() ?? codeThemes,
-  getSupportedLanguages: () =>
-    codeModule.current()?.getSupportedLanguages() ?? [],
-  supportsLanguage: (language) =>
-    codeModule.current()?.supportsLanguage(language) ?? false,
-  highlight: (options, callback) => {
-    const loaded = codeModule.current();
-    if (loaded) {
-      return loaded.highlight(options, callback);
-    }
-    void codeModule.load().then((plugin) => {
-      const result = plugin.highlight(options, callback);
-      if (result) {
-        callback?.(result);
-      }
-    }, keepPlainText);
+  getThemes: () => ["github-light", "github-dark"],
+  getSupportedLanguages: () => [],
+  supportsLanguage: () => false,
+  highlight: ({ code: source, language }, callback) => {
+    void highlighterModule
+      .load()
+      .then((highlighter) => highlighter.tokenizeCode(source, language.trim().toLowerCase()))
+      .then(callback, keepPlainText);
     return null;
   },
 };
