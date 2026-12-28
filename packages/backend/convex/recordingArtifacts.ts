@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { Clock, Effect } from "effect";
 
 import { internalMutation, internalQuery } from "./_generated/server";
-import { requireOwnedProject, requireOwnedThread } from "./lib/auth";
+import { findOwnedThread, requireOwnedProject, requireOwnedThread } from "./lib/auth";
 import { boundedError, ClientError } from "./lib/errors";
 import { dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { screenshotRecordingId } from "./lib/screenshotArtifacts";
@@ -71,7 +71,8 @@ export const getScreenshotKeyInternal = internalQuery({
   returns: v.union(v.string(), v.null()),
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const artifact = yield* findArtifact(args.threadId, screenshotRecordingId(args.screenshotId));
-    return artifact?.status === "uploaded" && artifact.r2Key ? artifact.r2Key : null;
+    if (artifact?.status !== "uploaded" || !artifact.r2Key) return null;
+    return (yield* findOwnedThread(args.threadId, artifact.authorId)) ? artifact.r2Key : null;
   })),
 });
 

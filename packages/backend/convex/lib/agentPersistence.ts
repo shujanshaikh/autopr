@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 
+import { findOwnedThread } from "./auth";
 import { ClientError } from "./errors";
 import { dbRead } from "./functions";
 
@@ -30,9 +31,8 @@ export const requireAgentPersistenceGrant = Effect.fnUntraced(function* (args: {
     return yield* grantInvalid();
   }
 
-  const thread = yield* dbRead((db) =>
-    db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", args.threadId)).unique());
-  if (!thread || thread.projectId !== assistant.projectId || thread.authorId !== assistant.authorId) {
+  const thread = yield* findOwnedThread(args.threadId, assistant.authorId);
+  if (thread?.projectId !== assistant.projectId) {
     return yield* grantInvalid();
   }
 

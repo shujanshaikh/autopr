@@ -1,15 +1,25 @@
 import { Effect, Predicate } from "effect";
 
+import { deletionsOf } from "./deletions";
 import { ClientError } from "./errors";
 import { currentIdentity, currentUserId, dbRead } from "./functions";
 
 export const identityOrganizationId = Effect.map(currentIdentity, (identity) =>
   Predicate.isString(identity?.org_id) ? identity.org_id : undefined);
 
-export const findOwnedThread = Effect.fnUntraced(function* (threadId: string, authorId: string) {
-  const thread = yield* dbRead((db) => db.query("threads").withIndex("by_thread_id", (q) => q.eq("threadId", threadId)).unique());
-  return thread?.authorId === authorId ? thread : null;
+export const findOwnedThreads = Effect.fnUntraced(function* (threadIds: ReadonlyArray<string>, authorId: string) {
+  const [isDeleted, threads] = yield* Effect.all([
+    deletionsOf(authorId),
+    Effect.forEach(threadIds, (threadId) => dbRead((db) => db
+      .query("threads")
+      .withIndex("by_thread_id", (q) => q.eq("threadId", threadId))
+      .unique()), { concurrency: "unbounded" }),
+  ], { concurrency: "unbounded" });
+  return threads.map((thread) => thread?.authorId === authorId && !isDeleted(thread) ? thread : null);
 });
+
+export const findOwnedThread = (threadId: string, authorId: string) =>
+  Effect.map(findOwnedThreads([threadId], authorId), ([thread]) => thread ?? null);
 
 export const findOwnedProject = Effect.fnUntraced(function* (projectId: string, authorId: string) {
   const project = yield* dbRead((db) => db.query("projects").withIndex("by_project_id", (q) => q.eq("projectId", projectId)).unique());

@@ -19,6 +19,7 @@ import {
   reviewAttemptFailed,
   shouldRequestReview,
 } from "./lib/autopilot";
+import { deletionsOf } from "./lib/deletions";
 import { ClientError } from "./lib/errors";
 import { dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { isGitLeaseActive } from "./lib/gitWorkflow";
@@ -35,7 +36,10 @@ export const threadsForPullRequest = query({
       .withIndex("by_autopilot_pull_request", (q) =>
         q.eq("autopilot.pullRequestKey", pullRequestKey(args.repository, args.number)))
       .collect());
-    return threads
+    const live = yield* Effect.filter(threads, (thread) => Effect.map(deletionsOf(thread.authorId), (isDeleted) => !isDeleted(thread)), {
+      concurrency: "unbounded",
+    });
+    return live
       .filter((thread) => thread.autopilot?.enabled)
       .map((thread) => ({
         threadId: thread.threadId,

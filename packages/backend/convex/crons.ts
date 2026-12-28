@@ -8,4 +8,6 @@ crons.interval("delete idle thread machines", { hours: 1 }, internal.threads.sta
 
 crons.interval("purge Drive history older than 24 hours", { hours: 1 }, internal.drive.purgeExpiredVersionsInternal);
 
+crons.interval("restart purges that stopped", { minutes: 5 }, internal.purge.restartStalledInternal);
+
 export default crons;

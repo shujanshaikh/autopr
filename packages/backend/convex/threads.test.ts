@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { hashAgentPersistenceToken } from "./lib/agentPersistence";
 import { fakeDb, handlerOf } from "./lib/fakeDb.test-helper";
+import { withPurgeScheduler } from "./lib/scheduler.test-helper";
 import { GIT_MUTATION_LEASE_MS } from "./lib/gitWorkflow";
 import { createThreadFeatureBranch, DEFAULT_THREAD_TITLE } from "./lib/threadWorktree";
 import { createTurn, listThreadForAgentInternal, patchAssistantInternal } from "./messages";
@@ -309,7 +310,7 @@ describe("side threads", () => {
   it("is deleted with its parent", async () => {
     const { ctx, rows } = await sideContext();
     await createSide(ctx, "parent");
-    await handlerOf(removeInternal)(ctx, { authorId: "owner", threadId: "parent" });
+    await handlerOf(removeInternal)(withPurgeScheduler(ctx).ctx, { authorId: "owner", threadId: "parent" });
     expect(rows("threads")).toHaveLength(0);
   });
 });

@@ -233,6 +233,13 @@ export const isDriveObjectReferenced = Effect.fnUntraced(function* (key: string)
   return Boolean(file || version);
 });
 
+export const deleteDriveRow = Effect.fnUntraced(function* (row: Doc<"driveFiles" | "driveVersions">) {
+  yield* dbWrite((db) => db.delete(row._id));
+  if (yield* isDriveObjectReferenced(row.r2Key)) return 0;
+  yield* deleteR2Objects([row.r2Key]);
+  return 1;
+});
+
 export const deleteDriveData = Effect.fnUntraced(function* (authorId: string, drive: string) {
   const [files, versions] = yield* Effect.all([
     dbRead((db) => db.query("driveFiles").withIndex("by_author_drive_path", (q) => q.eq("authorId", authorId).eq("drive", drive)).collect()),

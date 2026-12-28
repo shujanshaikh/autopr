@@ -12,7 +12,7 @@ import {
   hashAgentPersistenceToken,
   requireAgentPersistenceGrant,
 } from "./lib/agentPersistence";
-import { findOwnedProject, findOwnedThread } from "./lib/auth";
+import { findOwnedProject, findOwnedThread, findOwnedThreads } from "./lib/auth";
 import { pilotDriveOwner, findPilot } from "./lib/pilot";
 import {
   commitDriveChanges,
@@ -39,6 +39,7 @@ import {
   scopeDrive,
 } from "./lib/drive";
 import { repoSkillValidator } from "./lib/driveValidators";
+import { deletionsOf } from "./lib/deletions";
 import { ClientError, ConvexFailure } from "./lib/errors";
 import {
   convexPromise,
@@ -177,6 +178,7 @@ export const overview = query({
   handler: (ctx) => runQueryHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const projects = yield* dbRead((db) => db.query("projects").withIndex("by_author", (q) => q.eq("authorId", authorId)).collect());
+    const isDeleted = yield* deletionsOf(authorId);
     const pilots = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_pilot", (q) => q.eq("authorId", authorId).gte("pilot.face", ""))
@@ -195,6 +197,7 @@ export const overview = query({
             description: "Your threads in this project.",
           })),
         ...pilots
+          .filter((pilot) => !isDeleted(pilot))
           .sort((left, right) => left.title.localeCompare(right.title) || left._creationTime - right._creationTime)
           .map((pilot) => ({
             drive: pilotDrive(pilot.threadId),
@@ -230,7 +233,7 @@ export const history = query({
       .order("desc")
       .take(200));
     const threadIds = Array.from(new Set(versions.flatMap((version) => version.threadId ? [version.threadId] : [])));
-    const owned = yield* Effect.forEach(threadIds, (threadId) => findOwnedThread(threadId, authorId), { concurrency: "unbounded" });
+    const owned = yield* findOwnedThreads(threadIds, authorId);
     const threads = new Map(owned.flatMap((thread) => thread ? [[thread.threadId, thread] as const] : []));
     return versions.map((version) => {
       const thread = version.threadId ? threads.get(version.threadId) : undefined;
@@ -530,10 +533,12 @@ export const agentFilesInternal = internalQuery({
       const scoped = yield* Effect.forEach(DRIVE_SCOPES, (scope) => {
         const drive = scopeDrive(scope, args);
         if (!drive) return Effect.succeed([]);
-        return Effect.map(dbRead((db) => db
-          .query("driveFiles")
-          .withIndex("by_author_drive_path", (q) => q.eq("authorId", args.authorId).eq("drive", drive))
-          .collect()), (files) => files.map((file) => ({ scope, path: file.path, key: file.r2Key, sizeBytes: file.sizeBytes })));
+        return Effect.flatMap(canUseDrive(args.authorId, drive), (usable) => usable
+          ? Effect.map(dbRead((db) => db
+            .query("driveFiles")
+            .withIndex("by_author_drive_path", (q) => q.eq("authorId", args.authorId).eq("drive", drive))
+            .collect()), (files) => files.map((file) => ({ scope, path: file.path, key: file.r2Key, sizeBytes: file.sizeBytes })))
+          : Effect.succeed([]));
       }, { concurrency: "unbounded" });
       return { files: scoped.flat(), usedBytes: yield* driveUsage(args.authorId) };
     })),

@@ -6,6 +6,7 @@ import { autopilotStateValidator } from "./lib/autopilot";
 import { pilotStateValidator } from "./lib/pilot";
 import { driveVersionActionValidator, repoSkillValidator } from "./lib/driveValidators";
 import { gitStatusInvalidationReasonValidator, threadGitStatusValidator } from "./lib/gitStatus";
+import { purgeTargetValidator } from "./lib/deletions";
 import { agentRunMetricValidator, pullRequestCiOutcomeValidator } from "./lib/modelScorecard";
 import { threadPullRequestValidator } from "./lib/githubPullRequest";
 import {
@@ -64,6 +65,16 @@ export default defineSchema({
     .index("by_author_repo", ["authorId", "repoFullName"])
     .index("by_repo", ["repoFullName"])
     .index("by_project_id", ["projectId"]),
+
+  purges: defineTable({
+    authorId: v.string(),
+    target: purgeTargetValidator,
+    run: v.number(),
+    attempt: v.number(),
+    progressedAt: v.number(),
+  })
+    .index("by_author", ["authorId"])
+    .index("by_progressed", ["progressedAt"]),
 
   projectEnvironments: defineTable({
     projectId: v.string(),

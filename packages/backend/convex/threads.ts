@@ -17,11 +17,12 @@ import { boundedRunIssue, endRun, machineThread, markThreadSandboxStarted, nothi
 import {
   findOwnedProject,
   findOwnedThread,
+  findOwnedThreads,
   identityOrganizationId,
   requireOwnedProject,
   requireOwnedThread,
 } from "./lib/auth";
-import { deleteThreadData } from "./lib/cascadeDelete";
+import { deleteThreads } from "./lib/cascadeDelete";
 import {
   autopilotFollowUp,
   autopilotPublishOperationId,
@@ -33,7 +34,7 @@ import { crewOf, crewReportsWaiting, releaseCrew } from "./lib/pilot";
 import { hasOwnMachine, machineOwnerId, subagentDescendants, subagentWakeTargets } from "./lib/subagent";
 import { forkSourceMachine, forkThread } from "./lib/threadFork";
 import { threadListRow } from "./lib/threadListRow";
-import { pilotDrive, deleteDriveData } from "./lib/drive";
+import { deletionsOf } from "./lib/deletions";
 import { boundedError, ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler, withMutationCtx } from "./lib/functions";
 import { insertNewThread } from "./lib/newThread";
@@ -84,6 +85,8 @@ import {
 type AutopilotFollowUp = ReturnType<typeof autopilotFollowUp>;
 
 const MAX_THREAD_TITLE_LENGTH = 200;
+const MAX_SEARCH_RESULTS = 50;
+const MAX_SEARCH_READS = 1_000;
 const WORKTREE_PROVISION_LEASE_MS = 10 * 60_000;
 const IDLE_MACHINES_PER_OWNER = 10;
 const MERGED_MACHINE_RETRY_MS = 24 * 60 * 60_000;
@@ -794,7 +797,8 @@ export const listForSidebar = query({
 
     const authorId = identity.subject;
     const settledBefore = args.settledBefore ?? settledThreadsBefore(yield* Clock.currentTimeMillis);
-    const [recent, snoozed, keptActive, pilots] = yield* Effect.all([
+    const [isDeleted, recent, snoozed, keptActive, pilots] = yield* Effect.all([
+      deletionsOf(authorId),
       dbRead((db) => db
         .query("threads")
         .withIndex("by_author_top_level_updated", (q) => q
@@ -819,7 +823,7 @@ export const listForSidebar = query({
     const crews = yield* Effect.forEach(pilots, crewOf, { concurrency: "unbounded" });
     const threads = new Map<string, Doc<"threads">>();
     for (const thread of [...recent, ...snoozed, ...keptActive, ...pilots, ...crews.flat()]) {
-      if (!thread.parentThreadId && !thread.subagent) threads.set(thread.threadId, thread);
+      if (!thread.parentThreadId && !thread.subagent && !isDeleted(thread)) threads.set(thread.threadId, thread);
     }
     return [...threads.values()].sort((left, right) => right.updatedAt - left.updatedAt).map(threadListRow);
   })),
@@ -833,6 +837,7 @@ export const listSettledForSidebar = query({
       return { page: [], isDone: true, continueCursor: "" };
     }
 
+    const isDeleted = yield* deletionsOf(identity.subject);
     const result = yield* dbRead((db) => db
       .query("threads")
       .withIndex("by_author_top_level_updated", (q) => q
@@ -842,7 +847,7 @@ export const listSettledForSidebar = query({
         .lt("updatedAt", args.settledBefore))
       .order("desc")
       .paginate(args.paginationOpts));
-    return { ...result, page: result.page.map(threadListRow) };
+    return { ...result, page: result.page.filter((thread) => !isDeleted(thread)).map(threadListRow) };
   })),
 });
 
@@ -854,15 +859,24 @@ export const searchForSidebar = query({
       return [];
     }
 
-    const threads = yield* dbRead((db) => db
-      .query("threads")
-      .withSearchIndex("search_title", (q) => q
-        .search("title", args.search)
-        .eq("authorId", identity.subject)
-        .eq("parentThreadId", undefined)
-        .eq("subagent.parentThreadId", undefined))
-      .take(50));
-    return threads.map(threadListRow);
+    const isDeleted = yield* deletionsOf(identity.subject);
+    return yield* dbRead(async (db) => {
+      const matches = db
+        .query("threads")
+        .withSearchIndex("search_title", (q) => q
+          .search("title", args.search)
+          .eq("authorId", identity.subject)
+          .eq("parentThreadId", undefined)
+          .eq("subagent.parentThreadId", undefined));
+      const rows = [];
+      let read = 0;
+      for await (const thread of matches) {
+        if (!isDeleted(thread)) rows.push(threadListRow(thread));
+        read += 1;
+        if (rows.length === MAX_SEARCH_RESULTS || read === MAX_SEARCH_READS) break;
+      }
+      return rows;
+    });
   })),
 });
 
@@ -874,11 +888,7 @@ export const listForTabs = query({
       return [];
     }
 
-    const threads = yield* Effect.forEach(
-      args.threadIds,
-      (threadId) => findOwnedThread(threadId, identity.subject),
-      { concurrency: "unbounded" },
-    );
+    const threads = yield* findOwnedThreads(args.threadIds, identity.subject);
     return threads.flatMap((thread) => thread && !thread.parentThreadId && !thread.subagent ? [threadListRow(thread)] : []);
   })),
 });
@@ -1821,7 +1831,7 @@ export const recordPullRequestCiOutcome = mutation({
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const authorId = yield* currentUserId;
     const ciOutcome = completedCiOutcome(args.number, args.checks, yield* Clock.currentTimeMillis);
-    if (!ciOutcome) return null;
+    if (!ciOutcome || !(yield* findOwnedProject(args.projectId, authorId))) return null;
     for (const thread of yield* threadsOnPullRequest(authorId, args.projectId, args.number)) {
       yield* dbWrite((db) => db.patch(thread._id, { pullRequestCiOutcome: ciOutcome }));
     }
@@ -1909,17 +1919,10 @@ export const removeInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const thread = yield* requireOwnedThread(args.threadId, args.authorId);
-    for (const owner of [thread, ...(yield* subagentDescendants(thread))]) {
-      for (const sideThread of yield* listOwnedSideThreads(owner)) {
-        yield* deleteThreadData(sideThread);
-      }
-      if (owner !== thread) yield* deleteThreadData(owner);
-    }
-    if (thread.pilot) {
-      yield* releaseCrew(thread);
-      yield* deleteDriveData(thread.authorId, pilotDrive(thread.threadId));
-    }
-    yield* deleteThreadData(thread);
+    const owners = [thread, ...(yield* subagentDescendants(thread))];
+    const sideThreads = yield* Effect.forEach(owners, listOwnedSideThreads, { concurrency: "unbounded" });
+    if (thread.pilot) yield* releaseCrew(thread);
+    yield* deleteThreads(thread.authorId, [...owners, ...sideThreads.flat()]);
     return { projectId: thread.projectId };
   })),
 });

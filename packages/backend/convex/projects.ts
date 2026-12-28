@@ -5,7 +5,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { machineThread } from "./lib/agentRun";
 import { findOwnedProject, requireOwnedProject, requireOwnedThread } from "./lib/auth";
-import { deleteProjectData } from "./lib/cascadeDelete";
+import { deleteProject } from "./lib/cascadeDelete";
 import { ClientError } from "./lib/errors";
 import { currentIdentity, currentUserId, dbRead, dbWrite, runMutationHandler, runQueryHandler } from "./lib/functions";
 import { projectListRow, projectRecord } from "./lib/projectListRow";
@@ -378,23 +378,25 @@ export const writeThreadEnvironmentInternal = internalMutation({
   })),
 });
 
-export const getForRemovalInternal = internalQuery({
+const REMOVAL_MACHINE_PAGE = 200;
+
+export const listMachinesForRemovalInternal = internalQuery({
   args: {
     authorId: v.string(),
     projectId: v.string(),
+    cursor: v.union(v.string(), v.null()),
   },
+  returns: v.object({ sandboxIds: v.array(v.string()), cursor: v.union(v.string(), v.null()) }),
   handler: (ctx, args) => runQueryHandler(ctx, Effect.gen(function* () {
     const project = yield* requireOwnedProject(args.projectId, args.authorId);
     const threads = yield* dbRead((db) => db
       .query("threads")
-      .withIndex("by_project", (q) => q.eq("projectId", project.projectId))
-      .collect());
-
+      .withIndex("by_author_project", (q) => q.eq("authorId", args.authorId).eq("projectId", project.projectId))
+      .paginate({ cursor: args.cursor, numItems: REMOVAL_MACHINE_PAGE }));
+    const machines = threads.isDone ? [...threads.page, project] : threads.page;
     return {
-      sandboxId: project.sandboxId,
-      threadMachines: threads.flatMap((thread) => thread.sandboxId && thread.authorId === args.authorId
-        ? [{ threadId: thread.threadId, sandboxId: thread.sandboxId }]
-        : []),
+      sandboxIds: machines.flatMap(({ sandboxId }) => sandboxId ? [sandboxId] : []),
+      cursor: threads.isDone ? null : threads.continueCursor,
     };
   })),
 });
@@ -423,7 +425,7 @@ export const removeInternal = internalMutation({
   },
   handler: (ctx, args) => runMutationHandler(ctx, Effect.gen(function* () {
     const project = yield* requireOwnedProject(args.projectId, args.authorId);
-    yield* deleteProjectData(project);
+    yield* deleteProject(project);
     return project.setupSnapshot?.snapshotId ?? null;
   })),
 });
